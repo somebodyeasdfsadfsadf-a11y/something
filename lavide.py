@@ -1240,7 +1240,9 @@ def main() -> None:
         if c in ("publish", "release"):
             s.add_argument("--start", help="prvý deň YYYY-MM-DD")
             s.add_argument("--confirm", action="store_true", help="naozaj nahrať do Postizu")
-    st = sub.add_parser("stock", help="stiahne stock zábery (Pexels/Pixabay API)")
+        if c == "release":
+            s.add_argument("--realign", action="store_true", help="vynúti nové zarovnanie textu (Whisper)")
+    st =sub.add_parser("stock", help="stiahne stock zábery (Pexels/Pixabay API)")
     st.add_argument("song")
     st.add_argument("--per-query", type=int, default=4)
     w = sub.add_parser("tyzden", help="týždenná údržba: metriky (a render ďalšej dávky, ak je pieseň v config weekly_song)")
@@ -1265,7 +1267,15 @@ def main() -> None:
     elif a.cmd == "publish":
         cmd_publish(cfg, a.song, a.start, a.confirm)
     elif a.cmd == "release":
-        print("1/4 zarovnanie textu"); cmd_align(cfg, a.song)
+        print("1/4 zarovnanie textu")
+        d = song_dir(cfg, a.song)
+        aligned = d / "build" / "aligned.json"
+        sources = [find_audio(d), d / "lyrics.txt"]
+        if (not a.realign and aligned.exists()
+                and all(aligned.stat().st_mtime > f.stat().st_mtime for f in sources if f.exists())):
+            print(f"  preskakujem, {aligned} je aktuálny (--realign vynúti nové zarovnanie)")
+        else:
+            cmd_align(cfg, a.song)
         print("2/4 háčiky"); cmd_hooks(cfg, a.song)
         print("3/4 render"); cmd_render(cfg, a.song, a.n)
         print("4/4 plán"); cmd_publish(cfg, a.song, a.start, a.confirm)
