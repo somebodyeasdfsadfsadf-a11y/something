@@ -36,6 +36,8 @@ render:
   fps: 30
   crf: 20
   preset: medium
+  encoder: auto          # auto = grafická karta (NVENC) ak ju ffmpeg vie, inak CPU; cpu / nvenc vynúti
+  preview_s: 6           # dĺžka náhľadu (render --preview)
   # Text podľa strategy/tiktok-captions-pravidla.md. Pixely bezpečnej zóny sú neoficiálne:
   # pred prvou dávkou nahraj 1 video ako súkromné a pozri, či text nezakrýva TikTok.
   text:
@@ -58,6 +60,8 @@ render:
     - name: len-vers
       top: false
       dim: 0.35
+    - name: karaoke-jemne  # biely text, slová sa rozsvecujú z 55 % na 100 %, bez farby
+      karaoke: true
 
 stock:
   # Hľadania sa automaticky odvodia z textu piesne (vlak, dážď, auto ...). Vlastné: song.yaml -> stock_queries

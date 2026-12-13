@@ -107,3 +107,9 @@ Ak git nie je nastavený alebo zlyhá, týždenný beh pokračuje a len vypíše
 Každý render je jedna dávka: `T01, T02 …` = test (`python lavide.py render spaky -n 3`), `R01, R02 …` = vydanie (`release` a týždenný beh, alebo `render --release`). ID je v názve súboru (`output/spaky/T01_spaky-SP-L1-ab12cd.mp4`), v `variants-T01.json`, vo výpise a v `strategy/videa-log.csv` (stĺpce `batch`, `typ`), `strategy/metriky.csv` (`batch`) a `strategy/batches.csv` (zoznam dávok).
 Whisper sa nespúšťa zbytočne: `release` použije `songs/<pieseň>/build/aligned.json`, ak je novší ako audio a text. Nové zarovnanie vynúti `python lavide.py release spaky --realign`.
 Týždenný beh píše `strategy/tyzden-sumar.md` (čo sa zmenilo vo váhách, ako sa darí hákom a nikám).
+
+## Jemné karaoke a rýchlosť
+
+- Štýl `karaoke-jemne` (v `config.yaml` → `render.styles`): biely text s obrysom, slová sa rozsvecujú z 55 % na 100 % nepriehľadnosti, bez farby. Je len jedným zo 4 striedajúcich sa štýlov. Vypneš ho zmazaním riadkov v `styles`.
+- `python lavide.py render spaky --preview`: rýchly náhľad (540x960, prvých 6 s, ultrafast), ukladá do `output/<pieseň>/preview/`, nezapisuje do logu ani dávok.
+- Kódovanie: `render.encoder: auto` použije grafickú kartu (NVENC), ak ju ffmpeg aj karta zvládnu, inak CPU. Vynútiť môžeš `cpu` alebo `nvenc`. Pri zlyhaní NVENC sa automaticky kóduje na CPU.
