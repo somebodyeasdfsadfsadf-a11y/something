@@ -12,7 +12,7 @@ fi
 python lavide.py tyzden >> tyzden.log 2>&1
 RC=$?
 if [ "$GIT" = 1 ]; then
-  git add strategy/videa-log.csv strategy/metriky.csv strategy/hooky.csv >> tyzden.log 2>&1
+  git add strategy/ >> tyzden.log 2>&1
   if ! git diff --cached --quiet; then
     git commit -m "Týždenný beh $(date +%F): logy, metriky, váhy" >> tyzden.log 2>&1
     git push >> tyzden.log 2>&1 || echo "! git push zlyhal, dáta sú uložené lokálne a pošlú sa nabudúce"

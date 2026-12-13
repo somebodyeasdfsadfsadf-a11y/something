@@ -265,6 +265,17 @@ def cmd_align(cfg: dict, song: str) -> Path:
     return out
 
 
+def ensure_aligned(cfg: dict, song: str, force: bool = False) -> None:
+    d = song_dir(cfg, song)
+    al = d / "build" / "aligned.json"
+    srcs = [find_audio(d), d / "lyrics.txt", d / "lyrics.lrc"]
+    newest = max((x.stat().st_mtime for x in srcs if x.exists()), default=0)
+    if not force and al.exists() and al.stat().st_mtime >= newest:
+        print("  aligned.json je aktuálny, Whisper preskakujem (--realign vynúti nový)")
+        return
+    cmd_align(cfg, song)
+
+
 # --------------------------------------------------------------------------- hooks
 
 
@@ -460,7 +471,37 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         ev.append(f"Dialogue: 2,{ass_time(0)},{ass_time(min(dur, hold))},Top,,0,0,0,,{{\\fad(0,200)}}{wrap(top, chars)}")
     if style.get("verse", True):
         fade = int(tx.get("verse_fade_ms", 250))
-        if verse:
+        if style.get("karaoke"):
+            # jemné karaoke: biely text, slová sa rozsvecujú z ~55 % na 100 % nepriehľadnosti, bez farby a skákania
+            a0 = int(tx.get("karaoke_start_alpha", 0x73))  # 0x73 = 55 % nepriehľadnosť
+            ramp = int(tx.get("karaoke_ramp_ms", 180))
+            by_line = {}
+            for w in al["words"]:
+                if w["end"] > hook["start"] and w["start"] < hook["end"]:
+                    by_line.setdefault(w["line"], []).append(w)
+            keys = sorted(by_line)
+            for i in range(0, len(keys), 2):
+                grp = keys[i:i + 2]
+                s0 = max(0.0, by_line[grp[0]][0]["start"] - hook["start"] - 0.15)
+                nxt = keys[i + 2] if i + 2 < len(keys) else None
+                e0 = dur if nxt is None else max(s0 + 0.5, by_line[nxt][0]["start"] - hook["start"] - 0.15)
+                rows = []
+                for k in grp:
+                    cur, n = [], 0
+                    for w in by_line[k]:
+                        t = clean(w["w"])
+                        if not t:
+                            continue
+                        if n + len(t) > chars and cur:
+                            rows.append(cur); cur, n = [], 0
+                        ms = max(0, int((w["start"] - hook["start"] - s0) * 1000))
+                        cur.append(f"{{\\alpha&H{a0:02X}&\\t({ms},{ms + ramp},\\alpha&H00&)}}{t}")
+                        n += len(t) + 1
+                    if cur:
+                        rows.append(cur)
+                text = (chr(92) + "N").join(" ".join(r) for r in rows)
+                ev.append(f"Dialogue: 1,{ass_time(s0)},{ass_time(min(dur, e0))},Verse,,0,0,0,,{{\\fad({fade},{fade})}}{text}")
+        elif verse:
             # the verse from captions.csv ("/" = new line), shown at once
             lines = [x.strip() for x in verse.split("/") if x.strip()][:2]
             ev.append(f"Dialogue: 1,{ass_time(tx.get('verse_start_s', 0.3))},{ass_time(dur)},Verse,,0,0,0,,"
@@ -641,14 +682,42 @@ def plan_variants(cfg: dict, song: str, hooks: list[dict], n: int, seed: str) ->
     return variants
 
 
-def render_one(cfg: dict, al: dict, v: dict, audio: Path, out: Path) -> None:
+_NVENC: bool | None = None
+
+
+def have_nvenc() -> bool:
+    """True, ak ffmpeg vie h264_nvenc a grafická karta ho naozaj spustí (test na 1 snímke)."""
+    global _NVENC
+    if _NVENC is None:
+        try:
+            r = subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i",
+                                "color=c=black:s=256x256:d=0.1", "-frames:v", "1", "-c:v", "h264_nvenc",
+                                "-f", "null", "-"], capture_output=True, text=True, timeout=30)
+            _NVENC = r.returncode == 0
+        except (OSError, subprocess.TimeoutExpired):
+            _NVENC = False
+    return _NVENC
+
+
+def video_codec_args(rc: dict, preview: bool, gpu: bool) -> list[str]:
+    if gpu:
+        return ["-c:v", "h264_nvenc", "-preset", "p4" if preview else "p5", "-rc", "vbr", "-cq", "24" if preview else "21",
+                "-b:v", "0", "-profile:v", "high"]
+    preset = "ultrafast" if preview else rc.get("preset", "medium")
+    return ["-c:v", "libx264", "-preset", preset, "-crf", str(30 if preview else rc.get("crf", 20)), "-profile:v", "high"]
+
+
+def render_one(cfg: dict, al: dict, v: dict, audio: Path, out: Path, preview: bool = False) -> None:
     rc = cfg.get("render", {})
+    if preview:  # krátky náhľad: prvých pár sekúnd
+        v = {**v, "end": min(v["end"], v["start"] + rc.get("preview_s", 6))}
     dur = v["end"] - v["start"]
     work = out.with_suffix("")
     ass = work.with_suffix(".ass")
     ass.write_text(build_ass(al, v, v["overlay"], v["title"], cfg, v["style"]), encoding="utf-8")
     clip = Path(v["clip"])
-    W, H, fps = 1080, 1920, rc.get("fps", 30)
+    fps = rc.get("fps", 30)
+    W, H = (540, 960) if preview else (1080, 1920)
     if clip.suffix.lower() in IMAGE_EXT:
         frames = int(dur * fps) + 1
         vin = ["-loop", "1", "-framerate", str(fps), "-t", f"{dur:.2f}", "-i", str(clip)]
@@ -677,34 +746,80 @@ def render_one(cfg: dict, al: dict, v: dict, audio: Path, out: Path) -> None:
     cmd = ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", *vin,
            "-ss", f"{v['start']:.3f}", "-t", f"{dur:.3f}", "-i", str(audio),
            "-map", "0:v", "-map", "1:a", "-vf", vf, "-af", af, "-t", f"{dur:.3f}",
-           "-c:v", "libx264", "-preset", rc.get("preset", "medium"), "-crf", str(rc.get("crf", 20)),
-           "-profile:v", "high", "-c:a", "aac", "-b:a", "192k", "-ar", "44100",
+           "@VCODEC@", "-c:a", "aac", "-b:a", "192k", "-ar", "44100",
            "-movflags", "+faststart", str(out)]
-    run(cmd)
+    enc = rc.get("encoder", "auto")  # auto = NVENC ak sa dá, inak CPU; cpu / nvenc vynúti
+    gpu = enc == "nvenc" or (enc == "auto" and have_nvenc())
+    i = cmd.index("@VCODEC@")
+    if gpu:
+        try:
+            run(cmd[:i] + video_codec_args(rc, preview, True) + cmd[i + 1:])
+            return
+        except SystemExit:
+            print("  NVENC zlyhal, kódujem na CPU")
+    run(cmd[:i] + video_codec_args(rc, preview, False) + cmd[i + 1:])
 
 
-def cmd_render(cfg: dict, song: str, n: int | None = None, batch: str = "") -> list[dict]:
+BATCH_FIELDS = ["batch", "typ", "piesen", "datum", "videi"]
+
+
+def next_batch_id(cfg: dict, typ: str) -> str:
+    """T01, T02 ... pre testy, R01 ... pre vydania. Evidencia v strategy/batches.csv (ide aj do gitu)."""
+    f = p(cfg, "batches_csv") if "batches_csv" in cfg["paths"] else p(cfg, "log_csv").with_name("batches.csv")
+    letter = "T" if typ == "test" else "R"
+    nums = [0]
+    if f.exists():
+        with open(f, encoding="utf-8-sig", newline="") as fh:
+            nums += [int(r["batch"][1:]) for r in csv.DictReader(fh) if r["batch"][:1] == letter and r["batch"][1:].isdigit()]
+    for r in read_log(cfg):
+        b = r.get("batch") or ""
+        if b[:1] == letter and b[1:].isdigit():
+            nums.append(int(b[1:]))
+    return f"{letter}{max(nums) + 1:02d}"
+
+
+def register_batch(cfg: dict, batch: str, typ: str, song: str, n: int) -> None:
+    f = p(cfg, "batches_csv") if "batches_csv" in cfg["paths"] else p(cfg, "log_csv").with_name("batches.csv")
+    f.parent.mkdir(parents=True, exist_ok=True)
+    new = not f.exists()
+    with open(f, "a", newline="", encoding="utf-8") as fh:
+        w = csv.DictWriter(fh, fieldnames=BATCH_FIELDS)
+        if new:
+            w.writeheader()
+        w.writerow({"batch": batch, "typ": typ, "piesen": song, "datum": dt.date.today().isoformat(), "videi": n})
+
+
+def cmd_render(cfg: dict, song: str, n: int | None = None, typ: str = "test", preview: bool = False) -> list[dict]:
     d = song_dir(cfg, song)
     al = load_aligned(cfg, song)
     hf = d / "build" / "hooks.json"
     hooks = json.loads(hf.read_text(encoding="utf-8")) if hf.exists() else cmd_hooks(cfg, song)
     if not hooks:
         sys.exit("Žiadne háčiky na render.")
-    n = n or song_meta(cfg, song).get("videos", cfg.get("render", {}).get("videos_per_song", 15))
-    variants = plan_variants(cfg, song, hooks, n, seed=song + batch)
-    outdir = p(cfg, "output") / song
+    n = n or (3 if preview else song_meta(cfg, song).get("videos", cfg.get("render", {}).get("videos_per_song", 15)))
+    batch = "P" if preview else next_batch_id(cfg, typ)
+    variants = plan_variants(cfg, song, hooks, n, seed=f"{song}-{batch}")
+    print(f"=== dávka {batch} ({'NÁHĽAD 540x960' if preview else 'TEST' if typ == 'test' else 'VYDANIE'}) · {song} ===")
+    outdir = p(cfg, "output") / song / ("preview" if preview else "")
     outdir.mkdir(parents=True, exist_ok=True)
     audio = find_audio(d)
     for i, v in enumerate(variants, 1):
-        out = outdir / f"{v['video_id']}.mp4"
+        v["batch"], v["typ"] = batch, typ
+        out = outdir / f"{batch}_{v['video_id']}.mp4"
         v["file"] = str(out)
         if out.exists():
             print(f"  [{i}/{len(variants)}] {out.name} (už existuje)")
             continue
         print(f"  [{i}/{len(variants)}] {out.name}  {v['hook_id']} · {Path(v['clip']).name} · {v['overlay'][:40]}")
-        render_one(cfg, al, v, audio, out)
-    (outdir / "variants.json").write_text(json.dumps(variants, ensure_ascii=False, indent=1), encoding="utf-8")
-    print(f"  -> {len(variants)} videí v {outdir}")
+        render_one(cfg, al, v, audio, out, preview)
+    if preview:
+        print(f"  -> náhľad {len(variants)} videí v {outdir} (nezapisuje sa do logu ani dávok)")
+        return variants
+    txt = json.dumps(variants, ensure_ascii=False, indent=1)
+    (outdir / f"variants-{batch}.json").write_text(txt, encoding="utf-8")
+    (outdir / "variants.json").write_text(txt, encoding="utf-8")  # posledná dávka, z nej berie publish
+    register_batch(cfg, batch, typ, song, len(variants))
+    print(f"  -> dávka {batch}: {len(variants)} videí v {outdir} (súbory {batch}_*.mp4)")
     return variants
 
 
@@ -712,7 +827,7 @@ def cmd_render(cfg: dict, song: str, n: int | None = None, batch: str = "") -> l
 
 LOG_FIELDS = ["datum", "platforma", "piesen", "uryvok_text", "format", "video_url",
               "video_id", "hook_id", "caption_id", "zdroj_zaberu", "styl", "nika", "cta_type", "slot", "text_na_obrazovke", "klip", "cas_od", "cas_do",
-              "popis", "postiz_post_id", "stav", "vytvorene"]
+              "popis", "postiz_post_id", "stav", "vytvorene", "batch", "typ"]
 
 
 def read_log(cfg: dict) -> list[dict]:
@@ -909,9 +1024,9 @@ def cmd_publish(cfg: dict, song: str, start: str | None, confirm: bool) -> None:
     pairs = sorted(zip(when, order), key=lambda x: x[0])
     when, order = [w for w, _ in pairs], [o for _, o in pairs]
     mode = cfg["postiz"].get("post_type", "draft")
-    print(f"  {len(order)} videí × {len(platforms)} platformy, režim Postiz: {mode}")
+    print(f"  dávka {todo[0].get('batch', '?')}: {len(order)} videí × {len(platforms)} platformy, režim Postiz: {mode}")
     for v, t in zip(order, when):
-        print(f"   {t:%a %d.%m. %H:%M}  {v['video_id']}  {v['overlay'][:40]}")
+        print(f"   {t:%a %d.%m. %H:%M}  {v.get('batch', '')} {v['video_id']}  {v['overlay'][:40]}")
     if not confirm:
         print("\n  Suchý beh. Pridaj --confirm, keď chceš nahrať do Postizu.")
         return
@@ -942,7 +1057,8 @@ def cmd_publish(cfg: dict, song: str, start: str | None, confirm: bool) -> None:
                         "slot": (v.get("caption_row") or {}).get("slot", ""),
                         "text_na_obrazovke": v["overlay"], "klip": Path(v["clip"]).name,
                         "cas_od": v["start"], "cas_do": v["end"], "popis": cap.replace("\n", " "),
-                        "postiz_post_id": pid, "stav": mode, "vytvorene": stamp})
+                        "postiz_post_id": pid, "stav": mode, "vytvorene": stamp,
+                        "batch": v.get("batch", ""), "typ": v.get("typ", "")})
         write_log(cfg, log)  # after every video, so a crash loses nothing
         print(f"  ✓ {v['video_id']} -> {', '.join(pls)}")
     print(f"  -> log: {p(cfg, 'log_csv')}")
@@ -1085,7 +1201,7 @@ def cmd_stock(cfg: dict, song: str, per_query: int) -> None:
 
 # --------------------------------------------------------------------------- metrics
 
-METRIC_FIELDS = ["stiahnute", "video_id", "platforma", "postiz_post_id", "metrika", "hodnota", "sucet_za_obdobie"]
+METRIC_FIELDS = ["stiahnute", "batch", "video_id", "platforma", "postiz_post_id", "metrika", "hodnota", "sucet_za_obdobie"]
 
 
 def cmd_metrics(cfg: dict, days: int) -> None:
@@ -1097,6 +1213,17 @@ def cmd_metrics(cfg: dict, days: int) -> None:
     pz = Postiz(cfg)
     stamp = dt.date.today().isoformat()
     out = p(cfg, "metrics_csv")
+    if out.exists():  # starý súbor bez stĺpca batch: prepíš hlavičku
+        with open(out, encoding="utf-8-sig", newline="") as fh:
+            old = list(csv.DictReader(fh))
+        if old and "batch" not in old[0]:
+            bmap = {r["video_id"]: r.get("batch", "") for r in log}
+            for r in old:
+                r["batch"] = bmap.get(r["video_id"], "")
+            with open(out, "w", newline="", encoding="utf-8") as fh:
+                w = csv.DictWriter(fh, fieldnames=METRIC_FIELDS, extrasaction="ignore")
+                w.writeheader()
+                w.writerows(old)
     new = not out.exists()
     with open(out, "a", newline="", encoding="utf-8") as fh:
         w = csv.DictWriter(fh, fieldnames=METRIC_FIELDS)
@@ -1111,7 +1238,7 @@ def cmd_metrics(cfg: dict, days: int) -> None:
             for m in data if isinstance(data, list) else []:
                 total = sum(float(x.get("total") or 0) for x in m.get("data", [])) if m.get("data") else 0
                 last = m["data"][-1].get("total") if m.get("data") else ""
-                w.writerow({"stiahnute": stamp, "video_id": r["video_id"], "platforma": r["platforma"],
+                w.writerow({"stiahnute": stamp, "batch": r.get("batch", ""), "video_id": r["video_id"], "platforma": r["platforma"],
                             "postiz_post_id": r["postiz_post_id"], "metrika": m.get("label", ""),
                             "hodnota": last if last != "" else total, "sucet_za_obdobie": total})
     print(f"  -> {out}")
@@ -1147,7 +1274,8 @@ def video_totals(log: list[dict], metrics: list[dict]) -> dict[str, dict]:
 
 def recompute_weights(hooks: list[dict], log: list[dict], metrics: list[dict], today: dt.date,
                       warmup_days: int = 14, min_views: int = 100, drop_after: int = 6,
-                      draws: int = 4000, floor: float = 0.1, seed: str = "") -> tuple[list[dict], list[str]]:
+                      draws: int = 4000, floor: float = 0.1, seed: str = "",
+                      report: dict | None = None) -> tuple[list[dict], list[str]]:
     """Thompson sampling over hooks (hooky.csv rows). Success of a video = shares+saves per 1000 views above
     the average of all measured videos. Returns (new hook rows, notes). Hooks with weight 0 stay 0."""
     notes: list[str] = []
@@ -1167,6 +1295,9 @@ def recompute_weights(hooks: list[dict], log: list[dict], metrics: list[dict], t
     for r in log:
         vid_hook[r.get("video_id")] = r.get("hook_id")
     stats: dict[str, list[int]] = {}  # hook_id -> [successes, failures]
+    if report is not None:
+        report.update({"avg": avg, "n_videos": len(rates), "stats": stats, "rates": rates, "vid_hook": vid_hook,
+                       "before": {h["lyric_ref"]: h.get("vaha", "") for h in hooks}})
     for vid, rate in rates.items():
         hid = vid_hook.get(vid)
         if hid:
@@ -1200,6 +1331,36 @@ def recompute_weights(hooks: list[dict], log: list[dict], metrics: list[dict], t
     return hooks, notes
 
 
+def write_summary(cfg: dict, hooks: list[dict], log: list[dict], notes: list[str], report: dict) -> None:
+    """strategy/tyzden-sumar.md: čo sa zmenilo, pre analytické vlákno."""
+    f = p(cfg, "log_csv").with_name("tyzden-sumar.md")
+    L = [f"# Týždenný súhrn {dt.date.today()}", ""]
+    L += [f"- {n}" for n in notes] + [""]
+    if report:
+        L += ["## Háčiky (vzorka = videá s aspoň minimom zhliadnutí)", "",
+              "| háčik | pieseň | úspechy | neúspechy | váha predtým | váha teraz |", "|---|---|---|---|---|---|"]
+        for h in hooks:
+            s, fl = report["stats"].get(h["lyric_ref"], [0, 0])
+            before = report["before"].get(h["lyric_ref"], "")
+            mark = "" if before == h.get("vaha") else " ←"
+            L.append(f"| {h['lyric_ref']} | {h['piesen']} | {s} | {fl} | {before} | {h.get('vaha', '')}{mark} |")
+        niche = {r["video_id"]: r.get("nika", "") for r in log}
+        agg: dict[str, list[float]] = {}
+        for vid, rate in report["rates"].items():
+            agg.setdefault(niche.get(vid) or "?", []).append(rate)
+        L += ["", f"## Niky (priemer zdieľania+uložení na 1000 zhliadnutí; celkový priemer {report['avg']:.1f})", "",
+              "| nika | videí | priemer |", "|---|---|---|"]
+        for k, v in sorted(agg.items(), key=lambda x: -sum(x[1]) / len(x[1])):
+            L.append(f"| {k} | {len(v)} | {sum(v) / len(v):.1f} |")
+        bt: dict[str, int] = {}
+        bm = {r["video_id"]: r.get("batch") or "?" for r in log}
+        for vid in report["rates"]:
+            bt[bm.get(vid, "?")] = bt.get(bm.get(vid, "?"), 0) + 1
+        L += ["", "## Videá podľa dávky", ""] + [f"- {k}: {v}" for k, v in sorted(bt.items())]
+    f.write_text("\n".join(L) + "\n", encoding="utf-8")
+    print(f"  -> {f}")
+
+
 def cmd_weights(cfg: dict) -> None:
     hf = p(cfg, "hooks_csv")
     if not hf.exists():
@@ -1213,9 +1374,12 @@ def cmd_weights(cfg: dict) -> None:
     if mf.exists():
         with open(mf, encoding="utf-8-sig", newline="") as fh:
             metrics = list(csv.DictReader(fh))
-    hooks, notes = recompute_weights(hooks, read_log(cfg), metrics, dt.date.today())
+    log = read_log(cfg)
+    report: dict = {}
+    hooks, notes = recompute_weights(hooks, log, metrics, dt.date.today(), report=report)
     for n in notes:
         print("  " + n)
+    write_summary(cfg, hooks, log, notes, report)
     tmp = hf.with_suffix(".tmp")
     with open(tmp, "w", newline="", encoding="utf-8") as fh:
         w = csv.DictWriter(fh, fieldnames=fields, extrasaction="ignore")
@@ -1237,12 +1401,15 @@ def main() -> None:
         s.add_argument("song")
         if c in ("render", "release"):
             s.add_argument("-n", type=int, help="počet videí")
+        if c == "render":
+            s.add_argument("--release", action="store_true", help="dávka je ostré vydanie (R01...), inak test (T01...)")
+            s.add_argument("--preview", action="store_true", help="rýchly náhľad: 540x960, krátke, ultrafast, bez zápisu do logu")
+        if c == "release":
+            s.add_argument("--realign", action="store_true", help="znova spustiť Whisper aj keď je aligned.json aktuálny")
         if c in ("publish", "release"):
             s.add_argument("--start", help="prvý deň YYYY-MM-DD")
             s.add_argument("--confirm", action="store_true", help="naozaj nahrať do Postizu")
-        if c == "release":
-            s.add_argument("--realign", action="store_true", help="vynúti nové zarovnanie textu (Whisper)")
-    st =sub.add_parser("stock", help="stiahne stock zábery (Pexels/Pixabay API)")
+    st = sub.add_parser("stock", help="stiahne stock zábery (Pexels/Pixabay API)")
     st.add_argument("song")
     st.add_argument("--per-query", type=int, default=4)
     w = sub.add_parser("tyzden", help="týždenná údržba: metriky (a render ďalšej dávky, ak je pieseň v config weekly_song)")
@@ -1263,21 +1430,13 @@ def main() -> None:
     elif a.cmd == "hooks":
         cmd_hooks(cfg, a.song)
     elif a.cmd == "render":
-        cmd_render(cfg, a.song, a.n)
+        cmd_render(cfg, a.song, a.n, typ="release" if a.release else "test", preview=a.preview)
     elif a.cmd == "publish":
         cmd_publish(cfg, a.song, a.start, a.confirm)
     elif a.cmd == "release":
-        print("1/4 zarovnanie textu")
-        d = song_dir(cfg, a.song)
-        aligned = d / "build" / "aligned.json"
-        sources = [find_audio(d), d / "lyrics.txt"]
-        if (not a.realign and aligned.exists()
-                and all(aligned.stat().st_mtime > f.stat().st_mtime for f in sources if f.exists())):
-            print(f"  preskakujem, {aligned} je aktuálny (--realign vynúti nové zarovnanie)")
-        else:
-            cmd_align(cfg, a.song)
+        print("1/4 zarovnanie textu"); ensure_aligned(cfg, a.song, a.realign)
         print("2/4 háčiky"); cmd_hooks(cfg, a.song)
-        print("3/4 render"); cmd_render(cfg, a.song, a.n)
+        print("3/4 render"); cmd_render(cfg, a.song, a.n, typ="release")
         print("4/4 plán"); cmd_publish(cfg, a.song, a.start, a.confirm)
     elif a.cmd == "stock":
         cmd_stock(cfg, a.song, a.per_query)
@@ -1288,7 +1447,7 @@ def main() -> None:
         if ws:
             print(f"ďalšia dávka pre {ws}")
             cmd_hooks(cfg, ws)
-            cmd_render(cfg, ws, None, batch=dt.date.today().strftime("-%G-W%V"))
+            cmd_render(cfg, ws, None, typ="release")
             cmd_publish(cfg, ws, None, confirm=True)
     elif a.cmd == "metrics":
         cmd_metrics(cfg, a.days)
