@@ -1030,6 +1030,10 @@ def cmd_publish(cfg: dict, song: str, start: str | None, confirm: bool) -> None:
     if not confirm:
         print("\n  Suchý beh. Pridaj --confirm, keď chceš nahrať do Postizu.")
         return
+    missing = [pl for pl in platforms if str(cfg["postiz"]["platforms"][pl].get("integration_id", "")).upper().startswith("DOPLN")]
+    if missing:
+        sys.exit(f"V config.yaml chýba integration_id pre: {', '.join(missing)}. Spusti `python lavide.py channels` "
+                 "a ID vpíš do postiz.platforms, alebo platformu vypni (enabled: false).")
     pz = Postiz(cfg)
     stamp = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
     for i, (v, t) in enumerate(zip(order, when)):
@@ -1062,6 +1066,37 @@ def cmd_publish(cfg: dict, song: str, start: str | None, confirm: bool) -> None:
         write_log(cfg, log)  # after every video, so a crash loses nothing
         print(f"  ✓ {v['video_id']} -> {', '.join(pls)}")
     print(f"  -> log: {p(cfg, 'log_csv')}")
+    write_tiktok_captions(cfg, log)
+
+
+def write_tiktok_captions(cfg: dict, log: list[dict], now: dt.datetime | None = None) -> None:
+    """Pri TikTok UPLOAD príde video do schránky bez popisu (TikTok ho v tomto režime zahodí).
+    Zapíše strategy/tiktok-popisy.md: čas, video a popis na skopírovanie v appke (týždenný beh ho pushne na GitHub)."""
+    tc = cfg["postiz"]["platforms"].get("tiktok", {})
+    if not tc.get("enabled", True) or tc.get("content_posting_method", "UPLOAD") != "UPLOAD":
+        return
+    now = now or dt.datetime.now(dt.timezone.utc)
+    rows = []
+    for r in log:
+        if r.get("platforma") != "tiktok" or not r.get("datum"):
+            continue
+        try:
+            t = dt.datetime.fromisoformat(r["datum"])
+        except ValueError:
+            continue
+        if t.tzinfo is None:
+            t = t.replace(tzinfo=dt.timezone.utc)
+        if t >= now - dt.timedelta(days=1):
+            rows.append((t, r))
+    L = ["# TikTok popisy na skopírovanie", "",
+         "Video príde do TikTok schránky bez popisu. V appke: otvor koncept, vlož popis, pridaj oficiálny zvuk LaVide, zverejni.",
+         "TikTok drží najviac 5 nedokončených konceptov za 24 h a koncept zahodí po 24 h.", ""]
+    for t, r in sorted(rows, key=lambda x: x[0]):
+        L += [f"## {t:%a %d.%m. %H:%M} · {r.get('video_id', '')}", "",
+              f"Text vo videu: {r.get('text_na_obrazovke', '')}", "", "```", r.get("popis", ""), "```", ""]
+    f = p(cfg, "log_csv").with_name("tiktok-popisy.md")
+    f.write_text("\n".join(L), encoding="utf-8")
+    print(f"  -> {f} ({len(rows)} popisov)")
 
 
 def interleave(vs: list[dict]) -> list[dict]:

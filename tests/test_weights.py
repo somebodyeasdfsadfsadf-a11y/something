@@ -50,6 +50,23 @@ if __name__ == "__main__":
     unittest.main()
 
 
+class TikTokCaptionsTest(unittest.TestCase):
+    def test_upload_writes_captions(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as t:
+            t = Path(t)
+            cfg = {"paths": {"log_csv": str(t / "videa-log.csv")},
+                   "postiz": {"platforms": {"tiktok": {"content_posting_method": "UPLOAD"}}}}
+            log = [{"platforma": "tiktok", "datum": "2027-01-10T21:30:00+01:00", "video_id": "v1", "popis": "ahoj Špaky", "text_na_obrazovke": "x"},
+                   {"platforma": "instagram", "datum": "2027-01-10T21:30:00+01:00", "video_id": "v1", "popis": "ig"},
+                   {"platforma": "tiktok", "datum": "2026-01-01T12:30:00+01:00", "video_id": "old", "popis": "staré"}]
+            lavide.write_tiktok_captions(cfg, log, now=dt.datetime(2027, 1, 9, tzinfo=dt.timezone.utc))
+            md = (t / "tiktok-popisy.md").read_text(encoding="utf-8")
+            self.assertIn("ahoj Špaky", md)
+            self.assertNotIn("staré", md)
+            self.assertNotIn("ig", md.split("zverejni.")[1])
+
+
 class BatchTest(unittest.TestCase):
     def test_batch_ids_and_summary(self):
         import csv, tempfile
