@@ -245,87 +245,164 @@ def spotify(data: Path) -> tuple[list[dict], list[str]]:
 
 # ------------------------------------------------------------------ TikTok / Reels / Shorts časť
 
-ALIAS = {
-    "views": ("views", "impressions", "plays", "video views", "zhliadnutia"),
+ALIAS = {  # labely z Postizu sa líšia po platformách, preto aliasy
+    "views": ("views", "impressions", "plays", "video views", "reach", "zhliadnutia"),
+    "likes": ("likes", "like", "lajky"),
     "shares": ("shares", "share", "zdielania", "zdieľania"),
     "saves": ("saves", "save", "bookmarks", "favorites", "ulozenia", "uloženia"),
     "watch": ("average watch time", "avg watch time", "average_watch_time", "watch time", "priemerný čas pozerania"),
 }
+K_SHRINK = 3          # w = n / (n + k): čiastočné zmenšenie efektu háčika (empirický Bayes)
+EPS = 1.0
+SHARE_PLATFORMS = ("tiktok", "instagram")  # zdieľania/uloženia sú len tu, YouTube ich nevracia
 
 
-def video_table(log: list[dict], metrics: list[dict]) -> dict[str, dict]:
+def plat_key(p: str) -> str:
+    p = (p or "").lower()
+    for k in ("tiktok", "instagram", "youtube"):
+        if k in p:
+            return k
+    return p or "?"
+
+
+def platform_rows(log: list[dict], metrics: list[dict]) -> list[dict]:
+    """Jeden riadok = (video_id, platforma): views, likes, shares, saves, watch + metadáta z logu."""
     latest: dict[tuple, tuple[str, float]] = {}
     for m in metrics:
-        k = (m["video_id"], m.get("platforma", ""), (m.get("metrika") or "").strip().lower())
+        k = (m["video_id"], plat_key(m.get("platforma", "")), (m.get("metrika") or "").strip().lower())
         if k not in latest or m.get("stiahnute", "") >= latest[k][0]:
             latest[k] = (m.get("stiahnute", ""), num(m.get("hodnota")))
-    vids: dict[str, dict] = {}
-    for (vid, _pl, lab), (_d, val) in latest.items():
+    cell: dict[tuple, dict] = {}
+    for (vid, pl, lab), (_d, val) in latest.items():
         for key, names in ALIAS.items():
             if lab in names:
-                v = vids.setdefault(vid, {"views": 0.0, "shares": 0.0, "saves": 0.0, "watch": []})
-                if key == "watch":
-                    v["watch"].append(val)
-                else:
-                    v[key] += val
+                cell.setdefault((vid, pl), {})[key] = val
     meta = {}
     for r in log:
         meta.setdefault(r.get("video_id"), r)
-    out = {}
-    for vid, v in vids.items():
+    out = []
+    for (vid, pl), c in cell.items():
         r = meta.get(vid)
-        if not r:
-            continue
-        out[vid] = {"views": v["views"], "shares": v["shares"], "saves": v["saves"],
-                    "watch": statistics.fmean(v["watch"]) if v["watch"] else float("nan"),
-                    "hook": r.get("hook_id", ""), "format": f"{r.get('zdroj_zaberu', '')}|{r.get('styl', '')}",
-                    "nika": r.get("nika", "") or "?", "batch": r.get("batch", "") or "?", "piesen": r.get("piesen", "")}
+        if r and c.get("views", 0) > 0:
+            out.append({"video_id": vid, "platform": pl, **c, "hook": r.get("hook_id", ""),
+                        "format": f"{r.get('zdroj_zaberu', '')}|{r.get('styl', '')}", "nika": r.get("nika", "") or "?",
+                        "batch": r.get("batch", "") or "?"})
     return out
 
 
+def rel(x: float, med: float) -> float:
+    return math.log((x + EPS) / (med + EPS))
+
+
+def pooled_creatives(rows: list[dict]) -> tuple[dict[str, dict], dict]:
+    """Kľúč kreatívy = video_id. Metriky sa normalizujú v rámci platformy: rel = log((x+ε)/medián platformy).
+    Spoločné skóre = priemer rel cez metriky dostupné na VŠETKÝCH platformách s dátami (views, likes/1000 views,
+    watch ak ho vrátia všetky). Skóre zdieľaní+uložení sa pooluje len cez TikTok+IG. Vracia (kreatívy, platformové mediány)."""
+    plats = sorted({r["platform"] for r in rows})
+    metrics_def = {"views": lambda r: r["views"],
+                   "likes": lambda r: r["likes"] / r["views"] * 1000 if "likes" in r else None,
+                   "watch": lambda r: r["watch"] if "watch" in r else None,
+                   "shsv": lambda r: (r.get("shares", 0) + r.get("saves", 0)) / r["views"] * 1000
+                   if ("shares" in r or "saves" in r) else None}
+    meds: dict[tuple, float] = {}
+    for pl in plats:
+        for mk, f in metrics_def.items():
+            xs = [f(r) for r in rows if r["platform"] == pl and r["views"] >= MIN_VIEWS and f(r) is not None]
+            if len(xs) >= 3:
+                meds[(pl, mk)] = statistics.median(xs)
+    common = [mk for mk in ("views", "likes", "watch") if all((pl, mk) in meds for pl in plats)]
+    share_pl = [pl for pl in plats if pl in SHARE_PLATFORMS and (pl, "shsv") in meds]
+    cre: dict[str, dict] = {}
+    for r in rows:
+        if r["views"] < MIN_VIEWS:
+            continue
+        c = cre.setdefault(r["video_id"], {"hook": r["hook"], "format": r["format"], "nika": r["nika"], "batch": r["batch"],
+                                           "common": [], "shsv": [], "platforms": set()})
+        c["platforms"].add(r["platform"])
+        for mk in common:
+            v = metrics_def[mk](r)
+            if v is not None:
+                c["common"].append(rel(v, meds[(r["platform"], mk)]))
+        if r["platform"] in share_pl:
+            c["shsv"].append(rel(metrics_def["shsv"](r), meds[(r["platform"], "shsv")]))
+    for c in cre.values():
+        c["score"] = statistics.fmean(c["common"]) if c["common"] else float("nan")
+        c["shsv_score"] = statistics.fmean(c["shsv"]) if c["shsv"] else float("nan")
+    info = {"plats": plats, "meds": meds, "common": common, "share_pl": share_pl}
+    return cre, info
+
+
+def shrunk_effects(cre: dict[str, dict], dim: str, score: str) -> dict[str, tuple[float, int, float]]:
+    """Efekt skupiny (háčik/formát/nika) = μ + w (m − μ), w = n/(n+k); vracia {skupina: (zmenšený, n, surový)}."""
+    vals = [c[score] for c in cre.values() if not math.isnan(c[score])]
+    if not vals:
+        return {}
+    mu = statistics.fmean(vals)
+    groups: dict[str, list[float]] = {}
+    for c in cre.values():
+        if not math.isnan(c[score]):
+            groups.setdefault(c[dim] or "?", []).append(c[score])
+    return {g: (mu + len(x) / (len(x) + K_SHRINK) * (statistics.fmean(x) - mu), len(x), statistics.fmean(x))
+            for g, x in groups.items()}
+
+
 def tiktok(log: list[dict], metrics: list[dict]) -> tuple[list[dict], list[str], list[dict]]:
+    """Analýza TikTok + Reels + Shorts spolu (poolovanie cez platformy) a po platformách."""
     rows, notes, sig = [], [], []
-    vt = video_table(log, metrics)
-    if not vt:
+    pr = platform_rows(log, metrics)
+    if not pr:
         return rows, ["TikTok/Reels/Shorts: zatiaľ žiadne metriky, parametre s, k, p čakajú na dáta."], sig
-    ok = {k: v for k, v in vt.items() if v["views"] >= MIN_VIEWS}
-    low = len(vt) - len(ok)
-    notes.append(f"Zahrnuté {len(ok)} videí s aspoň {MIN_VIEWS} zhliadnutiami; vynechaných {low} (príliš málo zhliadnutí na stabilný pomer).")
-    if not ok:
-        return rows, notes, sig
-    for key, label, f in (("share", "zdieľania / 1000 zhliadnutí", lambda v: v["shares"] / v["views"] * 1000),
-                          ("save", "uloženia / 1000 zhliadnutí", lambda v: v["saves"] / v["views"] * 1000),
-                          ("watch", "priem. čas pozerania (s)", lambda v: v["watch"])):
-        for v in ok.values():
-            v[key] = f(v)
-    metr = [("share", "zdieľania/1000"), ("save", "uloženia/1000"), ("watch", "čas pozerania (s)")]
+    cre, info = pooled_creatives(pr)
+    plats = info["plats"]
+    low = sum(1 for r in pr if r["views"] < MIN_VIEWS)
+    notes.append(f"Platformy v dátach: {', '.join(plats)}. Vynechaných {low} záznamov pod {MIN_VIEWS} zhliadnutí; v spoločných skóre {len(cre)} kreatív.")
+    notes.append("Spoločné skóre = priemer log-normalizovaných metrík dostupných na všetkých platformách: "
+                 + (", ".join(info["common"]) or "žiadna spoločná metrika")
+                 + (f"; zdieľania+uloženia len {', '.join(info['share_pl'])}" if info["share_pl"] else "; zdieľania/uloženia zatiaľ nie sú")
+                 + ". Dopozeranie sa použije, až ho vrátia všetky platformy.")
+    # po platformách
+    for pl in plats:
+        sub = [r for r in pr if r["platform"] == pl and r["views"] >= MIN_VIEWS]
+        if not sub:
+            continue
+        vs = [r["views"] for r in sub]
+        rows.append({"parameter": f"[{pl}] zhliadnutia (medián)", "odhad": fmt(statistics.median(vs), 0), "interval": "",
+                     "n": f"{len(sub)} videí", "metoda": "efekt platformy: úroveň sa nepoolovala, normalizuje sa",
+                     "key": f"plat_{pl}_views", "value": statistics.median(vs)})
+        lk = [r["likes"] / r["views"] * 1000 for r in sub if "likes" in r]
+        if lk:
+            rows.append({"parameter": f"[{pl}] lajky / 1000 zhliadnutí (medián)", "odhad": fmt(statistics.median(lk), 1), "interval": "",
+                         "n": f"{len(lk)} videí", "metoda": "po platforme", "key": f"plat_{pl}_likes", "value": statistics.median(lk)})
+        if pl in SHARE_PLATFORMS:
+            sh = [(r.get("shares", 0) + r.get("saves", 0)) / r["views"] * 1000 for r in sub if "shares" in r or "saves" in r]
+            if sh:
+                lo, hi = boot_ci(sh) if len(sh) >= MIN_GROUP else (float("nan"),) * 2
+                rows.append({"parameter": f"[{pl}] zdieľania+uloženia / 1000 zhliadnutí (priemer)", "odhad": fmt(statistics.fmean(sh), 1),
+                             "interval": f"{fmt(lo, 1)} – {fmt(hi, 1)}" if not math.isnan(lo) else "", "n": f"{len(sh)} videí",
+                             "metoda": "bootstrap po videách", "key": f"plat_{pl}_shsv", "value": statistics.fmean(sh)})
+    # pooled: zmenšený efekt + permutačný test na úrovni kreatív
+    ntests = 0
     for dim, title in (("hook", "háčik"), ("format", "formát (zdroj|štýl)"), ("nika", "nika")):
-        groups: dict[str, list[dict]] = {}
-        for v in ok.values():
-            groups.setdefault(v[dim] or "?", []).append(v)
-        for g, vs in sorted(groups.items()):
-            rest = [v for k, vv in groups.items() if k != g for v in vv]
-            for key, mname in metr:
-                xs = [v[key] for v in vs if not math.isnan(v[key])]
-                ys = [v[key] for v in rest if not math.isnan(v[key])]
-                if not xs:
-                    continue
-                m = statistics.fmean(xs)
-                if len(xs) >= MIN_GROUP and len(ys) >= MIN_GROUP:
+        for score, sname in (("score", "spoločné skóre (log, všetky platformy)"), ("shsv_score", "zdieľania+uloženia (log, TikTok+IG)")):
+            eff = shrunk_effects(cre, dim, score)
+            for g, (sh, n, raw) in sorted(eff.items()):
+                xs = [c[score] for c in cre.values() if (c[dim] or "?") == g and not math.isnan(c[score])]
+                ys = [c[score] for c in cre.values() if (c[dim] or "?") != g and not math.isnan(c[score])]
+                if n >= MIN_GROUP and len(ys) >= MIN_GROUP:
                     lo, hi = boot_ci(xs)
                     p = perm_diff(xs, ys)
-                    iv, ptxt = f"{fmt(lo, 2)} – {fmt(hi, 2)} (bootstrap po videách)", pfmt(p)
+                    ntests += 1
+                    iv, ptxt = f"{fmt(lo, 2)} – {fmt(hi, 2)} (bootstrap po kreatívach; surový priemer)", pfmt(p)
                     if p < 0.05:
-                        sig.append({"dim": title, "grp": g, "metric": mname, "mean": m, "rest": statistics.fmean(ys),
-                                    "n": len(xs), "p": p})
+                        sig.append({"dim": title, "grp": g, "metric": sname, "mean": raw, "rest": statistics.fmean(ys), "n": n, "p": p})
                 else:
-                    iv, ptxt, p = "", "netestované (n < %d videí)" % MIN_GROUP, float("nan")
-                rows.append({"parameter": f"{title} {g}: {mname}", "odhad": fmt(m, 2), "interval": iv, "n": f"{len(xs)} videí",
-                             "metoda": f"permutačný test skupina vs. ostatné na úrovni videí, p = {ptxt}",
-                             "key": f"tt_{dim}_{g}_{key}", "value": m})
-    ntests = sum(1 for r in rows if r["metoda"].endswith("p = netestované") is False and "p = " in r["metoda"] and "netest" not in r["metoda"])
+                    iv, ptxt = "", f"netestované (n < {MIN_GROUP} kreatív)"
+                rows.append({"parameter": f"{title} {g}: {sname}", "odhad": f"{fmt(sh, 2)} (zmenšený, w = {fmt(n / (n + K_SHRINK), 2)})",
+                             "interval": iv, "n": f"{n} kreatív",
+                             "metoda": f"empirický Bayes k = {K_SHRINK}; permutačný test skupina vs. ostatné, p = {ptxt}",
+                             "key": f"tt_{dim}_{g}_{score}", "value": sh})
     if sig:
-        notes.append(f"Významných (p < 0,05) je {len(sig)} z {ntests} testov; pri toľkých porovnaniach čakaj aj ~{fmt(0.05 * ntests, 1)} falošných. Berie sa ako podnet na overenie, nie ako dôkaz.")
+        notes.append(f"Významných (p < 0,05) je {len(sig)} z {ntests} testov; pri toľkých porovnaniach čakaj aj ~{fmt(0.05 * ntests, 1)} falošných. Podnet na overenie, nie dôkaz.")
     return rows, notes, sig
 
 
