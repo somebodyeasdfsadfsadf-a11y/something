@@ -27,9 +27,11 @@ render:
   # Podiel videí podľa priečinka vo footage/: stock = faceless (Pexels/Pixabay),
   # vlastne = tvoje zábery (bubny z mobilu, koncerty, skúšky). Priečinok, ktorý je prázdny, sa preskočí.
   footage_mix:
-    stock: 1.0
+    archive: 0.8          # surové zábery z Wikimedia Commons (tools/archive_fetch.py); prázdne = preskočí sa
+    stock: 0.2
     vlastne: 0.0          # keď nahráš vlastné zábery, daj napr. 0.5 a máš A/B test faceless vs. vlastné
   looks:
+    archive: phone
     stock: phone          # "mobilný" vzhľad: zrnitosť, jemné chvenie, tlmené farby, aby stock nevyzeral ako reklama
   font: Inter            # písmo je priložené v fonts/ (slovenská diakritika)
   fonts_dir: fonts

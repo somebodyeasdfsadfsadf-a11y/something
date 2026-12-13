@@ -19,3 +19,8 @@ tyzden.log
 footage/stock/*
 !footage/stock/.gitkeep
 !footage/stock/zdroje.csv
+
+footage/archive/clips/
+footage/archive/.dl/
+footage/archive/sheet-*.jpg
+!footage/archive/LICENSES.csv
