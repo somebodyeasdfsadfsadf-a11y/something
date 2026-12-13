@@ -827,7 +827,8 @@ def cmd_render(cfg: dict, song: str, n: int | None = None, typ: str = "test", pr
 
 LOG_FIELDS = ["datum", "platforma", "piesen", "uryvok_text", "format", "video_url",
               "video_id", "hook_id", "caption_id", "zdroj_zaberu", "styl", "nika", "cta_type", "slot", "text_na_obrazovke", "klip", "cas_od", "cas_do",
-              "popis", "postiz_post_id", "stav", "vytvorene", "batch", "typ"]
+              "popis", "postiz_post_id", "stav", "vytvorene", "batch", "typ",
+              "screen_tpl", "caption_tpl", "caption_styl", "tag_set"]
 
 
 def read_log(cfg: dict) -> list[dict]:
@@ -1055,6 +1056,7 @@ def cmd_publish(cfg: dict, song: str, start: str | None, confirm: bool) -> None:
                         "caption_id": (v.get("caption_row") or {}).get("hook_id", ""),
                         "cta_type": (v.get("caption_row") or {}).get("cta_type", ""),
                         "slot": (v.get("caption_row") or {}).get("slot", ""),
+                        **{k: (v.get("caption_row") or {}).get(k, "") for k in ("screen_tpl", "caption_tpl", "caption_styl", "tag_set")},
                         "text_na_obrazovke": v["overlay"], "klip": Path(v["clip"]).name,
                         "cas_od": v["start"], "cas_do": v["end"], "popis": cap.replace("\n", " "),
                         "postiz_post_id": pid, "stav": mode, "vytvorene": stamp,
@@ -1389,6 +1391,19 @@ def cmd_weights(cfg: dict) -> None:
     print(f"  -> {hf}")
 
 
+def captions_batch(cfg: dict, song: str) -> None:
+    """Váhy štýlov popisu a sád hashtagov + doplnenie nepoužitých riadkov do captions.csv (tools/captions_bandit.py)."""
+    tool = ROOT / "tools" / "captions_bandit.py"
+    if not tool.exists():
+        return
+    meta = song_meta(cfg, song)
+    n = meta.get("videos", cfg.get("render", {}).get("videos_per_song", 15))
+    for args in (["weights"], ["ensure", meta["title"], str(n)]):
+        r = subprocess.run([sys.executable, str(tool), *args])
+        if r.returncode:
+            print(f"  ! captions_bandit {args[0]} zlyhal (kód {r.returncode}), pokračujem so starými popismi")
+
+
 # --------------------------------------------------------------------------- cli
 
 
@@ -1446,6 +1461,7 @@ def main() -> None:
         ws = cfg.get("weekly_song")
         if ws:
             print(f"ďalšia dávka pre {ws}")
+            captions_batch(cfg, ws)
             cmd_hooks(cfg, ws)
             cmd_render(cfg, ws, None, typ="release")
             cmd_publish(cfg, ws, None, confirm=True)

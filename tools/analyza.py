@@ -279,7 +279,8 @@ def video_table(log: list[dict], metrics: list[dict]) -> dict[str, dict]:
         out[vid] = {"views": v["views"], "shares": v["shares"], "saves": v["saves"],
                     "watch": statistics.fmean(v["watch"]) if v["watch"] else float("nan"),
                     "hook": r.get("hook_id", ""), "format": f"{r.get('zdroj_zaberu', '')}|{r.get('styl', '')}",
-                    "nika": r.get("nika", "") or "?", "batch": r.get("batch", "") or "?", "piesen": r.get("piesen", "")}
+                    "nika": r.get("nika", "") or "?", "batch": r.get("batch", "") or "?", "piesen": r.get("piesen", ""),
+                    "caption_styl": r.get("caption_styl", "") or "?", "tag_set": r.get("tag_set", "") or "?"}
     return out
 
 
@@ -299,7 +300,8 @@ def tiktok(log: list[dict], metrics: list[dict]) -> tuple[list[dict], list[str],
         for v in ok.values():
             v[key] = f(v)
     metr = [("share", "zdieľania/1000"), ("save", "uloženia/1000"), ("watch", "čas pozerania (s)")]
-    for dim, title in (("hook", "háčik"), ("format", "formát (zdroj|štýl)"), ("nika", "nika")):
+    for dim, title in (("hook", "háčik"), ("format", "formát (zdroj|štýl)"), ("nika", "nika"),
+                       ("caption_styl", "štýl popisu"), ("tag_set", "sada hashtagov")):
         groups: dict[str, list[dict]] = {}
         for v in ok.values():
             groups.setdefault(v[dim] or "?", []).append(v)
@@ -384,7 +386,7 @@ def write_analyza(f: Path, today: dt.date, changes: list[str], notes: list[str],
             L.append(f"- {s['dim']} **{s['grp']}**, {s['metric']}: {fmt(s['mean'], 2)} vs. {fmt(s['rest'], 2)} ostatné, "
                      f"n = {s['n']} videí, p = {pfmt(s['p'])}")
     else:
-        L.append("- žiadny rozdiel medzi háčikmi, formátmi ani nikami nie je významný (p < 0,05)" if tt_rows
+        L.append("- žiadny rozdiel medzi háčikmi, formátmi, nikami, štýlmi popisu ani sadami hashtagov nie je významný (p < 0,05)" if tt_rows
                  else "- zatiaľ nie sú TikTok dáta, nie je čo testovať")
     L += ["", "## Čo dáta nepodporia", ""]
     L += [f"- {n}" for n in notes] or ["- nič"]
