@@ -6,6 +6,7 @@ paths:
   hooks_csv: strategy/hooky.csv      # háčiky (od analýzy v projekte)
   log_csv: strategy/videa-log.csv    # čo sa kedy publikovalo -> nahraj do projektu na analýzu
   metrics_csv: strategy/metriky.csv  # týždenné metriky -> nahraj do projektu na analýzu
+  batches_csv: strategy/batches.csv  # evidencia dávok T01, R01 ...
   captions_csv: strategy/captions.csv  # texty na obrazovku, popisy, hashtagy, niky (z projektu)
   slots_csv: strategy/posting_slots.csv  # časy zverejnenia podľa slotu
 

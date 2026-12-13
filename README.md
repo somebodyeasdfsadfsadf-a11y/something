@@ -101,3 +101,9 @@ Priečinok `strategy/` je jediný zdroj pravdy. Projekt v Claude ho číta z Git
 
 Prepočet váh: úspech videa = nadpriemerný súčet zdieľaní a uložení na 1 000 zhliadnutí; prvé 2 týždne rovnaké váhy; háčik bez úspechu po 6 videách vypadne (`vaha` = 0). Ručne ho môžeš vrátiť zmenou `vaha` v `hooky.csv`. Ručný prepočet: `python lavide.py weights`. Test: `python -m unittest discover -s tests`.
 Ak git nie je nastavený alebo zlyhá, týždenný beh pokračuje a len vypíše upozornenie, nič sa nestratí.
+
+## Dávky (T01, R01 …)
+
+Každý render je jedna dávka: `T01, T02 …` = test (`python lavide.py render spaky -n 3`), `R01, R02 …` = vydanie (`release` a týždenný beh, alebo `render --release`). ID je v názve súboru (`output/spaky/T01_spaky-SP-L1-ab12cd.mp4`), v `variants-T01.json`, vo výpise a v `strategy/videa-log.csv` (stĺpce `batch`, `typ`), `strategy/metriky.csv` (`batch`) a `strategy/batches.csv` (zoznam dávok).
+Whisper sa nespúšťa zbytočne: `release` použije `songs/<pieseň>/build/aligned.json`, ak je novší ako audio a text. Nové zarovnanie vynúti `python lavide.py release spaky --realign`.
+Týždenný beh píše `strategy/tyzden-sumar.md` (čo sa zmenilo vo váhách, ako sa darí hákom a nikám).

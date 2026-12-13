@@ -48,3 +48,25 @@ class WeightsTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BatchTest(unittest.TestCase):
+    def test_batch_ids_and_summary(self):
+        import csv, tempfile
+        with tempfile.TemporaryDirectory() as t:
+            t = Path(t)
+            cfg = {"paths": {"log_csv": str(t / "videa-log.csv"), "batches_csv": str(t / "batches.csv")}}
+            self.assertEqual(lavide.next_batch_id(cfg, "test"), "T01")
+            lavide.register_batch(cfg, "T01", "test", "spaky", 3)
+            lavide.register_batch(cfg, "R01", "release", "spaky", 3)
+            self.assertEqual(lavide.next_batch_id(cfg, "test"), "T02")
+            self.assertEqual(lavide.next_batch_id(cfg, "release"), "R02")
+            log, met = make()
+            for r in log:
+                r["nika"] = "introvert"; r["batch"] = "R01"
+            rep = {}
+            h, notes = lavide.recompute_weights(hooks(), log, met, TODAY, seed="t", report=rep)
+            lavide.write_summary(cfg, h, log, notes, rep)
+            md = (t / "tyzden-sumar.md").read_text(encoding="utf-8")
+            self.assertIn("| B |", md)
+            self.assertIn("R01: 18", md)
