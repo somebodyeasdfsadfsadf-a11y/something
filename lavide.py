@@ -471,7 +471,37 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         ev.append(f"Dialogue: 2,{ass_time(0)},{ass_time(min(dur, hold))},Top,,0,0,0,,{{\\fad(0,200)}}{wrap(top, chars)}")
     if style.get("verse", True):
         fade = int(tx.get("verse_fade_ms", 250))
-        if verse:
+        if style.get("karaoke"):
+            # jemné karaoke: biely text, slová sa rozsvecujú z ~55 % na 100 % nepriehľadnosti, bez farby a skákania
+            a0 = int(tx.get("karaoke_start_alpha", 0x73))  # 0x73 = 55 % nepriehľadnosť
+            ramp = int(tx.get("karaoke_ramp_ms", 180))
+            by_line = {}
+            for w in al["words"]:
+                if w["end"] > hook["start"] and w["start"] < hook["end"]:
+                    by_line.setdefault(w["line"], []).append(w)
+            keys = sorted(by_line)
+            for i in range(0, len(keys), 2):
+                grp = keys[i:i + 2]
+                s0 = max(0.0, by_line[grp[0]][0]["start"] - hook["start"] - 0.15)
+                nxt = keys[i + 2] if i + 2 < len(keys) else None
+                e0 = dur if nxt is None else max(s0 + 0.5, by_line[nxt][0]["start"] - hook["start"] - 0.15)
+                rows = []
+                for k in grp:
+                    cur, n = [], 0
+                    for w in by_line[k]:
+                        t = clean(w["w"])
+                        if not t:
+                            continue
+                        if n + len(t) > chars and cur:
+                            rows.append(cur); cur, n = [], 0
+                        ms = max(0, int((w["start"] - hook["start"] - s0) * 1000))
+                        cur.append(f"{{\\alpha&H{a0:02X}&\\t({ms},{ms + ramp},\\alpha&H00&)}}{t}")
+                        n += len(t) + 1
+                    if cur:
+                        rows.append(cur)
+                text = (chr(92) + "N").join(" ".join(r) for r in rows)
+                ev.append(f"Dialogue: 1,{ass_time(s0)},{ass_time(min(dur, e0))},Verse,,0,0,0,,{{\\fad({fade},{fade})}}{text}")
+        elif verse:
             # the verse from captions.csv ("/" = new line), shown at once
             lines = [x.strip() for x in verse.split("/") if x.strip()][:2]
             ev.append(f"Dialogue: 1,{ass_time(tx.get('verse_start_s', 0.3))},{ass_time(dur)},Verse,,0,0,0,,"
@@ -652,14 +682,42 @@ def plan_variants(cfg: dict, song: str, hooks: list[dict], n: int, seed: str) ->
     return variants
 
 
-def render_one(cfg: dict, al: dict, v: dict, audio: Path, out: Path) -> None:
+_NVENC: bool | None = None
+
+
+def have_nvenc() -> bool:
+    """True, ak ffmpeg vie h264_nvenc a grafická karta ho naozaj spustí (test na 1 snímke)."""
+    global _NVENC
+    if _NVENC is None:
+        try:
+            r = subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i",
+                                "color=c=black:s=256x256:d=0.1", "-frames:v", "1", "-c:v", "h264_nvenc",
+                                "-f", "null", "-"], capture_output=True, text=True, timeout=30)
+            _NVENC = r.returncode == 0
+        except (OSError, subprocess.TimeoutExpired):
+            _NVENC = False
+    return _NVENC
+
+
+def video_codec_args(rc: dict, preview: bool, gpu: bool) -> list[str]:
+    if gpu:
+        return ["-c:v", "h264_nvenc", "-preset", "p4" if preview else "p5", "-rc", "vbr", "-cq", "24" if preview else "21",
+                "-b:v", "0", "-profile:v", "high"]
+    preset = "ultrafast" if preview else rc.get("preset", "medium")
+    return ["-c:v", "libx264", "-preset", preset, "-crf", str(30 if preview else rc.get("crf", 20)), "-profile:v", "high"]
+
+
+def render_one(cfg: dict, al: dict, v: dict, audio: Path, out: Path, preview: bool = False) -> None:
     rc = cfg.get("render", {})
+    if preview:  # krátky náhľad: prvých pár sekúnd
+        v = {**v, "end": min(v["end"], v["start"] + rc.get("preview_s", 6))}
     dur = v["end"] - v["start"]
     work = out.with_suffix("")
     ass = work.with_suffix(".ass")
     ass.write_text(build_ass(al, v, v["overlay"], v["title"], cfg, v["style"]), encoding="utf-8")
     clip = Path(v["clip"])
-    W, H, fps = 1080, 1920, rc.get("fps", 30)
+    fps = rc.get("fps", 30)
+    W, H = (540, 960) if preview else (1080, 1920)
     if clip.suffix.lower() in IMAGE_EXT:
         frames = int(dur * fps) + 1
         vin = ["-loop", "1", "-framerate", str(fps), "-t", f"{dur:.2f}", "-i", str(clip)]
@@ -688,10 +746,18 @@ def render_one(cfg: dict, al: dict, v: dict, audio: Path, out: Path) -> None:
     cmd = ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", *vin,
            "-ss", f"{v['start']:.3f}", "-t", f"{dur:.3f}", "-i", str(audio),
            "-map", "0:v", "-map", "1:a", "-vf", vf, "-af", af, "-t", f"{dur:.3f}",
-           "-c:v", "libx264", "-preset", rc.get("preset", "medium"), "-crf", str(rc.get("crf", 20)),
-           "-profile:v", "high", "-c:a", "aac", "-b:a", "192k", "-ar", "44100",
+           "@VCODEC@", "-c:a", "aac", "-b:a", "192k", "-ar", "44100",
            "-movflags", "+faststart", str(out)]
-    run(cmd)
+    enc = rc.get("encoder", "auto")  # auto = NVENC ak sa dá, inak CPU; cpu / nvenc vynúti
+    gpu = enc == "nvenc" or (enc == "auto" and have_nvenc())
+    i = cmd.index("@VCODEC@")
+    if gpu:
+        try:
+            run(cmd[:i] + video_codec_args(rc, preview, True) + cmd[i + 1:])
+            return
+        except SystemExit:
+            print("  NVENC zlyhal, kódujem na CPU")
+    run(cmd[:i] + video_codec_args(rc, preview, False) + cmd[i + 1:])
 
 
 BATCH_FIELDS = ["batch", "typ", "piesen", "datum", "videi"]
@@ -723,18 +789,18 @@ def register_batch(cfg: dict, batch: str, typ: str, song: str, n: int) -> None:
         w.writerow({"batch": batch, "typ": typ, "piesen": song, "datum": dt.date.today().isoformat(), "videi": n})
 
 
-def cmd_render(cfg: dict, song: str, n: int | None = None, typ: str = "test") -> list[dict]:
+def cmd_render(cfg: dict, song: str, n: int | None = None, typ: str = "test", preview: bool = False) -> list[dict]:
     d = song_dir(cfg, song)
     al = load_aligned(cfg, song)
     hf = d / "build" / "hooks.json"
     hooks = json.loads(hf.read_text(encoding="utf-8")) if hf.exists() else cmd_hooks(cfg, song)
     if not hooks:
         sys.exit("Žiadne háčiky na render.")
-    n = n or song_meta(cfg, song).get("videos", cfg.get("render", {}).get("videos_per_song", 15))
-    batch = next_batch_id(cfg, typ)
+    n = n or (3 if preview else song_meta(cfg, song).get("videos", cfg.get("render", {}).get("videos_per_song", 15)))
+    batch = "P" if preview else next_batch_id(cfg, typ)
     variants = plan_variants(cfg, song, hooks, n, seed=f"{song}-{batch}")
-    print(f"=== dávka {batch} ({'TEST' if typ == 'test' else 'VYDANIE'}) · {song} ===")
-    outdir = p(cfg, "output") / song
+    print(f"=== dávka {batch} ({'NÁHĽAD 540x960' if preview else 'TEST' if typ == 'test' else 'VYDANIE'}) · {song} ===")
+    outdir = p(cfg, "output") / song / ("preview" if preview else "")
     outdir.mkdir(parents=True, exist_ok=True)
     audio = find_audio(d)
     for i, v in enumerate(variants, 1):
@@ -745,7 +811,10 @@ def cmd_render(cfg: dict, song: str, n: int | None = None, typ: str = "test") ->
             print(f"  [{i}/{len(variants)}] {out.name} (už existuje)")
             continue
         print(f"  [{i}/{len(variants)}] {out.name}  {v['hook_id']} · {Path(v['clip']).name} · {v['overlay'][:40]}")
-        render_one(cfg, al, v, audio, out)
+        render_one(cfg, al, v, audio, out, preview)
+    if preview:
+        print(f"  -> náhľad {len(variants)} videí v {outdir} (nezapisuje sa do logu ani dávok)")
+        return variants
     txt = json.dumps(variants, ensure_ascii=False, indent=1)
     (outdir / f"variants-{batch}.json").write_text(txt, encoding="utf-8")
     (outdir / "variants.json").write_text(txt, encoding="utf-8")  # posledná dávka, z nej berie publish
@@ -1334,6 +1403,7 @@ def main() -> None:
             s.add_argument("-n", type=int, help="počet videí")
         if c == "render":
             s.add_argument("--release", action="store_true", help="dávka je ostré vydanie (R01...), inak test (T01...)")
+            s.add_argument("--preview", action="store_true", help="rýchly náhľad: 540x960, krátke, ultrafast, bez zápisu do logu")
         if c == "release":
             s.add_argument("--realign", action="store_true", help="znova spustiť Whisper aj keď je aligned.json aktuálny")
         if c in ("publish", "release"):
@@ -1360,7 +1430,7 @@ def main() -> None:
     elif a.cmd == "hooks":
         cmd_hooks(cfg, a.song)
     elif a.cmd == "render":
-        cmd_render(cfg, a.song, a.n, typ="release" if a.release else "test")
+        cmd_render(cfg, a.song, a.n, typ="release" if a.release else "test", preview=a.preview)
     elif a.cmd == "publish":
         cmd_publish(cfg, a.song, a.start, a.confirm)
     elif a.cmd == "release":
