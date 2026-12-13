@@ -79,5 +79,5 @@ class AnalyzaDims(unittest.TestCase):
         met = [{"stiahnute": "d", "video_id": f"v{i}", "platforma": "tiktok", "metrika": lab, "hodnota": val}
                for i in range(12) for lab, val in (("Views", 1000), ("Shares", 30 if i < 6 else 2), ("Saves", 1))]
         rows, _notes, sig = A.tiktok(log, met)
-        self.assertTrue(any(r["parameter"].startswith("sada hashtagov X") and r["n"] == "6 videí" and r["interval"] for r in rows))
-        self.assertTrue(any(s["dim"] == "sada hashtagov" for s in sig))
+        self.assertTrue(any(r["parameter"].startswith("sada hashtagov X: zdieľania") and r["n"] == "6 kreatív" and r["interval"] for r in rows))
+        self.assertTrue(any(s["dim"] == "sada hashtagov" and s["grp"] == "X" for s in sig))

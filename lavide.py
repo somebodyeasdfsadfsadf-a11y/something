@@ -1255,22 +1255,36 @@ METRIC_ALIASES = {
 }
 
 
+PLATFORM_WEIGHT = {"tiktok": 1.0, "instagram": 0.5}  # zdieľania/uloženia majú len TikTok a IG; TikTok váži najviac
+
+
 def video_totals(log: list[dict], metrics: list[dict]) -> dict[str, dict]:
-    """Per video_id: views/shares/saves summed over platforms, from the latest snapshot of each metric."""
+    """Per video_id: vážené views/shares/saves z platforiem, ktoré vracajú zdieľania alebo uloženia (YouTube nie,
+    jeho zhliadnutia by riedili pomer). Z poslednej snímky každej metriky."""
     latest: dict[tuple, tuple[str, float]] = {}
     for m in metrics:
         try:
             val = float(m.get("hodnota") or 0)
         except ValueError:
             continue
-        k = (m["video_id"], m.get("platforma", ""), (m.get("metrika") or "").strip().lower())
+        k = (m["video_id"], (m.get("platforma", "") or "").lower(), (m.get("metrika") or "").strip().lower())
         if k not in latest or m.get("stiahnute", "") >= latest[k][0]:
             latest[k] = (m.get("stiahnute", ""), val)
-    out: dict[str, dict] = {}
-    for (vid, _plat, label), (_d, val) in latest.items():
+    per: dict[tuple, dict] = {}
+    for (vid, plat, label), (_d, val) in latest.items():
         for key, names in METRIC_ALIASES.items():
             if label in names:
-                out.setdefault(vid, {"views": 0.0, "shares": 0.0, "saves": 0.0})[key] += val
+                per.setdefault((vid, plat), {})[key] = val
+    out: dict[str, dict] = {}
+    for (vid, plat), c in per.items():
+        if "shares" not in c and "saves" not in c:
+            continue
+        w = next((x for k, x in PLATFORM_WEIGHT.items() if k in plat), 0.0)
+        if w <= 0:
+            continue
+        t = out.setdefault(vid, {"views": 0.0, "shares": 0.0, "saves": 0.0})
+        for key in ("views", "shares", "saves"):
+            t[key] += w * c.get(key, 0.0)
     return out
 
 
