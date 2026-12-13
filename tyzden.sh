@@ -1,3 +1,21 @@
 #!/usr/bin/env bash
-set -e; cd "$(dirname "$0")"; source .venv/bin/activate
+# Týždenný beh: git pull -> metriky + váhy + render + publish -> git push logov. Bez gitu beží ako doteraz.
+cd "$(dirname "$0")" || exit 1
+source .venv/bin/activate
+GIT=0
+if command -v git >/dev/null 2>&1 && git rev-parse --is-inside-work-tree >/dev/null 2>&1; then GIT=1; fi
+if [ "$GIT" = 1 ]; then
+  git pull --rebase --autostash >> tyzden.log 2>&1 || { echo "! git pull zlyhal, pokračujem s lokálnymi súbormi (pozri tyzden.log)"; git rebase --abort >/dev/null 2>&1; }
+else
+  echo "! git nie je nastavený, preskakujem pull/push"
+fi
 python lavide.py tyzden >> tyzden.log 2>&1
+RC=$?
+if [ "$GIT" = 1 ]; then
+  git add strategy/videa-log.csv strategy/metriky.csv strategy/hooky.csv >> tyzden.log 2>&1
+  if ! git diff --cached --quiet; then
+    git commit -m "Týždenný beh $(date +%F): logy, metriky, váhy" >> tyzden.log 2>&1
+    git push >> tyzden.log 2>&1 || echo "! git push zlyhal, dáta sú uložené lokálne a pošlú sa nabudúce"
+  fi
+fi
+exit $RC

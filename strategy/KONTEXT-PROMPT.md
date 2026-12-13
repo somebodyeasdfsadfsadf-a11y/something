@@ -53,3 +53,7 @@ Marketing robím sám ako vedľajší projekt. Chcem čo najväčší efekt pri 
 
 ## Ako so mnou pracovať
 Najprv si prečítaj súbory v `strategy/`. Nepýtaj sa znova na veci, ktoré sú tu. Šetri tokeny: krátke odpovede, výsledky zapisuj do súborov. Pred pripojením účtov alebo zverejnením čohokoľvek sa ma spýtaj.
+
+## Zásada: pôsobiť prirodzene, nie ako marketing
+Všetko (popisy, text vo videu, formáty) má pôsobiť prirodzene a osobne, v prvej osobe, nie ako reklama ani karaoke. Žiadny nadpis ani názov piesne vo videu (spodok prekrýva TikTok). Pravidlá a príklady sú v `tiktok-captions-pravidla.md`.
+Aktuálne popisy a formáty sú len **východiskový bod na experimentovanie**. Keď dáta ukážu víťazov, uložia sa do `strategy/vitazi.md` (popis, text, formát, nika, výsledky) a tie sa použijú ako základ pre ďalšie piesne a vydania.

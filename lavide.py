@@ -412,12 +412,23 @@ def format_overlay(fmt: str) -> str:
     return m.group(1).strip() if m else ""
 
 
+EMOJI = re.compile("[\U0001F000-\U0001FAFF\u2600-\u27BF\uFE0F\u200D]")
+
+
 def build_ass(al: dict, hook: dict, overlay: str, title: str, cfg: dict, style: dict) -> str:
+    """Text layout from strategy/tiktok-captions-pravidla.md:
+    top = one first-person sentence, lowercase, y ~300-600 px, shown from 0 s;
+    bottom = one verse (1-2 lines) at once with a fade, band y ~1000-1350 px, ~75 % width;
+    white text with outline and shadow, no karaoke, no colour, no emoji, no song title.
+    Safe-zone pixels are unofficial: check with one private upload."""
     rc = cfg.get("render", {})
+    tx = rc.get("text", {})
     font = rc.get("font", "Inter")
     W, H = 1080, 1920
     dur = hook["end"] - hook["start"]
-    hi = style.get("highlight", "&H0000D7FF")  # ASS BGR: warm yellow
+    ml, mr = tx.get("margin_left", 130), tx.get("margin_right", 190)  # right edge has TikTok buttons
+    top_y = tx.get("top_y", 330)               # top of the sentence block
+    verse_bottom = tx.get("verse_bottom_y", 1350)  # bottom of the verse block
     head = f"""[Script Info]
 ScriptType: v4.00+
 PlayResX: {W}
@@ -427,58 +438,47 @@ ScaledBorderAndShadow: yes
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Hook,{font},{style.get('hook_size', 64)},&H00FFFFFF,&H00FFFFFF,&H00000000,&H64000000,1,0,0,0,100,100,0,0,{style.get('hook_border', 1)},5,0,8,80,80,{style.get('hook_y', 260)},1
-Style: Lyric,{font},{style.get('lyric_size', 72)},{hi},&H00FFFFFF,&H00000000,&H80000000,1,0,0,0,100,100,0,0,1,5,2,2,70,70,{style.get('lyric_y', 520)},1
-Style: Tag,{font},38,&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,1,0,0,0,100,100,0,0,1,3,0,2,60,60,150,1
+Style: Top,{font},{tx.get('top_size', 62)},&H00FFFFFF,&H00FFFFFF,&H00000000,&H96000000,1,0,0,0,100,100,0,0,1,4,3,8,{ml},{mr},{top_y},1
+Style: Verse,{font},{tx.get('verse_size', 58)},&H00FFFFFF,&H00FFFFFF,&H00000000,&H96000000,1,0,0,0,100,100,0,0,1,4,3,2,{ml},{mr},{H - verse_bottom},1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 """
+    chars = tx.get("chars_per_line", 26)
+
+    def clean(t: str) -> str:
+        return re.sub(r"\s+", " ", EMOJI.sub("", ass_escape(t))).strip()
+
     ev = []
-    if overlay and style.get("overlay", True):
-        steps = [x.strip() for x in overlay.split("|") if x.strip()]
-        if style.get("lyrics", True) or len(steps) == 1:
-            # karaoke already shows the sung words, so only the hook text stays on screen
-            ev.append(f"Dialogue: 2,{ass_time(0)},{ass_time(dur)},Hook,,0,0,0,,{{\\fad(150,0)}}{wrap(ass_escape(steps[0]), 24)}")
+    steps = [x.strip() for x in (overlay or "").split("|")]
+    top = clean(steps[0]) if steps and steps[0] else ""
+    verse = clean(steps[1]) if len(steps) > 1 and steps[1] else ""
+    if top and style.get("top", True):
+        if tx.get("lowercase_top", True):
+            top = top.lower()
+        hold = tx.get("top_hold_s", 0) or dur  # 0 = whole video
+        ev.append(f"Dialogue: 2,{ass_time(0)},{ass_time(min(dur, hold))},Top,,0,0,0,,{{\\fad(0,200)}}{wrap(top, chars)}")
+    if style.get("verse", True):
+        fade = int(tx.get("verse_fade_ms", 250))
+        if verse:
+            # the verse from captions.csv ("/" = new line), shown at once
+            lines = [x.strip() for x in verse.split("/") if x.strip()][:2]
+            ev.append(f"Dialogue: 1,{ass_time(tx.get('verse_start_s', 0.3))},{ass_time(dur)},Verse,,0,0,0,,"
+                      f"{{\\fad({fade},{fade})}}{(chr(92) + 'N').join(wrap(l, chars) for l in lines)}")
         else:
-            cut = min(3.5, dur / 3)
-            ev.append(f"Dialogue: 2,{ass_time(0)},{ass_time(cut)},Hook,,0,0,0,,{{\\fad(150,100)}}{wrap(ass_escape(steps[0]), 24)}")
-            ev.append(f"Dialogue: 2,{ass_time(cut)},{ass_time(dur)},Hook,,0,0,0,,{{\\fad(150,0)}}{wrap(ass_escape(steps[1]), 24)}")
-    if style.get("lyrics", True):
-        by_line: dict[int, list[dict]] = {}
-        for w in al["words"]:
-            if w["end"] > hook["start"] and w["start"] < hook["end"]:
-                by_line.setdefault(w["line"], []).append(w)
-        for li, ws in sorted(by_line.items()):
-            s = ws[0]["start"] - hook["start"]
-            e = min(dur, ws[-1]["end"] - hook["start"] + 0.35)
-            nxt = [x for x in by_line if x > li]
-            if nxt:
-                e = min(e + 1.5, by_line[nxt[0]][0]["start"] - hook["start"])
-            s = max(0.0, s - 0.1)
-            if e - s < 0.3:
-                continue
-            # karaoke: \kf fills SecondaryColour -> PrimaryColour word by word
-            parts, cursor = [], s
-            chunk_len, linebuf = 0, []
-            for w in ws:
-                ws_rel = max(0.0, w["start"] - hook["start"])
-                gap = max(0.0, ws_rel - cursor)
-                dur_w = max(0.05, w["end"] - max(w["start"], hook["start"]))
-                txt = ass_escape(w["w"])
-                if chunk_len + len(txt) > 24 and linebuf:
-                    parts.append(r"\N")
-                    chunk_len = 0
-                if gap > 0.02:
-                    parts.append(f"{{\\k{int(gap * 100)}}}")
-                parts.append(f"{{\\kf{int(dur_w * 100)}}}{txt} ")
-                linebuf.append(txt)
-                chunk_len += len(txt) + 1
-                cursor = ws_rel + dur_w
-            ev.append(f"Dialogue: 1,{ass_time(s)},{ass_time(e)},Lyric,,0,0,0,,{''.join(parts).strip()}")
-    tag = style.get("tag", "{title} · LaVide").format(title=title)
-    if tag:
-        ev.append(f"Dialogue: 0,{ass_time(0)},{ass_time(dur)},Tag,,0,0,0,,{ass_escape(tag)}")
+            # no verse in captions: the sung lines, one verse (2 lines) at a time, with a fade
+            by_line: dict[int, list[dict]] = {}
+            for w in al["words"]:
+                if w["end"] > hook["start"] and w["start"] < hook["end"]:
+                    by_line.setdefault(w["line"], []).append(w)
+            keys = sorted(by_line)
+            for i in range(0, len(keys), 2):
+                grp = keys[i:i + 2]
+                s0 = max(0.0, by_line[grp[0]][0]["start"] - hook["start"] - 0.15)
+                nxt = keys[i + 2] if i + 2 < len(keys) else None
+                e0 = dur if nxt is None else max(s0 + 0.5, by_line[nxt][0]["start"] - hook["start"] - 0.15)
+                text = (chr(92) + "N").join(wrap(clean(al["lines"][k]), chars) for k in grp)
+                ev.append(f"Dialogue: 1,{ass_time(s0)},{ass_time(min(dur, e0))},Verse,,0,0,0,,{{\\fad({fade},{fade})}}{text}")
     return head + "\n".join(ev) + "\n"
 
 
@@ -1117,6 +1117,114 @@ def cmd_metrics(cfg: dict, days: int) -> None:
     print(f"  -> {out}")
 
 
+# --------------------------------------------------------------------------- weights (Thompson sampling)
+
+METRIC_ALIASES = {
+    "views": ("views", "impressions", "plays", "video views", "zhliadnutia"),
+    "shares": ("shares", "share", "zdielania", "zdieľania"),
+    "saves": ("saves", "save", "bookmarks", "favorites", "ulozenia", "uloženia"),
+}
+
+
+def video_totals(log: list[dict], metrics: list[dict]) -> dict[str, dict]:
+    """Per video_id: views/shares/saves summed over platforms, from the latest snapshot of each metric."""
+    latest: dict[tuple, tuple[str, float]] = {}
+    for m in metrics:
+        try:
+            val = float(m.get("hodnota") or 0)
+        except ValueError:
+            continue
+        k = (m["video_id"], m.get("platforma", ""), (m.get("metrika") or "").strip().lower())
+        if k not in latest or m.get("stiahnute", "") >= latest[k][0]:
+            latest[k] = (m.get("stiahnute", ""), val)
+    out: dict[str, dict] = {}
+    for (vid, _plat, label), (_d, val) in latest.items():
+        for key, names in METRIC_ALIASES.items():
+            if label in names:
+                out.setdefault(vid, {"views": 0.0, "shares": 0.0, "saves": 0.0})[key] += val
+    return out
+
+
+def recompute_weights(hooks: list[dict], log: list[dict], metrics: list[dict], today: dt.date,
+                      warmup_days: int = 14, min_views: int = 100, drop_after: int = 6,
+                      draws: int = 4000, floor: float = 0.1, seed: str = "") -> tuple[list[dict], list[str]]:
+    """Thompson sampling over hooks (hooky.csv rows). Success of a video = shares+saves per 1000 views above
+    the average of all measured videos. Returns (new hook rows, notes). Hooks with weight 0 stay 0."""
+    notes: list[str] = []
+    dates = [r["datum"][:10] for r in log if r.get("datum")]
+    if not dates:
+        return hooks, ["žiadne videá v logu, váhy ostávajú"]
+    first = dt.date.fromisoformat(min(dates))
+    if (today - first).days < warmup_days:
+        return hooks, [f"prvé {warmup_days} dní: rovnaké váhy (log od {first})"]
+    totals = video_totals(log, metrics)
+    rates = {v: (t["shares"] + t["saves"]) / t["views"] * 1000 for v, t in totals.items() if t["views"] >= min_views}
+    if not rates:
+        return hooks, [f"žiadne video nemá aspoň {min_views} zhliadnutí, váhy ostávajú"]
+    avg = sum(rates.values()) / len(rates)
+    notes.append(f"priemer zdieľania+uloženia na 1000 zhliadnutí: {avg:.1f} ({len(rates)} videí)")
+    vid_hook = {}
+    for r in log:
+        vid_hook[r.get("video_id")] = r.get("hook_id")
+    stats: dict[str, list[int]] = {}  # hook_id -> [successes, failures]
+    for vid, rate in rates.items():
+        hid = vid_hook.get(vid)
+        if hid:
+            s = stats.setdefault(hid, [0, 0])
+            s[0 if rate > avg else 1] += 1
+    rng = random.Random(f"{seed}{today.isoformat()}")
+    by_song: dict[str, list[dict]] = {}
+    for h in hooks:
+        by_song.setdefault(h["piesen"], []).append(h)
+    for song, rows in by_song.items():
+        arms = [h for h in rows if float(h.get("vaha") or 0) > 0]
+        for h in arms:
+            s, f = stats.get(h["lyric_ref"], [0, 0])
+            if s == 0 and s + f >= drop_after:
+                h["vaha"] = "0"
+                h["stav"] = (h.get("stav", "") + f" | vypadol po {s + f} videách bez úspechu ({today})").strip(" |")
+                notes.append(f"{h['lyric_ref']}: vypadol ({s + f} videí, 0 úspechov)")
+        arms = [h for h in arms if float(h["vaha"]) > 0]
+        if len(arms) < 2:
+            continue
+        wins = {h["lyric_ref"]: 0 for h in arms}
+        for _ in range(draws):
+            draw = {h["lyric_ref"]: rng.betavariate(1 + stats.get(h["lyric_ref"], [0, 0])[0],
+                                                    1 + stats.get(h["lyric_ref"], [0, 0])[1]) for h in arms}
+            wins[max(draw, key=draw.get)] += 1
+        raw = {k: max(floor / len(arms), w / draws) for k, w in wins.items()}
+        tot = sum(raw.values())
+        for h in arms:
+            h["vaha"] = f"{raw[h['lyric_ref']] / tot * len(arms):.2f}"
+            notes.append(f"{h['lyric_ref']}: váha {h['vaha']} (úspechy {stats.get(h['lyric_ref'], [0, 0])})")
+    return hooks, notes
+
+
+def cmd_weights(cfg: dict) -> None:
+    hf = p(cfg, "hooks_csv")
+    if not hf.exists():
+        print("  hooky.csv chýba")
+        return
+    with open(hf, encoding="utf-8-sig", newline="") as fh:
+        rd = csv.DictReader(fh)
+        fields, hooks = rd.fieldnames, list(rd)
+    mf = p(cfg, "metrics_csv")
+    metrics = []
+    if mf.exists():
+        with open(mf, encoding="utf-8-sig", newline="") as fh:
+            metrics = list(csv.DictReader(fh))
+    hooks, notes = recompute_weights(hooks, read_log(cfg), metrics, dt.date.today())
+    for n in notes:
+        print("  " + n)
+    tmp = hf.with_suffix(".tmp")
+    with open(tmp, "w", newline="", encoding="utf-8") as fh:
+        w = csv.DictWriter(fh, fieldnames=fields, extrasaction="ignore")
+        w.writeheader()
+        w.writerows(hooks)
+    tmp.replace(hf)
+    print(f"  -> {hf}")
+
+
 # --------------------------------------------------------------------------- cli
 
 
@@ -1138,6 +1246,7 @@ def main() -> None:
     w = sub.add_parser("tyzden", help="týždenná údržba: metriky (a render ďalšej dávky, ak je pieseň v config weekly_song)")
     m = sub.add_parser("metrics")
     m.add_argument("--days", type=int, default=30)
+    sub.add_parser("weights", help="prepočíta váhy háčikov v hooky.csv (Thompson sampling)")
     sub.add_parser("channels", help="vypíše ID kanálov v Postize")
     a = ap.parse_args()
     for stream in (sys.stdout, sys.stderr):  # Windows konzola (cp1252) nevie diakritiku
@@ -1164,6 +1273,7 @@ def main() -> None:
         cmd_stock(cfg, a.song, a.per_query)
     elif a.cmd == "tyzden":
         cmd_metrics(cfg, 30)
+        cmd_weights(cfg)
         ws = cfg.get("weekly_song")
         if ws:
             print(f"ďalšia dávka pre {ws}")
@@ -1172,6 +1282,8 @@ def main() -> None:
             cmd_publish(cfg, ws, None, confirm=True)
     elif a.cmd == "metrics":
         cmd_metrics(cfg, a.days)
+    elif a.cmd == "weights":
+        cmd_weights(cfg)
     elif a.cmd == "channels":
         for i in Postiz(cfg).integrations():
             print(f"  {i.get('identifier') or i.get('providerIdentifier')}: {i.get('name')}  id={i.get('id')}")
