@@ -113,3 +113,7 @@ Týždenný beh píše `strategy/tyzden-sumar.md` (čo sa zmenilo vo váhách, a
 - Štýl `karaoke-jemne` (v `config.yaml` → `render.styles`): biely text s obrysom, slová sa rozsvecujú z 55 % na 100 % nepriehľadnosti, bez farby. Je len jedným zo 4 striedajúcich sa štýlov. Vypneš ho zmazaním riadkov v `styles`.
 - `python lavide.py render spaky --preview`: rýchly náhľad (540x960, prvých 6 s, ultrafast), ukladá do `output/<pieseň>/preview/`, nezapisuje do logu ani dávok.
 - Kódovanie: `render.encoder: auto` použije grafickú kartu (NVENC), ak ju ffmpeg aj karta zvládnu, inak CPU. Vynútiť môžeš `cpu` alebo `nvenc`. Pri zlyhaní NVENC sa automaticky kóduje na CPU.
+
+## Týždenná štatistická analýza
+
+`tyzden.bat` po metrikách a váhach spustí `python tools/analyza.py` (bez tokenov, len štandardná knižnica). Píše `strategy/model-prehlad.md` (parameter, odhad, 95 % interval, n), `strategy/tyzden-analyza.md` (čo sa zmenilo, čo je významné, čo dáta nepodporia, čo vyžaduje interpretáciu) a `strategy/model-historia.csv`. Zahŕňa save rate piesní (Wilson), trend štartu (Spearman, exaktný permutačný test), konverziu fanúšikov a zdvih, a pri TikTok/Reels/Shorts rozdiely podľa háčika, formátu a niky (testy na úrovni videí, min. 5 videí na skupinu a 100 zhliadnutí na video). Spustiť ručne: `python tools/analyza.py`.
