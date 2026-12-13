@@ -82,3 +82,22 @@ Potom nahraj `strategy/videa-log.csv` a `strategy/metriky.csv` do projektu v Cla
 | `python lavide.py channels` | vypíše ID kanálov v Postize |
 
 Ak Whisper zle trafí text, daj do priečinka piesne `lyrics.lrc` (synchronizovaný text) a Whisper sa preskočí. Alebo vpíš presné časy do `hooky.csv` (`cas_od`, `cas_do` v sekundách).
+
+
+## Prepojenie s GitHubom a týždenná rutina (Windows)
+
+Priečinok `strategy/` je jediný zdroj pravdy. Projekt v Claude ho číta z GitHubu, takže nič nekopíruješ ručne.
+
+**Raz (cca 5 minút)**
+1. Nainštaluj git: `winget install Git.Git`, potom zavri a znova otvor terminál.
+2. Nastav meno: `git config --global user.name "Tvoje Meno"` a `git config --global user.email "tvoj@email"`.
+3. Prihlás sa do GitHubu: `winget install GitHub.cli`, potom `gh auth login` (GitHub.com, HTTPS, prehliadač) a `gh auth setup-git`.
+4. Priečinok `lavide-video` musí byť klon repozitára (`git clone https://github.com/somebodyeasdfsadfsadf-a11y/lavide-video.git`). Súbor `.env` a MP3 sa nikdy nenahrávajú (sú v `.gitignore`).
+
+**Každý pondelok**
+1. Stiahni export zo Spotify for Artists (jediné, čo zostáva ručné, Spotify na to nemá API) a nahraj ho do projektu v Claude.
+2. Dvojklik na `tyzden.bat` (Mac/Linux `./tyzden.sh`). Sám: `git pull`, stiahne metriky, prepočíta váhy háčikov (Thompson sampling, bez tokenov), vyrobí a naplánuje videá a pushne `videa-log.csv`, `metriky.csv` a `hooky.csv`.
+3. V Postize schváľ front.
+
+Prepočet váh: úspech videa = nadpriemerný súčet zdieľaní a uložení na 1 000 zhliadnutí; prvé 2 týždne rovnaké váhy; háčik bez úspechu po 6 videách vypadne (`vaha` = 0). Ručne ho môžeš vrátiť zmenou `vaha` v `hooky.csv`. Ručný prepočet: `python lavide.py weights`. Test: `python -m unittest discover -s tests`.
+Ak git nie je nastavený alebo zlyhá, týždenný beh pokračuje a len vypíše upozornenie, nič sa nestratí.

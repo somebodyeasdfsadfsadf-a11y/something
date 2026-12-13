@@ -23,7 +23,6 @@ hooks:
 
 render:
   videos_per_song: 15
-  # A/B test formátov: podiel videí podľa priečinka vo footage/ (kapela = vaše zábery, stock = faceless)
   # Podiel videí podľa priečinka vo footage/: stock = faceless (Pexels/Pixabay),
   # vlastne = tvoje zábery (bubny z mobilu, koncerty, skúšky). Priečinok, ktorý je prázdny, sa preskočí.
   footage_mix:
@@ -36,21 +35,28 @@ render:
   fps: 30
   crf: 20
   preset: medium
-  # každý štýl = iný vizuálny formát, aby videá neboli kópie
+  # Text podľa strategy/tiktok-captions-pravidla.md. Pixely bezpečnej zóny sú neoficiálne:
+  # pred prvou dávkou nahraj 1 video ako súkromné a pozri, či text nezakrýva TikTok.
+  text:
+    top_y: 330             # horná veta začína na y ~330 px (pásmo 300–600)
+    top_size: 62
+    top_hold_s: 0          # 0 = veta ostane celé video; napr. 3 = zmizne po 3 s
+    lowercase_top: true
+    verse_bottom_y: 1350   # spodok verša (pásmo 1000–1350), pod tým nič
+    verse_size: 58
+    verse_start_s: 0.3
+    verse_fade_ms: 250
+    margin_left: 130       # ~75 % šírky, vpravo väčšia rezerva kvôli tlačidlám
+    margin_right: 190
+    chars_per_line: 30
+  # A/B varianty textu (striedajú sa): veta + verš, len veta, len verš
   styles:
-    - name: text-hore          # háčik hore, karaoke text dole
-      hook_y: 260
-      lyric_y: 520
-    - name: len-text           # bez karaoke, len veľký háčik (POV formát)
-      lyrics: false
-      hook_size: 76
-      hook_y: 700
-      dim: 0.5
-    - name: karaoke            # bez háčika, iba spievaný text
-      overlay: false
-      lyric_size: 84
-      lyric_y: 820
-      dim: 0.4
+    - name: veta-vers
+    - name: len-veta
+      verse: false
+    - name: len-vers
+      top: false
+      dim: 0.35
 
 stock:
   # Hľadania sa automaticky odvodia z textu piesne (vlak, dážď, auto ...). Vlastné: song.yaml -> stock_queries

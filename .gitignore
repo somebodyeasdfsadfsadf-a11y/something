@@ -9,3 +9,13 @@ footage/vlastne/*
 songs/*/audio.*
 *.mp4
 *.wav
+*.mp3
+*.m4a
+*.mov
+*.zip
+tyzden.log
+.env.*
+!.env.example
+footage/stock/*
+!footage/stock/.gitkeep
+!footage/stock/zdroje.csv
