@@ -1274,7 +1274,7 @@ def video_totals(log: list[dict], metrics: list[dict]) -> dict[str, dict]:
 
 def recompute_weights(hooks: list[dict], log: list[dict], metrics: list[dict], today: dt.date,
                       warmup_days: int = 14, min_views: int = 100, drop_after: int = 6,
-                      draws: int = 4000, floor: float = 0.1, seed: str = "",
+                      draws: int = 4000, floor: float = 0.1, seed: str = "", explore: float = 0.2,
                       report: dict | None = None) -> tuple[list[dict], list[str]]:
     """Thompson sampling over hooks (hooky.csv rows). Success of a video = shares+saves per 1000 views above
     the average of all measured videos. Returns (new hook rows, notes). Hooks with weight 0 stay 0."""
@@ -1282,9 +1282,6 @@ def recompute_weights(hooks: list[dict], log: list[dict], metrics: list[dict], t
     dates = [r["datum"][:10] for r in log if r.get("datum")]
     if not dates:
         return hooks, ["žiadne videá v logu, váhy ostávajú"]
-    first = dt.date.fromisoformat(min(dates))
-    if (today - first).days < warmup_days:
-        return hooks, [f"prvé {warmup_days} dní: rovnaké váhy (log od {first})"]
     totals = video_totals(log, metrics)
     rates = {v: (t["shares"] + t["saves"]) / t["views"] * 1000 for v, t in totals.items() if t["views"] >= min_views}
     if not rates:
@@ -1308,6 +1305,14 @@ def recompute_weights(hooks: list[dict], log: list[dict], metrics: list[dict], t
     for h in hooks:
         by_song.setdefault(h["piesen"], []).append(h)
     for song, rows in by_song.items():
+        # každá pieseň začína s rovnakými váhami: warm-up sa počíta od jej prvého videa, nededí sa z iných piesní
+        sd = [r["datum"][:10] for r in log if r.get("datum") and norm(r.get("piesen", "")) == norm(song)]
+        if not sd:
+            continue
+        first = dt.date.fromisoformat(min(sd))
+        if (today - first).days < warmup_days:
+            notes.append(f"{song}: prvé {warmup_days} dní rovnaké váhy (od {first})")
+            continue
         arms = [h for h in rows if float(h.get("vaha") or 0) > 0]
         for h in arms:
             s, f = stats.get(h["lyric_ref"], [0, 0])
@@ -1325,8 +1330,9 @@ def recompute_weights(hooks: list[dict], log: list[dict], metrics: list[dict], t
             wins[max(draw, key=draw.get)] += 1
         raw = {k: max(floor / len(arms), w / draws) for k, w in wins.items()}
         tot = sum(raw.values())
+        # pevný podiel na skúmanie: `explore` videí ide rovnomerne na všetky živé háčiky, nech sa neuviazne v lokálnom optime
         for h in arms:
-            h["vaha"] = f"{raw[h['lyric_ref']] / tot * len(arms):.2f}"
+            h["vaha"] = f"{((1 - explore) * raw[h['lyric_ref']] / tot + explore / len(arms)) * len(arms):.2f}"
             notes.append(f"{h['lyric_ref']}: váha {h['vaha']} (úspechy {stats.get(h['lyric_ref'], [0, 0])})")
     return hooks, notes
 
@@ -1359,6 +1365,13 @@ def write_summary(cfg: dict, hooks: list[dict], log: list[dict], notes: list[str
         L += ["", "## Videá podľa dávky", ""] + [f"- {k}: {v}" for k, v in sorted(bt.items())]
     f.write_text("\n".join(L) + "\n", encoding="utf-8")
     print(f"  -> {f}")
+    if report:
+        top = sorted(report["stats"].items(), key=lambda x: -(x[1][0] + 1) / (sum(x[1]) + 2))[:5]
+        V = [f"# Víťazi (automaticky, {dt.date.today()})", "",
+             "Len východiskový bod pre nápady. Nová pieseň a jej váhy tým NIE sú ovplyvnené: každá pieseň začína s rovnakými váhami",
+             "a 20 % videí ide vždy na skúmanie (config `weights.explore`), lebo žáner a publikum sa menia.", "",
+             "| háčik | úspechy | neúspechy |", "|---|---|---|"] + [f"| {k} | {a} | {b} |" for k, (a, b) in top]
+        (f.with_name("vitazi.md")).write_text("\n".join(V) + "\n", encoding="utf-8")
 
 
 def cmd_weights(cfg: dict) -> None:
@@ -1376,7 +1389,8 @@ def cmd_weights(cfg: dict) -> None:
             metrics = list(csv.DictReader(fh))
     log = read_log(cfg)
     report: dict = {}
-    hooks, notes = recompute_weights(hooks, log, metrics, dt.date.today(), report=report)
+    hooks, notes = recompute_weights(hooks, log, metrics, dt.date.today(),
+                                     explore=float((cfg.get("weights") or {}).get("explore", 0.2)), report=report)
     for n in notes:
         print("  " + n)
     write_summary(cfg, hooks, log, notes, report)

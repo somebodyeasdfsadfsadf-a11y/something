@@ -113,3 +113,8 @@ Týždenný beh píše `strategy/tyzden-sumar.md` (čo sa zmenilo vo váhách, a
 - Štýl `karaoke-jemne` (v `config.yaml` → `render.styles`): biely text s obrysom, slová sa rozsvecujú z 55 % na 100 % nepriehľadnosti, bez farby. Je len jedným zo 4 striedajúcich sa štýlov. Vypneš ho zmazaním riadkov v `styles`.
 - `python lavide.py render spaky --preview`: rýchly náhľad (540x960, prvých 6 s, ultrafast), ukladá do `output/<pieseň>/preview/`, nezapisuje do logu ani dávok.
 - Kódovanie: `render.encoder: auto` použije grafickú kartu (NVENC), ak ju ffmpeg aj karta zvládnu, inak CPU. Vynútiť môžeš `cpu` alebo `nvenc`. Pri zlyhaní NVENC sa automaticky kóduje na CPU.
+
+## Skúmanie a nová pieseň
+
+- Pevných 20 % videí ide vždy rovnomerne na všetky živé háčiky bez ohľadu na váhy (`weights.explore` v `config.yaml`), aby sa neuviazlo v lokálnom optime.
+- Každá pieseň začína s rovnakými váhami a dvojtýždňový warm-up sa počíta od jej prvého videa. Víťazi z iných piesní sa nededia, sú len východiskom v `strategy/vitazi.md`.
