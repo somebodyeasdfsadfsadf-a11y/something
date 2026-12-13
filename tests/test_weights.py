@@ -41,6 +41,14 @@ class WeightsTest(unittest.TestCase):
         self.assertGreater(w["A"], w["C"])
         self.assertEqual(w["Z"], 0.0)  # ručne vypnutý ostáva 0
 
+    def test_youtube_views_not_counted(self):
+        log = [{"datum": "2026-03-01", "video_id": "v1", "hook_id": "A"}]
+        met = [{"stiahnute": "2026-03-29", "video_id": "v1", "platforma": p, "metrika": m, "hodnota": v}
+               for p, m, v in (("tiktok", "Views", "1000"), ("tiktok", "Shares", "10"),
+                               ("youtube", "Views", "9000"), ("youtube", "Favorites", "0"), ("youtube", "Likes", "50"))]
+        t = lavide.video_totals(log, met)["v1"]
+        self.assertEqual((t["views"], t["shares"]), (1000.0, 10.0))
+
     def test_no_data(self):
         out, notes = lavide.recompute_weights(hooks(), [], [], TODAY)
         self.assertEqual(float(out[0]["vaha"]), 1.0)
