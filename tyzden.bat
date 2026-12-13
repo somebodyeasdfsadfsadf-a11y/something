@@ -16,7 +16,7 @@ if "%GIT%"=="1" (
 python lavide.py tyzden >> tyzden.log 2>&1
 set RC=%errorlevel%
 if "%GIT%"=="1" (
-  git add strategy/videa-log.csv strategy/metriky.csv strategy/hooky.csv >> tyzden.log 2>&1
+  git add strategy/ >> tyzden.log 2>&1
   git diff --cached --quiet
   if errorlevel 1 (
     git commit -m "Tyzdenny beh: logy, metriky, vahy" >> tyzden.log 2>&1
