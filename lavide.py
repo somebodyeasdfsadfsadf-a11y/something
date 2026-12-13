@@ -1264,15 +1264,10 @@ def video_totals(log: list[dict], metrics: list[dict]) -> dict[str, dict]:
         k = (m["video_id"], m.get("platforma", ""), (m.get("metrika") or "").strip().lower())
         if k not in latest or m.get("stiahnute", "") >= latest[k][0]:
             latest[k] = (m.get("stiahnute", ""), val)
-    # Zhliadnutia sa rátajú len z platforiem, ktoré cez Postiz hlásia zdieľania alebo uloženia.
-    # YouTube dáva len views/likes/comments (favorites je od Googlu vždy 0) a TikTok nedáva uloženia,
-    # takže views z YouTube by len riedili podiel a skresľovali porovnanie háčikov.
-    engaged = {(vid, plat) for (vid, plat, label) in latest
-               if label in METRIC_ALIASES["shares"] + METRIC_ALIASES["saves"] and label != "favorites"}
     out: dict[str, dict] = {}
-    for (vid, plat, label), (_d, val) in latest.items():
+    for (vid, _plat, label), (_d, val) in latest.items():
         for key, names in METRIC_ALIASES.items():
-            if label in names and (key != "views" or (vid, plat) in engaged):
+            if label in names:
                 out.setdefault(vid, {"views": 0.0, "shares": 0.0, "saves": 0.0})[key] += val
     return out
 
