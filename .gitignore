@@ -1,0 +1,11 @@
+.env
+output/
+songs/*/build/
+footage/stock/*/
+__pycache__/
+.venv/
+footage/vlastne/*
+!footage/vlastne/.gitkeep
+songs/*/audio.*
+*.mp4
+*.wav

@@ -1,0 +1,100 @@
+# LaVide – nastavenie automatizácie. Cesty sú relatívne k tomuto súboru.
+paths:
+  songs: songs                       # songs/<piesen>/audio.wav + lyrics.txt (+ song.yaml, cover.jpg, footage/)
+  footage: footage                   # spoločná knižnica záberov pre všetky piesne
+  output: output                     # sem idú hotové MP4
+  hooks_csv: strategy/hooky.csv      # háčiky (od analýzy v projekte)
+  log_csv: strategy/videa-log.csv    # čo sa kedy publikovalo -> nahraj do projektu na analýzu
+  metrics_csv: strategy/metriky.csv  # týždenné metriky -> nahraj do projektu na analýzu
+  captions_csv: strategy/captions.csv  # texty na obrazovku, popisy, hashtagy, niky (z projektu)
+  slots_csv: strategy/posting_slots.csv  # časy zverejnenia podľa slotu
+
+whisper:
+  model: large-v3        # na slabšom PC "medium"
+  language: sk
+  device: auto
+  compute_type: int8
+
+hooks:
+  length_s: 13           # cieľová dĺžka úryvku (7–15 s má najlepšie dopozeranie)
+  min_s: 8
+  max_s: 20
+  preroll_s: 0.25
+
+render:
+  videos_per_song: 15
+  # A/B test formátov: podiel videí podľa priečinka vo footage/ (kapela = vaše zábery, stock = faceless)
+  # Podiel videí podľa priečinka vo footage/: stock = faceless (Pexels/Pixabay),
+  # vlastne = tvoje zábery (bubny z mobilu, koncerty, skúšky). Priečinok, ktorý je prázdny, sa preskočí.
+  footage_mix:
+    stock: 1.0
+    vlastne: 0.0          # keď nahráš vlastné zábery, daj napr. 0.5 a máš A/B test faceless vs. vlastné
+  looks:
+    stock: phone          # "mobilný" vzhľad: zrnitosť, jemné chvenie, tlmené farby, aby stock nevyzeral ako reklama
+  font: Inter            # písmo je priložené v fonts/ (slovenská diakritika)
+  fonts_dir: fonts
+  fps: 30
+  crf: 20
+  preset: medium
+  # každý štýl = iný vizuálny formát, aby videá neboli kópie
+  styles:
+    - name: text-hore          # háčik hore, karaoke text dole
+      hook_y: 260
+      lyric_y: 520
+    - name: len-text           # bez karaoke, len veľký háčik (POV formát)
+      lyrics: false
+      hook_size: 76
+      hook_y: 700
+      dim: 0.5
+    - name: karaoke            # bez háčika, iba spievaný text
+      overlay: false
+      lyric_size: 84
+      lyric_y: 820
+      dim: 0.4
+
+stock:
+  # Hľadania sa automaticky odvodia z textu piesne (vlak, dážď, auto ...). Vlastné: song.yaml -> stock_queries
+  queries: ["rain window night", "city night walk pov", "car interior night", "train window handheld"]
+
+captions:
+  - "{title} – nová pieseň LaVide, celá na Spotify (link v bio)"
+  - "„{uryvok}“ 🎹 {title} od LaVide"
+  - "Poznáš to? {title} – LaVide"
+hashtags: "#slovenskahudba #akustickypop #lavide #novapiesen"
+
+band:
+  mesto: Bratislava   # doplní [mesto] v popisoch
+
+# Niky, ktoré sa smú zverejniť len v určitom období (mesiac-deň)
+seasonal:
+  silvester: ["12-28", "01-03"]
+
+schedule:
+  timezone: Europe/Bratislava
+  times: ["17:30", "20:30"]   # použije sa, keď popis nemá slot z posting_slots.csv
+  per_day: 2
+
+postiz:
+  base_url: https://api.postiz.com/public/v1   # self-hosted: https://tvoja-domena/api/public/v1
+  requests_per_hour: 30
+  post_type: draft        # draft = čaká na tvoje schválenie v Postize; schedule = naplánuje rovno
+  platforms:
+    tiktok:
+      enabled: true
+      type: tiktok
+      integration_id: "DOPLN_Z_lavide.py_channels"
+      # DIRECT_POST = zverejní automaticky (zvuk bude "original sound" s vašou piesňou).
+      # UPLOAD = video príde do TikTok schránky, v appke pridáš oficiálny zvuk a zverejníš (~30 s na video).
+      content_posting_method: DIRECT_POST
+    instagram:
+      enabled: true
+      type: instagram          # alebo instagram-standalone
+      integration_id: "DOPLN"
+    youtube:
+      enabled: true
+      type: youtube
+      integration_id: "DOPLN"
+      visibility: public
+
+# Pieseň, pre ktorú týždenný beh (tyzden.bat / tyzden.sh) vyrobí ďalšiu dávku. Prázdne = len metriky.
+weekly_song: spaky

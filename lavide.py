@@ -1,0 +1,1181 @@
+#!/usr/bin/env python3
+"""LaVide release pipeline: lyric alignment -> hook cuts -> 9:16 variants -> Postiz -> metrics.
+
+Subcommands (all read config.yaml):
+  align    <song>   Whisper word timestamps aligned to the known lyrics (or a .lrc file)
+  hooks    <song>   resolve hook time ranges (strategy/hooky.csv, else auto from the chorus)
+  render   <song>   render N distinct 9:16 variants (hook x clip x on-screen text)
+  publish  <song>   upload to Postiz and create drafts/scheduled posts, append to videa-log.csv
+  metrics           pull per-post analytics from Postiz into strategy/metriky.csv
+  stock    <song>   download portrait stock clips (Pexels/Pixabay official APIs) for faceless variants
+  release  <song>   align + hooks + render + publish in one go
+
+Compliance by design: one real account per platform, official APIs only (via Postiz),
+no likes/follows/comments/DMs, every variant differs in clip, hook or text.
+"""
+from __future__ import annotations
+
+import argparse
+import csv
+import datetime as dt
+import difflib
+import hashlib
+import json
+import os
+import random
+import re
+import subprocess
+import sys
+import time
+import unicodedata
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+import yaml
+
+ROOT = Path(__file__).resolve().parent
+VIDEO_EXT = {".mp4", ".mov", ".m4v", ".webm", ".mkv"}
+IMAGE_EXT = {".jpg", ".jpeg", ".png", ".webp"}
+
+# --------------------------------------------------------------------------- utils
+
+
+def load_env(path: Path) -> None:
+    """Minimal .env reader (KEY=value lines); real environment variables win."""
+    if not path.exists():
+        return
+    for line in path.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if line and not line.startswith("#") and "=" in line:
+            k, v = line.split("=", 1)
+            os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
+
+
+def ff_path(f) -> str:
+    """Path usable inside an FFmpeg filter string (Windows drive letters need escaping)."""
+    return Path(f).resolve().as_posix().replace(":", "\\:").replace("'", "\\'")
+
+
+def load_config(path: Path) -> dict:
+    with open(path, encoding="utf-8") as f:
+        cfg = yaml.safe_load(f)
+    cfg["_dir"] = path.resolve().parent
+    return cfg
+
+
+def p(cfg: dict, key: str) -> Path:
+    """Resolve a path from config relative to the config file."""
+    v = Path(os.path.expandvars(cfg["paths"][key]))
+    return v if v.is_absolute() else (cfg["_dir"] / v).resolve()
+
+
+def norm(s: str) -> str:
+    s = unicodedata.normalize("NFKD", s.lower())
+    s = "".join(c for c in s if not unicodedata.combining(c))
+    return re.sub(r"[^a-z0-9 ]+", "", s).strip()
+
+
+def song_dir(cfg: dict, song: str) -> Path:
+    d = p(cfg, "songs") / song
+    if not d.exists():
+        sys.exit(f"Chýba priečinok piesne: {d}")
+    return d
+
+
+def song_meta(cfg: dict, song: str) -> dict:
+    meta = {"title": song, "slug": song}
+    f = song_dir(cfg, song) / "song.yaml"
+    if f.exists():
+        meta.update(yaml.safe_load(f.read_text(encoding="utf-8")) or {})
+    return meta
+
+
+def find_audio(d: Path) -> Path:
+    for name in ("audio.wav", "audio.mp3", "audio.flac", "audio.m4a"):
+        if (d / name).exists():
+            return d / name
+    cands = [f for f in d.iterdir() if f.suffix.lower() in {".wav", ".mp3", ".flac", ".m4a"}]
+    if not cands:
+        sys.exit(f"V {d} chýba audio (audio.wav)")
+    return cands[0]
+
+
+def run(cmd: list[str]) -> None:
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    if r.returncode != 0:
+        sys.stderr.write(r.stderr[-3000:])
+        raise SystemExit(f"Príkaz zlyhal: {' '.join(cmd[:4])} ...")
+
+
+def probe_duration(f: Path) -> float:
+    r = subprocess.run(
+        ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(f)],
+        capture_output=True, text=True,
+    )
+    try:
+        return float(r.stdout.strip())
+    except ValueError:
+        return 0.0
+
+
+def read_lyrics(d: Path) -> list[str]:
+    """Lyric lines, without chord lines, section labels or empty lines."""
+    f = d / "lyrics.txt"
+    if not f.exists():
+        sys.exit(f"Chýba {f}")
+    chord = re.compile(r"^[A-H][#b]?(m|maj|min|sus|dim|aug|add)?\d*(sus\d*)?(/[A-H][#b]?\w*)?$")
+    lines = []
+    for raw in f.read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if not line or line.endswith(":") or re.match(r"^(téma|tema|citát|citat|text|hudba|pozn[aá]mka)\s*:", line.lower()):
+            continue
+        if len(line.split()) <= 4 and re.match(r"^(intro|sloha|strofa|refr[eé]n|predrefr[eé]n|pre-?chorus|post.?chorus|chorus|verse|bridge|most|outro|medzihra|hook|druh[yý] kr[aá]t)\b", line.lower()):
+            continue
+        toks = [t for t in re.split(r"[\s,\-]+", line) if t]
+        if toks and all(chord.match(t) or re.fullmatch(r"\d+x", t) for t in toks):
+            continue
+        toks2 = [t for t in toks if not re.fullmatch(r"\d+x", t)]
+        if toks2 and all(chord.match(t) for t in toks2):
+            continue
+        lines.append(line)
+    return lines
+
+
+# --------------------------------------------------------------------------- align
+
+
+def whisper_words(audio: Path, lyrics: list[str], cfg: dict) -> list[dict]:
+    from faster_whisper import WhisperModel  # heavy import only when needed
+
+    wc = cfg.get("whisper", {})
+    prompt = " ".join(lyrics)[:800]
+    # Dekódovanie cez ffmpeg (16 kHz mono float32) – nezávisí od verzie PyAV
+    import numpy as np
+    raw = subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-i", str(audio), "-f", "f32le",
+                          "-ac", "1", "-ar", "16000", "-"], capture_output=True, check=True).stdout
+    samples = np.frombuffer(raw, dtype=np.float32)
+
+    def run(device: str) -> list[dict]:
+        model = WhisperModel(wc.get("model", "large-v3"), device=device,
+                             compute_type=wc.get("compute_type", "int8"))
+        segs, _ = model.transcribe(samples, language=wc.get("language", "sk"), word_timestamps=True,
+                                   initial_prompt=prompt, vad_filter=False, condition_on_previous_text=False)
+        out = []
+        for s in segs:
+            for w in s.words or []:
+                out.append({"w": w.word.strip(), "start": float(w.start), "end": float(w.end)})
+        return out
+
+    device = wc.get("device", "auto")
+    try:
+        return run(device)
+    except RuntimeError as e:
+        # "auto" zvolí GPU, aj keď chýbajú knižnice CUDA (cublas/cudnn) – skúsime CPU
+        if device == "cpu" or not re.search(r"cuda|cublas|cudnn", str(e), re.I):
+            raise
+        print(f"  GPU nedostupné ({e}); prepínam Whisper na CPU ...")
+        return run("cpu")
+
+
+def lrc_words(lrc: Path, lyrics: list[str], duration: float) -> list[dict]:
+    """Line-level .lrc timing; words spread evenly inside each line."""
+    stamps = []
+    for raw in lrc.read_text(encoding="utf-8").splitlines():
+        for m in re.finditer(r"\[(\d+):(\d+(?:\.\d+)?)\]", raw):
+            text = re.sub(r"\[[^\]]*\]", "", raw).strip()
+            if text:
+                stamps.append((int(m.group(1)) * 60 + float(m.group(2)), text))
+    stamps.sort()
+    out = []
+    for i, (t, text) in enumerate(stamps):
+        nxt = stamps[i + 1][0] if i + 1 < len(stamps) else min(t + 6, duration)
+        words = text.split()
+        span = max(0.3, (nxt - t) * 0.92)
+        for j, w in enumerate(words):
+            out.append({"w": w, "start": t + span * j / len(words), "end": t + span * (j + 1) / len(words)})
+    return out
+
+
+def align_to_lyrics(heard: list[dict], lyrics: list[str]) -> list[dict]:
+    """Map the known lyric words onto heard word timestamps; interpolate the gaps."""
+    ref = [(li, w) for li, line in enumerate(lyrics) for w in line.split()]
+    a = [norm(w) for _, w in ref]
+    b = [norm(h["w"]) for h in heard]
+    times: list[tuple[float, float] | None] = [None] * len(ref)
+    sm = difflib.SequenceMatcher(a=a, b=b, autojunk=False)
+    for blk in sm.get_matching_blocks():
+        for k in range(blk.size):
+            h = heard[blk.b + k]
+            times[blk.a + k] = (h["start"], h["end"])
+    # fuzzy second pass inside unmatched windows
+    for tag, i1, i2, j1, j2 in sm.get_opcodes():
+        if tag == "replace":
+            for i in range(i1, i2):
+                best, score = None, 0.0
+                for j in range(j1, j2):
+                    r = difflib.SequenceMatcher(a=a[i], b=b[j]).ratio()
+                    if r > score:
+                        best, score = j, r
+                if best is not None and score >= 0.6:
+                    times[i] = (heard[best]["start"], heard[best]["end"])
+    known = [i for i, t in enumerate(times) if t]
+    if not known:
+        raise SystemExit("Zarovnanie zlyhalo: žiadne slovo z textu sa nenašlo v nahrávke.")
+    for i in range(len(times)):
+        if times[i]:
+            continue
+        prev = max((k for k in known if k < i), default=None)
+        nxt = min((k for k in known if k > i), default=None)
+        if prev is None:
+            t = times[nxt][0] - 0.3 * (nxt - i)
+        elif nxt is None:
+            t = times[prev][1] + 0.3 * (i - prev)
+        else:
+            frac = (i - prev) / (nxt - prev)
+            t = times[prev][1] + frac * (times[nxt][0] - times[prev][1])
+        times[i] = (max(0.0, t), max(0.0, t) + 0.25)
+    # monotonic clean-up
+    out, last = [], 0.0
+    for (li, w), (s, e) in zip(ref, times):
+        s = max(s, last)
+        e = max(e, s + 0.08)
+        out.append({"line": li, "w": w, "start": round(s, 3), "end": round(e, 3)})
+        last = s
+    matched = len(known) / len(ref)
+    print(f"  zarovnaných slov: {len(known)}/{len(ref)} ({matched:.0%})")
+    return out
+
+
+def cmd_align(cfg: dict, song: str) -> Path:
+    d = song_dir(cfg, song)
+    lyrics = read_lyrics(d)
+    audio = find_audio(d)
+    lrc = d / "lyrics.lrc"
+    if lrc.exists():
+        print("  používam lyrics.lrc (bez Whisperu)")
+        heard = lrc_words(lrc, lyrics, probe_duration(audio))
+    else:
+        print("  Whisper prepisuje nahrávku ...")
+        heard = whisper_words(audio, lyrics, cfg)
+    words = align_to_lyrics(heard, lyrics)
+    out = d / "build" / "aligned.json"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps({"lines": lyrics, "words": words}, ensure_ascii=False, indent=1), encoding="utf-8")
+    print(f"  -> {out}")
+    return out
+
+
+# --------------------------------------------------------------------------- hooks
+
+
+def load_aligned(cfg: dict, song: str) -> dict:
+    f = song_dir(cfg, song) / "build" / "aligned.json"
+    if not f.exists():
+        cmd_align(cfg, song)
+    return json.loads(f.read_text(encoding="utf-8"))
+
+
+def find_line(lines: list[str], text: str) -> int | None:
+    t = norm(text.split("/")[0])
+    best, score = None, 0.0
+    for i, line in enumerate(lines):
+        n = norm(line)
+        r = 1.0 if t and t in n else difflib.SequenceMatcher(a=t, b=n).ratio()
+        if r > score:
+            best, score = i, r
+    return best if score >= 0.55 else None
+
+
+def hook_window(al: dict, line_idx: int, cfg: dict, song_len: float) -> tuple[float, float]:
+    hc = cfg.get("hooks", {})
+    pre = hc.get("preroll_s", 0.25)
+    target = hc.get("length_s", 13)
+    lo, hi = hc.get("min_s", 8), hc.get("max_s", 20)
+    ws = [w for w in al["words"] if w["line"] >= line_idx]
+    start = max(0.0, ws[0]["start"] - pre)
+    # end on a line boundary closest to the target length
+    ends = {}
+    for w in ws:
+        ends[w["line"]] = w["end"]
+    best = min(ends.values(), key=lambda e: abs((e - start) - target) if lo <= e - start <= hi else 999 + abs(e - start - target))
+    end = min(song_len, best + 0.6)
+    return round(start, 2), round(end, 2)
+
+
+def auto_hooks(al: dict) -> list[dict]:
+    """No hooky.csv rows: chorus first line (most repeated), first line, and the last chorus line."""
+    counts: dict[str, int] = {}
+    for line in al["lines"]:
+        counts[norm(line)] = counts.get(norm(line), 0) + 1
+    rep = [l for l in al["lines"] if counts[norm(l)] > 1]
+    picks = []
+    if rep:
+        picks.append(rep[0])
+        if len(rep) > 3:
+            picks.append(rep[3])
+    picks.append(al["lines"][0])
+    seen, out = set(), []
+    for t in picks:
+        if norm(t) not in seen:
+            seen.add(norm(t))
+            out.append({"uryvok_text": t, "format": "", "vaha": 1.0, "text_na_obrazovke": ""})
+    return out
+
+
+def cmd_hooks(cfg: dict, song: str) -> list[dict]:
+    d = song_dir(cfg, song)
+    meta = song_meta(cfg, song)
+    al = load_aligned(cfg, song)
+    song_len = probe_duration(find_audio(d))
+    rows = []
+    hf = p(cfg, "hooks_csv")
+    if hf.exists():
+        with open(hf, encoding="utf-8-sig") as f:
+            for r in csv.DictReader(f):
+                if norm(r.get("piesen", "")) in {norm(song), norm(meta["title"])} and (r.get("stav") or "").strip().lower() not in {"vyradeny", "vyradený", "off", "stop"}:
+                    rows.append(r)
+    if not rows:
+        print("  v hooky.csv nie sú háčiky pre túto pieseň, beriem automaticky z refrénu")
+        rows = auto_hooks(al)
+    rows = [r for r in rows if (r.get("uryvok_text") or "").strip() or (r.get("cas_od") and r.get("cas_do"))]
+    cf = p(cfg, "captions_csv") if "captions_csv" in cfg["paths"] else None
+    if cf and cf.exists():
+        with open(cf, encoding="utf-8-sig") as fh:
+            for c in csv.DictReader(fh):
+                if norm(c.get("song", "")) not in {norm(song), norm(meta["title"])}:
+                    continue
+                lyr = caption_lyric(c)
+                if lyr and "{LYRIC}" not in lyr and not any(same_lyric(lyr, r.get("uryvok_text", "")) for r in rows):
+                    ref = (c.get("lyric_ref") or "").strip()
+                    if any((r.get("lyric_ref") or "") == ref for r in rows):
+                        ref = f"{ref}-{c.get('hook_id', '')}".strip("-")
+                    rows.append({"lyric_ref": ref, "uryvok_text": lyr, "vaha": "1"})
+    if not rows:
+        print("  háčiky pre túto pieseň ešte nemajú text, beriem automaticky z refrénu")
+        rows = auto_hooks(al)
+    hooks = []
+    for i, r in enumerate(rows):
+        try:
+            s, e = float(r.get("cas_od") or ""), float(r.get("cas_do") or "")
+        except ValueError:
+            li = find_line(al["lines"], r["uryvok_text"])
+            if li is None:
+                print(f"  ! nenašiel som v texte: {r['uryvok_text']!r}, preskakujem")
+                continue
+            s, e = hook_window(al, li, cfg, song_len)
+        hooks.append({
+            "hook_id": (r.get("lyric_ref") or "").strip() or f"h{i + 1}",
+            "uryvok_text": r["uryvok_text"].strip(),
+            "start": s, "end": e,
+            "format": (r.get("format") or "").strip(),
+            "vaha": float(str(r.get("vaha") or 1.0).replace(",", ".")),
+            "text_na_obrazovke": (r.get("text_na_obrazovke") or "").strip() or format_overlay(r.get("format") or ""),
+        })
+        print(f"  {hooks[-1]['hook_id']}: {s:6.2f}-{e:6.2f}s  {r['uryvok_text'][:60]}")
+    out = d / "build" / "hooks.json"
+    out.write_text(json.dumps(hooks, ensure_ascii=False, indent=1), encoding="utf-8")
+    return hooks
+
+
+# --------------------------------------------------------------------------- render
+
+
+def ass_time(t: float) -> str:
+    t = max(0.0, t)
+    h, rem = divmod(t, 3600)
+    m, s = divmod(rem, 60)
+    return f"{int(h)}:{int(m):02d}:{s:05.2f}"
+
+
+def ass_escape(s: str) -> str:
+    return s.replace("\\", "").replace("{", "(").replace("}", ")")
+
+
+def wrap(text: str, width: int) -> str:
+    if "/" in text:  # "/" in captions.csv = explicit new line
+        return r"\N".join(wrap(part.strip(), width) for part in text.split("/") if part.strip())
+    words, lines, cur = text.split(), [], ""
+    for w in words:
+        if len(cur) + len(w) + 1 > width and cur:
+            lines.append(cur)
+            cur = w
+        else:
+            cur = f"{cur} {w}".strip()
+    if cur:
+        lines.append(cur)
+    return r"\N".join(lines)
+
+
+def format_overlay(fmt: str) -> str:
+    """Text na obrazovku zo stĺpca format v hooky.csv, napr. 'text: "označ kamaráta"'."""
+    m = re.search(r'text(?:\s+na\s+obrazovke)?\s*:\s*["“„]([^"“”„]+)["”“]', fmt, re.I)
+    return m.group(1).strip() if m else ""
+
+
+def build_ass(al: dict, hook: dict, overlay: str, title: str, cfg: dict, style: dict) -> str:
+    rc = cfg.get("render", {})
+    font = rc.get("font", "Inter")
+    W, H = 1080, 1920
+    dur = hook["end"] - hook["start"]
+    hi = style.get("highlight", "&H0000D7FF")  # ASS BGR: warm yellow
+    head = f"""[Script Info]
+ScriptType: v4.00+
+PlayResX: {W}
+PlayResY: {H}
+WrapStyle: 2
+ScaledBorderAndShadow: yes
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Hook,{font},{style.get('hook_size', 64)},&H00FFFFFF,&H00FFFFFF,&H00000000,&H64000000,1,0,0,0,100,100,0,0,{style.get('hook_border', 1)},5,0,8,80,80,{style.get('hook_y', 260)},1
+Style: Lyric,{font},{style.get('lyric_size', 72)},{hi},&H00FFFFFF,&H00000000,&H80000000,1,0,0,0,100,100,0,0,1,5,2,2,70,70,{style.get('lyric_y', 520)},1
+Style: Tag,{font},38,&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,1,0,0,0,100,100,0,0,1,3,0,2,60,60,150,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+"""
+    ev = []
+    if overlay and style.get("overlay", True):
+        steps = [x.strip() for x in overlay.split("|") if x.strip()]
+        if style.get("lyrics", True) or len(steps) == 1:
+            # karaoke already shows the sung words, so only the hook text stays on screen
+            ev.append(f"Dialogue: 2,{ass_time(0)},{ass_time(dur)},Hook,,0,0,0,,{{\\fad(150,0)}}{wrap(ass_escape(steps[0]), 24)}")
+        else:
+            cut = min(3.5, dur / 3)
+            ev.append(f"Dialogue: 2,{ass_time(0)},{ass_time(cut)},Hook,,0,0,0,,{{\\fad(150,100)}}{wrap(ass_escape(steps[0]), 24)}")
+            ev.append(f"Dialogue: 2,{ass_time(cut)},{ass_time(dur)},Hook,,0,0,0,,{{\\fad(150,0)}}{wrap(ass_escape(steps[1]), 24)}")
+    if style.get("lyrics", True):
+        by_line: dict[int, list[dict]] = {}
+        for w in al["words"]:
+            if w["end"] > hook["start"] and w["start"] < hook["end"]:
+                by_line.setdefault(w["line"], []).append(w)
+        for li, ws in sorted(by_line.items()):
+            s = ws[0]["start"] - hook["start"]
+            e = min(dur, ws[-1]["end"] - hook["start"] + 0.35)
+            nxt = [x for x in by_line if x > li]
+            if nxt:
+                e = min(e + 1.5, by_line[nxt[0]][0]["start"] - hook["start"])
+            s = max(0.0, s - 0.1)
+            if e - s < 0.3:
+                continue
+            # karaoke: \kf fills SecondaryColour -> PrimaryColour word by word
+            parts, cursor = [], s
+            chunk_len, linebuf = 0, []
+            for w in ws:
+                ws_rel = max(0.0, w["start"] - hook["start"])
+                gap = max(0.0, ws_rel - cursor)
+                dur_w = max(0.05, w["end"] - max(w["start"], hook["start"]))
+                txt = ass_escape(w["w"])
+                if chunk_len + len(txt) > 24 and linebuf:
+                    parts.append(r"\N")
+                    chunk_len = 0
+                if gap > 0.02:
+                    parts.append(f"{{\\k{int(gap * 100)}}}")
+                parts.append(f"{{\\kf{int(dur_w * 100)}}}{txt} ")
+                linebuf.append(txt)
+                chunk_len += len(txt) + 1
+                cursor = ws_rel + dur_w
+            ev.append(f"Dialogue: 1,{ass_time(s)},{ass_time(e)},Lyric,,0,0,0,,{''.join(parts).strip()}")
+    tag = style.get("tag", "{title} · LaVide").format(title=title)
+    if tag:
+        ev.append(f"Dialogue: 0,{ass_time(0)},{ass_time(dur)},Tag,,0,0,0,,{ass_escape(tag)}")
+    return head + "\n".join(ev) + "\n"
+
+
+def clip_source(f: Path) -> str:
+    """Footage category = first folder under footage/ (kapela, stock, ...)."""
+    parts = [x.lower() for x in f.parts]
+    for i, x in enumerate(parts):
+        if x == "footage" and i + 2 < len(parts):
+            return parts[i + 1]
+    return "obal" if f.stem.lower() in {"cover", "obal"} else "ine"
+
+
+def list_clips(cfg: dict, song: str) -> dict[str, list[Path]]:
+    """Clips grouped by category: footage/vlastne/*, footage/stock/<song or common>/* ..."""
+    dirs = [song_dir(cfg, song) / "footage", p(cfg, "footage")]
+    groups: dict[str, list[Path]] = {}
+    for d in dirs:
+        if d.exists():
+            for f in sorted(d.rglob("*")):
+                if f.suffix.lower() in VIDEO_EXT | IMAGE_EXT:
+                    groups.setdefault(clip_source(f), []).append(f)
+    if not groups:
+        cover = [f for f in song_dir(cfg, song).iterdir() if f.stem.lower() in {"cover", "obal"} and f.suffix.lower() in IMAGE_EXT]
+        if cover:
+            groups["obal"] = cover
+    if not groups:
+        sys.exit("Nie je žiadny záber: pridaj videá do footage/vlastne, spusti 'stock' alebo daj cover.jpg do priečinka piesne.")
+    return groups
+
+
+def caption_lyric(r: dict) -> str:
+    """Lyric part of on_screen_text ("hook|lyric")."""
+    parts = (r.get("on_screen_text") or "").split("|")
+    return parts[1].strip() if len(parts) > 1 else ""
+
+
+def same_lyric(a: str, b: str) -> bool:
+    """Do two lyric snippets point at the same place in the song (first line decides)?"""
+    x, y = norm(" ".join(a.split("/")[:2])), norm(" ".join(b.split("/")[:2]))
+    if not x or not y:
+        return False
+    fa, fb = norm(a.split("/")[0]), norm(b.split("/")[0])
+    if (len(fa) > 8 and fa in norm(b)) or (len(fb) > 8 and fb in norm(a)):
+        return True
+    k = min(len(x), len(y))
+    return difflib.SequenceMatcher(a=x[:k], b=y[:k]).ratio() >= 0.85
+
+
+def load_captions(cfg: dict, song: str, hook: dict) -> list[dict]:
+    """Rows of strategy/captions.csv (song, hook_id, niche, on_screen_text, caption, hashtags) for this hook.
+    hook_id may be h1/h2..., the lyric text of the hook, or empty (= every hook of the song)."""
+    f = p(cfg, "captions_csv") if "captions_csv" in cfg["paths"] else None
+    if not f or not f.exists():
+        return []
+    meta = song_meta(cfg, song)
+    out = []
+    with open(f, encoding="utf-8-sig") as fh:
+        for r in csv.DictReader(fh):
+            if norm(r.get("song", "")) not in {norm(song), norm(meta["title"])}:
+                continue
+            ref = (r.get("lyric_ref") or "").strip()
+            lyr = caption_lyric(r)
+            if lyr and "{LYRIC}" not in lyr:
+                if not same_lyric(lyr, hook["uryvok_text"]):
+                    continue
+            elif ref and ref != hook["hook_id"]:
+                continue
+            r = dict(r)
+            band = {**cfg.get("band", {}), **meta.get("band", {})}
+            ok = True
+            for k in ("on_screen_text", "caption"):
+                t = (r.get(k) or "").replace("{LYRIC}", hook["uryvok_text"]).replace("{title}", meta["title"])
+                for name, val in band.items():
+                    if val:
+                        t = t.replace(f"[{name}]", str(val))
+                if re.search(r"\[[a-zá-ž_ ]+\]", t):
+                    ok = False  # unfilled placeholder such as [mesto]
+                r[k] = t
+            if ok:
+                out.append(r)
+    return out
+
+
+def plan_variants(cfg: dict, song: str, hooks: list[dict], n: int, seed: str) -> list[dict]:
+    """Balanced design: hooks get shares by weight, clips and overlay texts rotate without repeats."""
+    rng = random.Random(seed)
+    groups = list_clips(cfg, song)
+    for g in groups.values():
+        rng.shuffle(g)
+    mix = {k: w for k, w in (cfg.get("render", {}).get("footage_mix") or {}).items() if groups.get(k)}
+    if not mix:
+        mix = {k: 1.0 for k in groups}
+    # deterministic weighted rotation of sources, e.g. stock, kapela, stock, kapela ...
+    src_seq, acc = [], {k: 0.0 for k in mix}
+    for _ in range(max(n, 1)):
+        for k in acc:
+            acc[k] += mix[k]
+        pick = max(acc, key=acc.get)
+        acc[pick] -= sum(mix.values())
+        src_seq.append(pick)
+    used = {k: 0 for k in groups}
+    styles = cfg.get("render", {}).get("styles", [{"name": "default"}])
+    meta = song_meta(cfg, song)
+    # texts per hook: captions.csv rows first, then song.yaml overlays
+    texts: dict[str, list[tuple[str, dict | None]]] = {}
+    for h in hooks:
+        caps = [c for c in load_captions(cfg, song, h) if (c.get("on_screen_text") or "").strip()]
+        t = [(c["on_screen_text"].strip(), c) for c in caps]
+        extra = ([h["text_na_obrazovke"]] if h["text_na_obrazovke"] else []) + list(meta.get("overlays", {}).get(h["hook_id"], []))
+        if not t:
+            extra += [o.format(title=meta["title"]) for o in meta.get("overlays_all", [])]
+        t += [(o, None) for o in extra]
+        texts[h["hook_id"]] = t or [("", None)]
+    # smooth weighted round robin: weight = hook weight x number of its texts, so every caption gets used
+    live = [h for h in hooks if h["vaha"] > 0] or hooks
+    wts = {h["hook_id"]: max(h["vaha"], 0.01) * len(texts[h["hook_id"]]) for h in live}
+    acc = {k: 0.0 for k in wts}
+    ptr = {k: 0 for k in wts}
+    byid = {h["hook_id"]: h for h in live}
+    variants = []
+    for ci in range(n):
+        for k in acc:
+            acc[k] += wts[k]
+        hid = max(acc, key=acc.get)
+        acc[hid] -= sum(wts.values())
+        h = byid[hid]
+        overlay, crow = texts[hid][ptr[hid] % len(texts[hid])]
+        rep_round = ptr[hid] // len(texts[hid])
+        ptr[hid] += 1
+        st = styles[(ci + rep_round) % len(styles)]
+        src = src_seq[ci % len(src_seq)]
+        clip = groups[src][used[src] % len(groups[src])]
+        used[src] += 1
+        v = {
+            "song": song,
+            "title": meta["title"],
+            "hook_id": hid,
+            "uryvok_text": h["uryvok_text"],
+            "start": h["start"], "end": h["end"],
+            "format": f"{src}|{st.get('name', 'lyric')}" + (f"|{crow['format']}" if crow and crow.get("format") else ""),
+            "zdroj": src,
+            "overlay": overlay,
+            "caption_row": crow,
+            "clip": str(clip),
+            "style": st,
+        }
+        key = f"{song}|{hid}|{v['clip']}|{overlay}|{st.get('name')}"
+        v["video_id"] = f"{song}-{hid}-{hashlib.sha1(key.encode()).hexdigest()[:6]}"
+        variants.append(v)
+    ids = [v["video_id"] for v in variants]
+    dup = {i for i in ids if ids.count(i) > 1}
+    if dup:
+        print(f"  ! {len(dup)} variant(y) by boli rovnaké (málo záberov alebo textov). Pridaj zábery do footage/.")
+        seen, uniq = set(), []
+        for v in variants:
+            if v["video_id"] not in seen:
+                seen.add(v["video_id"])
+                uniq.append(v)
+        variants = uniq
+    return variants
+
+
+def render_one(cfg: dict, al: dict, v: dict, audio: Path, out: Path) -> None:
+    rc = cfg.get("render", {})
+    dur = v["end"] - v["start"]
+    work = out.with_suffix("")
+    ass = work.with_suffix(".ass")
+    ass.write_text(build_ass(al, v, v["overlay"], v["title"], cfg, v["style"]), encoding="utf-8")
+    clip = Path(v["clip"])
+    W, H, fps = 1080, 1920, rc.get("fps", 30)
+    if clip.suffix.lower() in IMAGE_EXT:
+        frames = int(dur * fps) + 1
+        vin = ["-loop", "1", "-framerate", str(fps), "-t", f"{dur:.2f}", "-i", str(clip)]
+        vf = (f"scale={W * 2}:{H * 2}:force_original_aspect_ratio=increase,crop={W * 2}:{H * 2},"
+              f"zoompan=z='min(1.0+0.0007*on,1.15)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames}:s={W}x{H}:fps={fps},")
+    else:
+        clip_len = probe_duration(clip)
+        ss = 0.0
+        if clip_len > dur + 1:
+            ss = random.Random(v["video_id"]).uniform(0, clip_len - dur - 0.5)
+        vin = ["-stream_loop", "-1", "-ss", f"{ss:.2f}", "-i", str(clip)]
+        vf = f"scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},fps={fps},"
+    look = v["style"].get("look") or rc.get("looks", {}).get(v.get("zdroj", ""), "")
+    if look == "phone":
+        # raw phone feel: handheld drift, softer focus, muted warm colour, grain, vignette
+        vf += ("crop=iw*0.94:ih*0.94:(iw-iw*0.94)/2+sin(t*1.3)*iw*0.012+sin(t*3.1)*iw*0.004:"
+               "(ih-ih*0.94)/2+cos(t*1.1)*ih*0.010+sin(t*2.7)*ih*0.003,"
+               f"scale={W}:{H},gblur=sigma=0.8,eq=contrast=0.94:saturation=0.78:gamma=1.04,"
+               "colorbalance=rs=0.04:bs=-0.04:rh=0.03:bh=-0.03,noise=alls=14:allf=t,vignette=PI/4.5,")
+    dim = v["style"].get("dim", 0.25)
+    fontsdir = rc.get("fonts_dir")
+    sub = f"ass='{ff_path(ass)}'" + (f":fontsdir='{ff_path(cfg['_dir'] / fontsdir)}'" if fontsdir else "")
+    vf += f"eq=brightness={-dim * 0.3:.3f}:saturation={v['style'].get('saturation', 1.0)},{sub},format=yuv420p"
+    fade_out = min(0.6, dur / 4)
+    af = f"afade=t=in:st=0:d=0.05,afade=t=out:st={dur - fade_out:.2f}:d={fade_out:.2f},loudnorm=I=-14:TP=-1.0:LRA=11"
+    cmd = ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", *vin,
+           "-ss", f"{v['start']:.3f}", "-t", f"{dur:.3f}", "-i", str(audio),
+           "-map", "0:v", "-map", "1:a", "-vf", vf, "-af", af, "-t", f"{dur:.3f}",
+           "-c:v", "libx264", "-preset", rc.get("preset", "medium"), "-crf", str(rc.get("crf", 20)),
+           "-profile:v", "high", "-c:a", "aac", "-b:a", "192k", "-ar", "44100",
+           "-movflags", "+faststart", str(out)]
+    run(cmd)
+
+
+def cmd_render(cfg: dict, song: str, n: int | None = None, batch: str = "") -> list[dict]:
+    d = song_dir(cfg, song)
+    al = load_aligned(cfg, song)
+    hf = d / "build" / "hooks.json"
+    hooks = json.loads(hf.read_text(encoding="utf-8")) if hf.exists() else cmd_hooks(cfg, song)
+    if not hooks:
+        sys.exit("Žiadne háčiky na render.")
+    n = n or song_meta(cfg, song).get("videos", cfg.get("render", {}).get("videos_per_song", 15))
+    variants = plan_variants(cfg, song, hooks, n, seed=song + batch)
+    outdir = p(cfg, "output") / song
+    outdir.mkdir(parents=True, exist_ok=True)
+    audio = find_audio(d)
+    for i, v in enumerate(variants, 1):
+        out = outdir / f"{v['video_id']}.mp4"
+        v["file"] = str(out)
+        if out.exists():
+            print(f"  [{i}/{len(variants)}] {out.name} (už existuje)")
+            continue
+        print(f"  [{i}/{len(variants)}] {out.name}  {v['hook_id']} · {Path(v['clip']).name} · {v['overlay'][:40]}")
+        render_one(cfg, al, v, audio, out)
+    (outdir / "variants.json").write_text(json.dumps(variants, ensure_ascii=False, indent=1), encoding="utf-8")
+    print(f"  -> {len(variants)} videí v {outdir}")
+    return variants
+
+
+# --------------------------------------------------------------------------- schedule + publish
+
+LOG_FIELDS = ["datum", "platforma", "piesen", "uryvok_text", "format", "video_url",
+              "video_id", "hook_id", "caption_id", "zdroj_zaberu", "styl", "nika", "cta_type", "slot", "text_na_obrazovke", "klip", "cas_od", "cas_do",
+              "popis", "postiz_post_id", "stav", "vytvorene"]
+
+
+def read_log(cfg: dict) -> list[dict]:
+    f = p(cfg, "log_csv")
+    if not f.exists():
+        return []
+    with open(f, encoding="utf-8-sig") as fh:
+        return list(csv.DictReader(fh))
+
+
+def write_log(cfg: dict, rows: list[dict]) -> None:
+    f = p(cfg, "log_csv")
+    f.parent.mkdir(parents=True, exist_ok=True)
+    tmp = f.with_suffix(".tmp")
+    with open(tmp, "w", newline="", encoding="utf-8") as fh:
+        w = csv.DictWriter(fh, fieldnames=LOG_FIELDS, extrasaction="ignore")
+        w.writeheader()
+        w.writerows(rows)
+    tmp.replace(f)
+
+
+DAYS = {"mon": 0, "tue": 1, "wed": 2, "thu": 3, "fri": 4, "sat": 5, "sun": 6}
+
+
+def load_slot_defs(cfg: dict) -> dict:
+    f = p(cfg, "slots_csv") if "slots_csv" in cfg["paths"] else None
+    if not f or not f.exists():
+        return {}
+    defs = {}
+    with open(f, encoding="utf-8-sig") as fh:
+        for r in csv.DictReader(fh):
+            a, _, b = r["days"].lower().partition("-")
+            lo, hi = DAYS[a[:3]], DAYS[(b or a)[:3]]
+            days = set(range(lo, hi + 1)) if lo <= hi else set(range(lo, 7)) | set(range(0, hi + 1))
+            defs[r["slot"]] = (days, dt.time.fromisoformat(r["time_local"]), r.get("timezone") or "Europe/Bratislava")
+    return defs
+
+
+def assign_times(cfg: dict, order: list[dict], start: dt.date | None, taken: set[str]) -> list[dt.datetime]:
+    """Each video gets the earliest free time of its caption's slot (posting_slots.csv); max per_day a day."""
+    defs = load_slot_defs(cfg)
+    sc = cfg["schedule"]
+    tz = ZoneInfo(sc.get("timezone", "Europe/Bratislava"))
+    day0 = start or (dt.datetime.now(tz).date() + dt.timedelta(days=1))
+    per_day = sc.get("per_day", 2)
+    used = set(taken)
+    per: dict[dt.date, int] = {}
+    for t in taken:
+        try:
+            d = dt.datetime.fromisoformat(t).date()
+            per[d] = per.get(d, 0) + 1
+        except ValueError:
+            pass
+    default = [dt.time.fromisoformat(t) for t in sc.get("times", ["18:00"])]
+    out = []
+    seasons = {}
+    for niche, (a, b) in (cfg.get("seasonal") or {}).items():
+        seasons[niche] = (tuple(map(int, a.split("-"))), tuple(map(int, b.split("-"))))
+
+    def in_season(niche: str, d: dt.date) -> bool:
+        if niche not in seasons:
+            return True
+        (am, ad), (bm, bd) = seasons[niche]
+        md = (d.month, d.day)
+        return (am, ad) <= md <= (bm, bd) if (am, ad) <= (bm, bd) else md >= (am, ad) or md <= (bm, bd)
+
+    for v in order:
+        slot = (v.get("caption_row") or {}).get("slot", "")
+        niche = (v.get("caption_row") or {}).get("niche", "")
+        day = day0
+        while True:
+            if (day - day0).days > 400:
+                raise SystemExit(f"Nenašiel som termín pre {v['video_id']} (nika {niche}).")
+            if per.get(day, 0) < per_day and in_season(niche, day):
+                if slot in defs:
+                    days, tm, zone = defs[slot]
+                    cands = [dt.datetime.combine(day, tm, tzinfo=ZoneInfo(zone))] if day.weekday() in days else []
+                else:
+                    cands = [dt.datetime.combine(day, tm, tzinfo=tz) for tm in default]
+                free = [c for c in cands if c.isoformat() not in used]
+                if free:
+                    out.append(free[0])
+                    used.add(free[0].isoformat())
+                    per[day] = per.get(day, 0) + 1
+                    break
+            day += dt.timedelta(days=1)
+    return out
+
+
+def slots(cfg: dict, n: int, start: dt.date | None, taken: set[str]) -> list[dt.datetime]:
+    sc = cfg["schedule"]
+    tz = ZoneInfo(sc.get("timezone", "Europe/Bratislava"))
+    day = start or (dt.datetime.now(tz).date() + dt.timedelta(days=1))
+    times = [dt.time.fromisoformat(t) for t in sc.get("times", ["18:00"])]
+    out = []
+    while len(out) < n:
+        for t in times[: sc.get("per_day", len(times))]:
+            when = dt.datetime.combine(day, t, tzinfo=tz)
+            if when.isoformat() not in taken:
+                out.append(when)
+            if len(out) == n:
+                break
+        day += dt.timedelta(days=1)
+    return out
+
+
+def caption(cfg: dict, v: dict, i: int) -> str:
+    cr = v.get("caption_row")
+    if cr and (cr.get("caption") or "").strip():
+        tags = (cr.get("hashtags") or "").strip()
+        return (cr["caption"].strip().format(title=v["title"], uryvok=v["uryvok_text"]) + ("\n\n" + tags if tags else "")).strip()
+    meta = song_meta(cfg, v["song"])
+    tpls = meta.get("captions") or cfg.get("captions") or ["{title} – LaVide"]
+    tags = meta.get("hashtags") or cfg.get("hashtags") or ""
+    return (tpls[i % len(tpls)].format(title=v["title"], uryvok=v["uryvok_text"]) + ("\n\n" + tags if tags else "")).strip()
+
+
+class Postiz:
+    def __init__(self, cfg: dict):
+        import requests
+
+        self.rq = requests
+        pc = cfg["postiz"]
+        self.base = pc.get("base_url", "https://api.postiz.com/public/v1").rstrip("/")
+        self.key = os.environ.get("POSTIZ_API_KEY") or sys.exit("Chýba POSTIZ_API_KEY (premenná prostredia).")
+        self.per_hour = pc.get("requests_per_hour", 30)
+        self.calls: list[float] = []
+
+    def _wait(self):
+        now = time.time()
+        self.calls = [c for c in self.calls if now - c < 3600]
+        if len(self.calls) >= self.per_hour:
+            pause = 3600 - (now - self.calls[0]) + 2
+            print(f"  limit API {self.per_hour}/h: čakám {pause / 60:.0f} min ...")
+            time.sleep(pause)
+        self.calls.append(time.time())
+
+    def req(self, method: str, path: str, **kw):
+        self._wait()
+        r = self.rq.request(method, self.base + path, headers={"Authorization": self.key}, timeout=300, **kw)
+        if r.status_code >= 400:
+            raise SystemExit(f"Postiz {method} {path}: {r.status_code} {r.text[:400]}")
+        return r.json() if r.text else {}
+
+    def integrations(self):
+        return self.req("GET", "/integrations")
+
+    def upload(self, f: Path) -> dict:
+        with open(f, "rb") as fh:
+            return self.req("POST", "/upload", files={"file": (f.name, fh, "video/mp4")})
+
+    def post(self, body: dict):
+        return self.req("POST", "/posts", json=body)
+
+    def post_analytics(self, post_id: str, days: int):
+        return self.req("GET", f"/analytics/post/{post_id}", params={"date": days})
+
+
+def platform_settings(cfg: dict, platform: str, v: dict, cap: str) -> dict:
+    pc = cfg["postiz"]["platforms"][platform]
+    t = pc["type"]
+    if t == "tiktok":
+        return {"__type": "tiktok", "title": cap[:90],
+                "privacy_level": pc.get("privacy_level", "PUBLIC_TO_EVERYONE"),
+                "duet": True, "stitch": True, "comment": True, "autoAddMusic": "no",
+                "brand_content_toggle": False, "brand_organic_toggle": False,
+                "video_made_with_ai": False,
+                "content_posting_method": pc.get("content_posting_method", "UPLOAD")}
+    if t in {"instagram", "instagram-standalone"}:
+        return {"__type": t, "post_type": "post", "collaborators": []}
+    if t == "youtube":
+        title = f"{v['title']} – LaVide #shorts"
+        return {"__type": "youtube", "title": title[:100], "type": pc.get("visibility", "public"),
+                "selfDeclaredMadeForKids": "no", "tags": [{"value": "LaVide", "label": "LaVide"}]}
+    return {"__type": t}
+
+
+def cmd_publish(cfg: dict, song: str, start: str | None, confirm: bool) -> None:
+    outdir = p(cfg, "output") / song
+    vf = outdir / "variants.json"
+    if not vf.exists():
+        sys.exit("Najprv spusti render.")
+    variants = json.loads(vf.read_text(encoding="utf-8"))
+    log = read_log(cfg)
+    done = {(r["video_id"], r["platforma"]) for r in log if r.get("postiz_post_id")}
+    platforms = [k for k, v in cfg["postiz"]["platforms"].items() if v.get("enabled", True)]
+    todo = [v for v in variants if any((v["video_id"], pl) not in done for pl in platforms)]
+    if not todo:
+        print("  všetko už je v pláne")
+        return
+    order = interleave(todo)
+    taken = {r["datum"] for r in log if r.get("datum")}
+    when = assign_times(cfg, order, dt.date.fromisoformat(start) if start else None, taken)
+    pairs = sorted(zip(when, order), key=lambda x: x[0])
+    when, order = [w for w, _ in pairs], [o for _, o in pairs]
+    mode = cfg["postiz"].get("post_type", "draft")
+    print(f"  {len(order)} videí × {len(platforms)} platformy, režim Postiz: {mode}")
+    for v, t in zip(order, when):
+        print(f"   {t:%a %d.%m. %H:%M}  {v['video_id']}  {v['overlay'][:40]}")
+    if not confirm:
+        print("\n  Suchý beh. Pridaj --confirm, keď chceš nahrať do Postizu.")
+        return
+    pz = Postiz(cfg)
+    stamp = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
+    for i, (v, t) in enumerate(zip(order, when)):
+        media = pz.upload(Path(v["file"]))
+        cap = caption(cfg, v, i)
+        posts, pls = [], []
+        for pl in platforms:
+            if (v["video_id"], pl) in done:
+                continue
+            posts.append({"integration": {"id": cfg["postiz"]["platforms"][pl]["integration_id"]},
+                          "value": [{"content": cap, "image": [{"id": media["id"], "path": media["path"]}]}],
+                          "settings": platform_settings(cfg, pl, v, cap)})
+            pls.append(pl)
+        body = {"type": mode, "date": t.astimezone(dt.timezone.utc).isoformat().replace("+00:00", "Z"),
+                "shortLink": False, "tags": [], "posts": posts}
+        res = pz.post(body)
+        ids = extract_post_ids(res, len(pls))
+        for pl, pid in zip(pls, ids):
+            log.append({"datum": t.isoformat(), "platforma": pl, "piesen": v["title"], "uryvok_text": v["uryvok_text"],
+                        "format": v["format"], "video_url": "", "video_id": v["video_id"], "hook_id": v["hook_id"],
+                        "zdroj_zaberu": v.get("zdroj", ""), "styl": v["style"].get("name", ""),
+                        "nika": (v.get("caption_row") or {}).get("niche", ""),
+                        "caption_id": (v.get("caption_row") or {}).get("hook_id", ""),
+                        "cta_type": (v.get("caption_row") or {}).get("cta_type", ""),
+                        "slot": (v.get("caption_row") or {}).get("slot", ""),
+                        "text_na_obrazovke": v["overlay"], "klip": Path(v["clip"]).name,
+                        "cas_od": v["start"], "cas_do": v["end"], "popis": cap.replace("\n", " "),
+                        "postiz_post_id": pid, "stav": mode, "vytvorene": stamp})
+        write_log(cfg, log)  # after every video, so a crash loses nothing
+        print(f"  ✓ {v['video_id']} -> {', '.join(pls)}")
+    print(f"  -> log: {p(cfg, 'log_csv')}")
+
+
+def interleave(vs: list[dict]) -> list[dict]:
+    """Alternate hooks so consecutive posts differ (clean A/B comparison over time)."""
+    by: dict[str, list[dict]] = {}
+    for v in vs:
+        by.setdefault(v["hook_id"], []).append(v)
+    out = []
+    while any(by.values()):
+        for k in sorted(by, key=lambda k: -len(by[k])):
+            if by[k]:
+                out.append(by[k].pop(0))
+    return out
+
+
+def extract_post_ids(res, n: int) -> list[str]:
+    items = res if isinstance(res, list) else res.get("posts") or res.get("data") or [res]
+    ids = [str(x.get("postId") or x.get("id") or "") for x in items if isinstance(x, dict)]
+    return (ids + [""] * n)[:n]
+
+
+# --------------------------------------------------------------------------- stock footage
+
+
+# Slovak lyric word stems -> English stock search themes (raw, phone-like phrasing)
+THEMES = {
+    "vlak": "train window", "stanic": "train station platform", "meska": "train station waiting",
+    "dazd": "rain window", "prsi": "rain street", "auto": "car interior night", "jazd": "driving pov night",
+    "brzd": "car dashboard night", "batoh": "backpack walking", "noc": "city night walk", "mesto": "city street night",
+    "tvar": "person silhouette window", "pohlad": "looking out window", "kava": "coffee table",
+    "izb": "bedroom lamp", "posta": "bed messy room", "skusk": "student desk notes", "kalendar": "notebook desk",
+    "harmonogram": "desk planner", "telefon": "phone screen dark", "sprav": "texting phone night",
+    "more": "sea shore", "lete": "summer evening", "zim": "snow street night", "sneh": "snow falling streetlight",
+    "piat": "friday night city", "vecer": "evening street lights", "noci": "night street walk",
+    "rano": "morning window light", "vlasy": "hair wind slow", "hudb": "headphones walking", "dusi": "lonely room night",
+    "klavir": "piano keys", "gitar": "acoustic guitar", "bubn": "drum kit", "koncert": "small concert crowd",
+    "rodin": "family house window", "dom": "house window night", "cest": "road trip", "les": "forest walk",
+}
+DEFAULT_THEMES = ["rain window", "city night walk", "car interior night", "train window"]
+RAW_SUFFIX = ["pov", "handheld", "phone", "night"]
+# kept out of the footage on purpose (smoking and alcohol close-ups)
+AVOID = {"cigarette", "smoking", "smoke", "vape", "alcohol", "beer", "wine", "vodka", "whisky", "whiskey",
+         "cocktail", "shot glass", "drunk", "drinking", "bar counter", "ashtray", "tobacco"}
+GLOSSY = {"drone", "aerial", "timelapse", "time lapse", "cinematic", "studio", "green screen", "animation",
+          "3d", "render", "slow motion", "business", "corporate", "model", "fashion", "ai generated", "abstract"}
+
+
+def lyric_queries(cfg: dict, song: str, k: int = 6) -> list[str]:
+    try:
+        lines = read_lyrics(song_dir(cfg, song))
+    except SystemExit:
+        lines = []
+    text = norm(" ".join(lines))
+    hits: dict[str, int] = {}
+    for stem, q in THEMES.items():
+        c = text.count(stem)
+        if c:
+            hits[q] = hits.get(q, 0) + c
+    qs = sorted(hits, key=lambda q: -hits[q])[:k]
+    for q in DEFAULT_THEMES:
+        if len(qs) >= k:
+            break
+        if q not in qs:
+            qs.append(q)
+    # rotate raw modifiers so results look like phone footage, not ads
+    return [f"{q} {RAW_SUFFIX[i % len(RAW_SUFFIX)]}" if RAW_SUFFIX[i % len(RAW_SUFFIX)] not in q else q for i, q in enumerate(qs)]
+
+
+def is_glossy(*texts: str) -> bool:
+    t = " ".join(texts).lower().replace("-", " ")
+    return any(g in t for g in GLOSSY | AVOID)
+
+
+def cmd_stock(cfg: dict, song: str, per_query: int) -> None:
+    """Download portrait stock clips via the official Pexels / Pixabay APIs (free license for social use).
+    Queries come from songs/<song>/song.yaml: stock_queries, else config stock.queries."""
+    import requests
+
+    meta = song_meta(cfg, song)
+    queries = meta.get("stock_queries") or lyric_queries(cfg, song) or cfg.get("stock", {}).get("queries", [])
+    print("  hľadám: " + "; ".join(queries))
+    base = p(cfg, "footage") / "stock"
+    credits = base / "zdroje.csv"
+    base.mkdir(parents=True, exist_ok=True)
+    have = set()
+    if credits.exists():
+        with open(credits, encoding="utf-8") as fh:
+            have = {r["subor"] for r in csv.DictReader(fh)}
+    rows = []
+    pex, pix = os.environ.get("PEXELS_API_KEY"), os.environ.get("PIXABAY_API_KEY")
+    if not (pex or pix):
+        sys.exit("Chýba PEXELS_API_KEY alebo PIXABAY_API_KEY (zadarmo na pexels.com/api, pixabay.com/api/docs).")
+    for q in queries:
+        folder = base / re.sub(r"[^a-z0-9]+", "-", norm(q)).strip("-")
+        folder.mkdir(exist_ok=True)
+        found = []
+        if pex:
+            r = requests.get("https://api.pexels.com/videos/search", headers={"Authorization": pex}, timeout=60,
+                             params={"query": q, "orientation": "portrait", "size": "medium", "per_page": per_query * 2})
+            r.raise_for_status()
+            for vid in r.json().get("videos", []):
+                files = [f for f in vid.get("video_files", []) if f.get("file_type") == "video/mp4"
+                         and (f.get("height") or 0) >= 1280 and (f.get("height") or 0) > (f.get("width") or 0)]
+                if files and 5 <= vid.get("duration", 0) <= 60 and not is_glossy(vid.get("url", ""), " ".join(t if isinstance(t, str) else "" for t in vid.get("tags", []))):
+                    f = min(files, key=lambda f: abs(f["height"] - 1920))
+                    found.append(("pexels", vid["id"], f["link"], vid.get("url", ""), vid.get("user", {}).get("name", "")))
+        if pix and len(found) < per_query:
+            r = requests.get("https://pixabay.com/api/videos/", timeout=60,
+                             params={"key": pix, "q": q, "per_page": max(3, per_query * 2), "safesearch": "true"})
+            r.raise_for_status()
+            for h in r.json().get("hits", []):
+                v = h.get("videos", {}).get("large") or h.get("videos", {}).get("medium") or {}
+                if v.get("url") and 5 <= h.get("duration", 0) <= 60 and not is_glossy(h.get("tags", ""), h.get("pageURL", "")) \
+                        and (v.get("height") or 0) >= (v.get("width") or 1) * 0.5:
+                    found.append(("pixabay", h["id"], v["url"], h.get("pageURL", ""), h.get("user", "")))
+        for src, vid_id, link, page, author in found[:per_query]:
+            out = folder / f"{src}-{vid_id}.mp4"
+            rel = str(out.relative_to(base))
+            if rel in have or out.exists():
+                continue
+            print(f"  ↓ {q}: {out.name}")
+            with requests.get(link, stream=True, timeout=300) as r:
+                r.raise_for_status()
+                with open(out, "wb") as fh:
+                    for chunk in r.iter_content(1 << 20):
+                        fh.write(chunk)
+            rows.append({"subor": rel, "zdroj": src, "stranka": page, "autor": author, "hladanie": q,
+                         "stiahnute": dt.date.today().isoformat()})
+    new = not credits.exists()
+    with open(credits, "a", newline="", encoding="utf-8") as fh:
+        w = csv.DictWriter(fh, fieldnames=["subor", "zdroj", "stranka", "autor", "hladanie", "stiahnute"])
+        if new:
+            w.writeheader()
+        w.writerows(rows)
+    print(f"  -> {len(rows)} nových klipov v {base}, licencie a autori v {credits.name}")
+
+
+# --------------------------------------------------------------------------- metrics
+
+METRIC_FIELDS = ["stiahnute", "video_id", "platforma", "postiz_post_id", "metrika", "hodnota", "sucet_za_obdobie"]
+
+
+def cmd_metrics(cfg: dict, days: int) -> None:
+    log = read_log(cfg)
+    rows = [r for r in log if r.get("postiz_post_id")]
+    if not rows:
+        print("  log je prázdny, nie je čo sťahovať")
+        return
+    pz = Postiz(cfg)
+    stamp = dt.date.today().isoformat()
+    out = p(cfg, "metrics_csv")
+    new = not out.exists()
+    with open(out, "a", newline="", encoding="utf-8") as fh:
+        w = csv.DictWriter(fh, fieldnames=METRIC_FIELDS)
+        if new:
+            w.writeheader()
+        for r in rows:
+            try:
+                data = pz.post_analytics(r["postiz_post_id"], days)
+            except SystemExit as e:
+                print(f"  ! {r['video_id']} {r['platforma']}: {e}")
+                continue
+            for m in data if isinstance(data, list) else []:
+                total = sum(float(x.get("total") or 0) for x in m.get("data", [])) if m.get("data") else 0
+                last = m["data"][-1].get("total") if m.get("data") else ""
+                w.writerow({"stiahnute": stamp, "video_id": r["video_id"], "platforma": r["platforma"],
+                            "postiz_post_id": r["postiz_post_id"], "metrika": m.get("label", ""),
+                            "hodnota": last if last != "" else total, "sucet_za_obdobie": total})
+    print(f"  -> {out}")
+
+
+# --------------------------------------------------------------------------- cli
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--config", default=str(ROOT / "config.yaml"))
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    for c in ("align", "hooks", "render", "publish", "release"):
+        s = sub.add_parser(c)
+        s.add_argument("song")
+        if c in ("render", "release"):
+            s.add_argument("-n", type=int, help="počet videí")
+        if c in ("publish", "release"):
+            s.add_argument("--start", help="prvý deň YYYY-MM-DD")
+            s.add_argument("--confirm", action="store_true", help="naozaj nahrať do Postizu")
+    st = sub.add_parser("stock", help="stiahne stock zábery (Pexels/Pixabay API)")
+    st.add_argument("song")
+    st.add_argument("--per-query", type=int, default=4)
+    w = sub.add_parser("tyzden", help="týždenná údržba: metriky (a render ďalšej dávky, ak je pieseň v config weekly_song)")
+    m = sub.add_parser("metrics")
+    m.add_argument("--days", type=int, default=30)
+    sub.add_parser("channels", help="vypíše ID kanálov v Postize")
+    a = ap.parse_args()
+    for stream in (sys.stdout, sys.stderr):  # Windows konzola (cp1252) nevie diakritiku
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError):
+            pass
+    load_env(ROOT / ".env")
+    cfg = load_config(Path(a.config))
+    if a.cmd == "align":
+        cmd_align(cfg, a.song)
+    elif a.cmd == "hooks":
+        cmd_hooks(cfg, a.song)
+    elif a.cmd == "render":
+        cmd_render(cfg, a.song, a.n)
+    elif a.cmd == "publish":
+        cmd_publish(cfg, a.song, a.start, a.confirm)
+    elif a.cmd == "release":
+        print("1/4 zarovnanie textu"); cmd_align(cfg, a.song)
+        print("2/4 háčiky"); cmd_hooks(cfg, a.song)
+        print("3/4 render"); cmd_render(cfg, a.song, a.n)
+        print("4/4 plán"); cmd_publish(cfg, a.song, a.start, a.confirm)
+    elif a.cmd == "stock":
+        cmd_stock(cfg, a.song, a.per_query)
+    elif a.cmd == "tyzden":
+        cmd_metrics(cfg, 30)
+        ws = cfg.get("weekly_song")
+        if ws:
+            print(f"ďalšia dávka pre {ws}")
+            cmd_hooks(cfg, ws)
+            cmd_render(cfg, ws, None, batch=dt.date.today().strftime("-%G-W%V"))
+            cmd_publish(cfg, ws, None, confirm=True)
+    elif a.cmd == "metrics":
+        cmd_metrics(cfg, a.days)
+    elif a.cmd == "channels":
+        for i in Postiz(cfg).integrations():
+            print(f"  {i.get('identifier') or i.get('providerIdentifier')}: {i.get('name')}  id={i.get('id')}")
+
+
+if __name__ == "__main__":
+    main()

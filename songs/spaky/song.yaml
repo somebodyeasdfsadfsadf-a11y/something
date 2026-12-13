@@ -1,0 +1,6 @@
+# Nastavenie piesne. Do tohto priečinka daj audio.wav (master) a lyrics.txt (text, akordy nevadia).
+title: Špaky
+videos: 16            # Špaky = hlavný test (16 popisov v captions.csv)
+# Texty na obrazovku a popisy berie zo strategy/captions.csv.
+# Vlastné hľadania stock záberov (inak sa odvodia z textu):
+# stock_queries: ["city night walk pov", "friends street night handheld"]

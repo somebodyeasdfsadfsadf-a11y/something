@@ -1,0 +1,84 @@
+# LaVide – automatické videá k vydaniu
+
+Jeden príkaz vyrobí 10–15 krátkych videí 9:16 k piesni a pošle ich do plánovača Postiz. Ty ich tam len schváliš.
+Všetko beží na tvojom počítači, bez Claude a bez tokenov. Žiadne AI zábery, žiadne boty.
+
+**Čo sa deje automaticky**
+
+1. Whisper nájde, kedy sa spieva ktoré slovo (zarovná `lyrics.txt` s nahrávkou).
+2. Vyberú sa háčiky zo `strategy/hooky.csv` a texty, popisy, hashtagy, niky a časy zo `strategy/captions.csv` a `strategy/posting_slots.csv` (pripravené v projekte). Ak pieseň v týchto súboroch nie je, skript vezme refrén a začiatok piesne sám. Každý úryvok má cca 13 s.
+3. Stiahnu sa skutočné stock zábery z Pexels/Pixabay podľa textu piesne (vlak, dážď, auto, noc …). Hľadajú sa „surové“ zábery z ruky (POV, handheld, phone) a vyradia sa drony, timelapse a reklamné zábery.
+4. FFmpeg poskladá videá: úryvok × záber × text na obrazovke × štýl. Stock dostane „mobilný“ vzhľad (zrnitosť, jemné chvenie, tlmené farby, vinetácia), aby nevyzeral ako reklama. Text sa vysvieti slovo po slove ako karaoke.
+5. Videá idú do Postizu ako koncepty na TikTok, Instagram Reels a YouTube Shorts, 2 denne (17:30 a 20:30).
+6. Každé video sa zapíše do `strategy/videa-log.csv` (pieseň, úryvok, formát, zdroj záberu, čas). Týždenný beh stiahne metriky do `strategy/metriky.csv`.
+
+## Inštalácia (raz, cca 15 minút)
+
+1. Nainštaluj **Python 3.10+** (python.org, pri inštalácii zaškrtni „Add to PATH“) a **FFmpeg**:
+   - Windows: `winget install Gyan.FFmpeg`
+   - Mac: `brew install ffmpeg`
+2. Otvor tento priečinok vo VS Code a v termináli (Ctrl+`):
+   ```
+   python -m venv .venv
+   .venv\Scripts\activate        (Mac/Linux: source .venv/bin/activate)
+   pip install -r requirements.txt
+   ```
+3. Skopíruj `.env.example` ako `.env` a doplň kľúče:
+   - `PEXELS_API_KEY`: zadarmo na pexels.com/api (licencia Pexels dovoľuje použitie na sociálnych sieťach bez uvedenia autora)
+   - `PIXABAY_API_KEY` (voliteľné, viac záberov): zadarmo na pixabay.com/api/docs
+   - `POSTIZ_API_KEY`: v Postize (postiz.com, cloud alebo vlastný server) Settings → Public API
+4. V Postize pripoj kanály TikTok, Instagram (profesionálny účet) a YouTube. Potom spusti
+   `python lavide.py channels` a ID kanálov vpíš do `config.yaml` (sekcia `postiz.platforms`).
+
+Prvé spustenie Whisperu stiahne model (cca 3 GB pri `large-v3`). Na slabšom počítači daj v `config.yaml` `model: medium`.
+
+## Pri každom vydaní (2 kroky, pár minút)
+
+1. Vytvor priečinok `songs/<nazov>/` a daj doň `audio.wav` alebo `audio.mp3` (master) a `lyrics.txt` (text; akordy a nadpisy ako „Refrén“ sa ignorujú) a `song.yaml` (názov a počet videí, pozri `songs/spaky/song.yaml`). Ak máš z projektu nové `hooky.csv` a `captions.csv`, prepíš nimi tie v `strategy/`.
+
+   Pripravené: `songs/spaky` (text aj MP3), `songs/stavy`, `songs/inhalujem`, `songs/projekcie` (text; doplň `audio.mp3`).
+2. Spusti `vydanie.bat <nazov>` (Mac/Linux: `./vydanie.sh <nazov>`). Potom otvor Postiz a schváľ koncepty.
+
+Chceš si videá najprv pozrieť bez nahrávania? `python lavide.py stock spaky` a `python lavide.py release spaky` (bez `--confirm`). Hotové MP4 sú v `output/`.
+
+## Raz týždenne (automaticky)
+
+`tyzden.bat` stiahne metriky a vyrobí ďalšiu dávku pre pieseň v `config.yaml` → `weekly_song`. Nové kombinácie sa nikdy neopakujú, váhy háčikov berie z `strategy/hooky.csv`.
+
+Naplánovanie na pondelok 9:00:
+- Windows (cmd): `schtasks /create /sc weekly /d MON /tm 09:00 /tn LaVide /tr "C:\cesta\k\lavide-video\tyzden.bat"`
+- Mac/Linux: `crontab -e` a riadok `0 9 * * 1 /cesta/k/lavide-video/tyzden.sh`
+
+Potom nahraj `strategy/videa-log.csv` a `strategy/metriky.csv` do projektu v Claude. Analýza z nich prepočíta, ktoré háčiky a formáty vyhrávajú, a pošle nový `hooky.csv`, ktorý dáš späť do `strategy/`.
+
+## Formáty a A/B test
+
+- `footage/stock/`: faceless zábery (sťahujú sa samy).
+- `footage/vlastne/`: tvoje zábery, napr. mobil pri bicích, keď hráš pieseň, alebo staré videá z koncertov a skúšok. Dlhé videá netreba strihať: skript si z nich zakaždým vyberie iný úsek.
+- Pomer nastavíš v `config.yaml` → `render.footage_mix` (napr. `stock: 0.5, vlastne: 0.5`). V logu je to stĺpec `zdroj_zaberu`, takže analýza vie porovnať faceless a vlastné zábery.
+- Štýly (`render.styles`): `text-hore` (háčik hore + karaoke), `len-text` (veľký POV text), `karaoke` (iba spievaný text). Striedajú sa automaticky.
+
+## TikTok a oficiálny zvuk
+
+`content_posting_method: DIRECT_POST` zverejní video úplne automaticky. Zvuk sa ale na TikToku ukáže ako „original sound“, nie ako oficiálna pieseň z distribútora.
+`UPLOAD` pošle video do schránky v TikTok appke. Tam pridáš oficiálny zvuk LaVide (pôvodný zvuk stíš) a zverejníš, cca 30 s na video. Videá ostatných ľudí sa potom zbierajú pod jednu stránku zvuku.
+
+## Pravidlá, ktoré skript dodržiava
+
+- Jeden skutočný účet na platformu, publikovanie len cez oficiálne API (cez Postiz).
+- Žiadne automatické lajky, sledovania, komentáre ani správy.
+- Každé video je iné (úryvok, záber, text alebo štýl). Rovnaká kombinácia sa nikdy nepošle dvakrát.
+- Max. 2 videá denne na platformu. Postiz API má limit 30 požiadaviek za hodinu, skript na to sám počká.
+
+## Príkazy
+
+| Príkaz | Čo robí |
+| --- | --- |
+| `python lavide.py stock <piesen>` | stiahne stock zábery podľa textu |
+| `python lavide.py release <piesen> --confirm` | zarovnanie + háčiky + render + Postiz |
+| `python lavide.py render <piesen> -n 20` | len vyrobí videá |
+| `python lavide.py publish <piesen> --start 2027-01-10 --confirm` | naplánuje od dátumu |
+| `python lavide.py metrics` | stiahne metriky |
+| `python lavide.py channels` | vypíše ID kanálov v Postize |
+
+Ak Whisper zle trafí text, daj do priečinka piesne `lyrics.lrc` (synchronizovaný text) a Whisper sa preskočí. Alebo vpíš presné časy do `hooky.csv` (`cas_od`, `cas_do` v sekundách).

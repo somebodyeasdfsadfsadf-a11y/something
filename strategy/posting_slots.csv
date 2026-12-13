@@ -1,0 +1,5 @@
+slot,days,time_local,timezone,note
+weekday_midday,Mon-Fri,12:30,Europe/Bratislava,obedná pauza/prestávka
+weekday_late,Mon-Fri,21:30,Europe/Bratislava,študenti večer, hlavný slot
+weekend_midday,Sat-Sun,11:30,Europe/Bratislava,neskoré ráno
+weekend_late,Sat-Sun,22:00,Europe/Bratislava,nočné nálady
