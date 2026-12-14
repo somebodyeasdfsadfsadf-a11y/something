@@ -242,6 +242,15 @@ def fmt_num(v: float) -> str:
 # ------------------------------------------------------------------ stav modelu v pár vetách
 
 
+def dosah_ucty() -> dict:
+    """Stav TikTok účtov z tools/dosah.py (ok / podozrenie / potlacenie). Prázdne, ak niečo chýba."""
+    try:
+        import dosah
+        return dosah.analyze(read_csv(S / "videa-log.csv"), read_csv(S / "metriky.csv"), load_cfg())["ucty"]
+    except Exception:  # noqa: BLE001 – panel nesmie spadnúť kvôli dosahu
+        return {}
+
+
 def stav_modelu() -> dict:
     log, metrics, state = read_csv(S / "videa-log.csv"), read_csv(S / "metriky.csv"), read_csv(S / "fazy.csv")
     try:
@@ -286,6 +295,12 @@ def stav_modelu() -> dict:
             if pb[best] < 0.6:
                 leader += " To je ešte neisté, rozhodne až viac videí."
     vety.append(leader or "Na víťaza je zatiaľ málo dát, preto sa všetko strieda rovnomerne. To je v poriadku.")
+    for a, s in dosah_ucty().items():
+        if s["stav"] == "potlacenie":
+            vety.append(f"Účet {a}: posledné videá majú takmer nulový dosah, pravdepodobne ho TikTok potlačil. "
+                        "Model sa z nich neučí. Odporúčanie je v „Čo potrebujem od teba“.")
+        elif s["stav"] == "podozrenie":
+            vety.append(f"Účet {a}: {s['podozrive_5']} z posledných 5 videí má podozrivo nízky dosah. Model ich neučí, sleduje ďalšie.")
     return {"vety": vety, "faza": faza, "zmerane": len(rates), "vyrobene": made, "zverejnene": posted}
 
 
@@ -694,6 +709,18 @@ def computed_asks(cfg: dict) -> list[dict]:
             continue
         if now - t.replace(tzinfo=None) > dt.timedelta(days=2):
             empty.append(r)
+    try:
+        import dosah
+        rada = dosah.ODPORUCANIE
+    except Exception:  # noqa: BLE001
+        rada = {}
+    for a, s in dosah_ucty().items():
+        if s["stav"] == "potlacenie":
+            asks.append({"id": f"_dosah_{a}", "otazka": f"TikTok účet {a}: pravdepodobne potlačený dosah, daj mu 2–3 dni pauzu",
+                         "preco": rada.get("potlacenie", ""), "typ": "karta", "karta": "model"})
+        elif s["stav"] == "podozrenie":
+            asks.append({"id": f"_dosah_{a}", "otazka": f"TikTok účet {a}: podozrivo nízky dosah ({s['podozrive_5']} z posledných 5)",
+                         "preco": rada.get("podozrenie", ""), "typ": "karta", "karta": "model", "nepovinne": True})
     if empty:
         asks.append({"id": "_metriky", "otazka": f"Doplň čísla pre {len(empty)} zverejnených videí (TikTok Studio)",
                      "preco": "Model sa učí len z čísel. Stačí vložiť text zo štatistík alebo screenshot.",

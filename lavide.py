@@ -1721,6 +1721,24 @@ def write_summary(cfg: dict, hooks: list[dict], log: list[dict], notes: list[str
         (f.with_name("vitazi.md")).write_text("\n".join(V) + "\n", encoding="utf-8")
 
 
+def drop_noisy(metrics: list[dict]) -> list[dict]:
+    """Bez videí s podozrením na potlačený dosah (tools/dosah.py): nie sú výsledkom obsahu, model sa z nich neučí."""
+    try:
+        sys.path.insert(0, str(ROOT / "tools"))
+        import dosah
+        res = dosah.run()
+    except Exception as e:  # noqa: BLE001 – váhy nesmú spadnúť kvôli dosahu
+        print(f"  ! dosah: {e}")
+        return metrics
+    bad = dosah.noisy(res["videa"])
+    if bad:
+        print(f"  dosah: {len(bad)} videí s podozrením na potlačený dosah sa neučí (strategy/dosah-prehlad.md)")
+    for a, s in res["ucty"].items():
+        if s["stav"] != "ok":
+            print(f"  ! účet {a}: {dosah.ODPORUCANIE[s['stav']]}")
+    return [m for m in metrics if m.get("video_id") not in bad]
+
+
 def cmd_weights(cfg: dict) -> None:
     hf = p(cfg, "hooks_csv")
     if not hf.exists():
@@ -1735,6 +1753,7 @@ def cmd_weights(cfg: dict) -> None:
         with open(mf, encoding="utf-8-sig", newline="") as fh:
             metrics = list(csv.DictReader(fh))
     log = read_log(cfg)
+    metrics = drop_noisy(metrics)
     report: dict = {}
     hooks, notes = recompute_weights(hooks, log, metrics, dt.date.today(),
                                      explore=float((cfg.get("weights") or {}).get("explore", 0.2)), report=report)

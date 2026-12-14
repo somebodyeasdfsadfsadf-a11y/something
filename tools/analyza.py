@@ -510,7 +510,12 @@ def main(root: Path = ROOT, today: dt.date | None = None) -> None:
     today = today or dt.date.today()
     st = root / "strategy"
     sp_rows, sp_notes = spotify(st / "data")
-    tt_rows, tt_notes, sig = tiktok(read_csv(st / "videa-log.csv"), read_csv(st / "metriky.csv"))
+    bad = {r["video_id"] for r in read_csv(st / "dosah.csv") if r.get("stav") in ("podozrenie", "zasumene")}
+    met = [m for m in read_csv(st / "metriky.csv") if m.get("video_id") not in bad]
+    tt_rows, tt_notes, sig = tiktok(read_csv(st / "videa-log.csv"), met)
+    if bad:
+        tt_notes.append(f"Vynechaných {len(bad)} videí s podozrením na potlačený dosah (strategy/dosah-prehlad.md): "
+                        "nie sú výsledkom obsahu.")
     rows = sp_rows + tt_rows
     write_prehlad(st / "model-prehlad.md", rows, today)
     changes = history_changes(st / "model-historia.csv", rows, today)
