@@ -118,3 +118,7 @@ Týždenný beh píše `strategy/tyzden-sumar.md` (čo sa zmenilo vo váhách, a
 
 - Pevných 20 % videí ide vždy rovnomerne na všetky živé háčiky bez ohľadu na váhy (`weights.explore` v `config.yaml`), aby sa neuviazlo v lokálnom optime.
 - Každá pieseň začína s rovnakými váhami a dvojtýždňový warm-up sa počíta od jej prvého videa. Víťazi z iných piesní sa nededia, sú len východiskom v `strategy/vitazi.md`.
+
+## Týždenná štatistická analýza
+
+`tyzden.bat` po metrikách a váhach spustí `python tools/analyza.py` (bez tokenov, len štandardná knižnica). Píše `strategy/model-prehlad.md` (parameter, odhad, 95 % interval, n), `strategy/tyzden-analyza.md` (čo sa zmenilo, čo je významné, čo dáta nepodporia, čo vyžaduje interpretáciu) a `strategy/model-historia.csv`. Zahŕňa save rate piesní (Wilson), trend štartu (Spearman, exaktný permutačný test), konverziu fanúšikov a zdvih, a pri TikTok/Reels/Shorts rozdiely podľa háčika, formátu a niky. Platformy sa spájajú: kreatíva = `video_id`, metriky sa normalizujú v rámci platformy (log vzhľadom na medián), poolujú sa len metriky dostupné na všetkých platformách, zdieľania/uloženia len TikTok+IG, efekt háčika sa čiastočne zmenšuje (k = 3), efekt platformy je osobitne a report je aj po platformách (testy na úrovni kreatív, min. 5 na skupinu a 100 zhliadnutí). Váhy háčikov (Thompson) berú dáta z TikToku (váha 1) a Instagramu (0,5). Spustiť ručne: `python tools/analyza.py`.
