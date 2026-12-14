@@ -22,7 +22,7 @@ if "%GIT%"=="1" (
   if errorlevel 1 (
     git commit -m "Tyzdenny beh: logy, metriky, vahy" >> tyzden.log 2>&1
     git push >> tyzden.log 2>&1
-    if errorlevel 1 echo ! git push zlyhal, data su ulozene lokalne a poslu sa nabudúce
+    if errorlevel 1 echo ! git push zlyhal, data su ulozene lokalne a poslu sa nabuduce
   )
 )
 exit /b %RC%

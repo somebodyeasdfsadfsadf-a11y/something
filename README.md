@@ -60,7 +60,8 @@ Potom nahraj `strategy/videa-log.csv` a `strategy/metriky.csv` do projektu v Cla
 
 ## TikTok a oficiálny zvuk
 
-`content_posting_method: DIRECT_POST` zverejní video úplne automaticky. Zvuk sa ale na TikToku ukáže ako „original sound“, nie ako oficiálna pieseň z distribútora.
+Nastavené je `UPLOAD` (oficiálny zvuk). `content_posting_method: DIRECT_POST` by zverejnil video úplne automaticky. Zvuk sa ale na TikToku ukáže ako „original sound“, nie ako oficiálna pieseň z distribútora.
+V režime UPLOAD TikTok zahodí popis, preto publish zapíše `strategy/tiktok-popisy.md` (čas, video, popis na skopírovanie; týždenný beh ho pushne, takže ho otvoríš aj na mobile v GitHub appke). TikTok drží najviac 5 nedokončených konceptov za 24 h.
 `UPLOAD` pošle video do schránky v TikTok appke. Tam pridáš oficiálny zvuk LaVide (pôvodný zvuk stíš) a zverejníš, cca 30 s na video. Videá ostatných ľudí sa potom zbierajú pod jednu stránku zvuku.
 
 ## Pravidlá, ktoré skript dodržiava
