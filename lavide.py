@@ -1108,6 +1108,14 @@ def assign_times(cfg: dict, order: list[dict], start: dt.date | None, taken: set
     def key(d: dt.date, niche: str):
         return (d, by_niche.get(niche, accs[0])) if per_acc else d
 
+    def acc_of_time(t: dt.datetime) -> str | None:
+        """Účet naplánovaného videa bez niky podľa posunu jeho času (každý účet má časy + posun_uctov_min)."""
+        for i, a in enumerate(accs):
+            tm = (t - dt.timedelta(minutes=shift * i)).time()
+            if tm in acc_times:
+                return a
+        return None
+
     used = set(taken)
     per: dict = {}
     for t in taken:
@@ -1115,7 +1123,10 @@ def assign_times(cfg: dict, order: list[dict], start: dt.date | None, taken: set
             d = dt.datetime.fromisoformat(t).date()
         except ValueError:
             continue
-        k = key(d, (taken_niches or {}).get(t, ""))
+        n = (taken_niches or {}).get(t, "")
+        k = key(d, n)
+        if per_acc and not n:
+            k = (d, acc_of_time(dt.datetime.fromisoformat(t)) or accs[0])
         per[k] = per.get(k, 0) + 1
     default = [dt.time.fromisoformat(t) for t in sc.get("times", ["18:00"])]
     out = []
@@ -1137,11 +1148,26 @@ def assign_times(cfg: dict, order: list[dict], start: dt.date | None, taken: set
         while True:
             if (day - day0).days > 400:
                 raise SystemExit(f"Nenašiel som termín pre {v['video_id']} (nika {niche}).")
-            if per.get(key(day, niche), 0) < per_day and in_season(niche, day):
-                if per_acc:
-                    off = dt.timedelta(minutes=shift * accs.index(by_niche.get(niche, accs[0])))
-                    cands = [dt.datetime.combine(day, tm, tzinfo=tz) + off for tm in acc_times[:per_acc]]
-                elif slot in defs:
+            if per_acc and in_season(niche, day):
+                # video bez niky: účet s najmenej videami v ten deň (Buffer ho dá na najmenej vyťažený účet)
+                opts = [by_niche.get(niche, accs[0])] if niche else sorted(accs, key=lambda a: per.get((day, a), 0))
+                hit = None
+                for acc in opts:
+                    if per.get((day, acc), 0) >= per_day:
+                        continue
+                    off = dt.timedelta(minutes=shift * accs.index(acc))
+                    free = [c for c in (dt.datetime.combine(day, tm, tzinfo=tz) + off for tm in acc_times[:per_acc])
+                            if c.isoformat() not in used and (earliest is None or c > earliest)]
+                    if free:
+                        hit = (acc, free[0])
+                        break
+                if hit:
+                    out.append(hit[1])
+                    used.add(hit[1].isoformat())
+                    per[(day, hit[0])] = per.get((day, hit[0]), 0) + 1
+                    break
+            elif not per_acc and per.get(key(day, niche), 0) < per_day and in_season(niche, day):
+                if slot in defs:
                     days, tm, zone = defs[slot]
                     cands = [dt.datetime.combine(day, tm, tzinfo=ZoneInfo(zone))] if day.weekday() in days else []
                 else:
