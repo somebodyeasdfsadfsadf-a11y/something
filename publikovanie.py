@@ -7,7 +7,8 @@ Ty zverejníš z mobilu v appkách TikTok, Instagram a YouTube (na TikToku s ofi
 Metriky (oficiálne a bezplatné):
   YouTube   YouTube Data API v3, len API kľúč (verejné štatistiky: zhliadnutia, lajky, komentáre)
   Instagram Instagram API s Instagram prihlásením, vlastný token (views, likes, comments, shares, saved)
-  TikTok    ručne: strategy/metriky-rucne.csv (čísla z TikTok Studia), skript predvyplní riadky
+  TikTok    TikTok Display API (vlastná aplikácia v režime Sandbox, bez auditu): views, likes, comments, shares;
+            uloženia (saves) API nedáva, tie a všetko bez pripojenia ručne: strategy/metriky-rucne.csv
 Príspevky sa k video_id priradia podľa plánovaného času a podobnosti popisu, alebo podľa odkazu,
 ktorý vpíšeš do metriky-rucne.csv (stĺpec url).
 """
@@ -27,6 +28,10 @@ MANUAL_FIELDS = ["platforma", "video_id", "planovane", "text_na_obrazovke", "url
                  "views", "likes", "comments", "shares", "saves", "poznamka"]
 IG_METRICS = "views,likes,comments,shares,saved"  # reach nie: analýza ho berie ako alias views
 IG_BASE = "https://graph.instagram.com"
+TT_BASE = "https://open.tiktokapis.com/v2"
+TT_AUTH = "https://www.tiktok.com/v2/auth/authorize/"
+TT_REDIRECT = "http://127.0.0.1:3455/callback/"
+TT_FIELDS = "id,create_time,title,video_description,share_url,view_count,like_count,comment_count,share_count"
 YT_BASE = "https://www.googleapis.com/youtube/v3"
 
 
@@ -221,6 +226,84 @@ def refresh_instagram_token(rq, token: str, env_file: Path) -> str:
         env_file.write_text(txt, encoding="utf-8")
     os.environ["IG_ACCESS_TOKEN"] = new
     return new
+
+
+def set_env_line(env_file: Path, key: str, value: str) -> None:
+    """KĽÚČ=hodnota do .env (riadok prepíše alebo pridá); hodnotu dá aj do os.environ."""
+    value = str(value).strip().replace("\n", "")
+    lines = env_file.read_text(encoding="utf-8").splitlines() if env_file.exists() else []
+    for i, line in enumerate(lines):
+        if re.match(rf"\s*{re.escape(key)}\s*=", line):
+            lines[i] = f"{key}={value}"
+            break
+    else:
+        lines.append(f"{key}={value}")
+    env_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    os.environ[key] = value
+
+
+def tiktok_pkce() -> tuple[str, str]:
+    """(code_verifier, code_challenge). TikTok desktop chce SHA256 v hex (nie base64url)."""
+    import hashlib
+    import secrets
+
+    verifier = secrets.token_urlsafe(48)[:64]
+    return verifier, hashlib.sha256(verifier.encode()).hexdigest()
+
+
+def tiktok_auth_url(client_key: str, challenge: str, state: str, redirect: str = TT_REDIRECT) -> str:
+    from urllib.parse import urlencode
+
+    return TT_AUTH + "?" + urlencode({"client_key": client_key, "response_type": "code", "scope": "user.info.basic,video.list",
+                                      "redirect_uri": redirect, "state": state, "code_challenge": challenge,
+                                      "code_challenge_method": "S256"})
+
+
+def _tt_token(rq, data: dict) -> dict:
+    r = rq.post(f"{TT_BASE}/oauth/token/", data=data, timeout=60,
+                headers={"Content-Type": "application/x-www-form-urlencoded"})
+    d = r.json() if r.content else {}
+    if r.status_code >= 400 or not d.get("access_token"):
+        raise RuntimeError(f"TikTok token: {r.status_code} {d.get('error', '')} {d.get('error_description', '')}".strip())
+    return d
+
+
+def tiktok_exchange_code(rq, client_key: str, secret: str, code: str, verifier: str, redirect: str = TT_REDIRECT) -> dict:
+    return _tt_token(rq, {"client_key": client_key, "client_secret": secret, "code": code, "grant_type": "authorization_code",
+                          "redirect_uri": redirect, "code_verifier": verifier})
+
+
+def tiktok_access_token(rq, client_key: str, secret: str, refresh: str, env_file: Path) -> str:
+    """Prístupový token platí 24 h, obnovovací 365 dní. Ak TikTok vráti nový obnovovací token, zapíše sa do .env."""
+    d = _tt_token(rq, {"client_key": client_key, "client_secret": secret, "grant_type": "refresh_token", "refresh_token": refresh})
+    new = d.get("refresh_token")
+    if new and new != refresh:
+        set_env_line(env_file, "TIKTOK_REFRESH_TOKEN", new)
+    return d["access_token"]
+
+
+def tiktok_posts(rq, token: str, limit: int = 100) -> list[dict]:
+    """Vlastné verejné videá (Display API, scope video.list), najnovšie prvé, po 20."""
+    out, cursor = [], None
+    while len(out) < limit:
+        body = {"max_count": 20} | ({"cursor": cursor} if cursor else {})
+        r = rq.post(f"{TT_BASE}/video/list/", params={"fields": TT_FIELDS}, json=body, timeout=60,
+                    headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"})
+        d = r.json() if r.content else {}
+        err = d.get("error") or {}
+        if r.status_code >= 400 or err.get("code") not in (None, "", "ok"):
+            raise RuntimeError(f"TikTok video/list: {r.status_code} {err.get('code', '')} {err.get('message', '')}".strip())
+        data = d.get("data") or {}
+        for v in data.get("videos") or []:
+            out.append({"id": str(v["id"]), "url": v.get("share_url", ""),
+                        "text": v.get("video_description") or v.get("title") or "",
+                        "time": dt.datetime.fromtimestamp(int(v.get("create_time") or 0), dt.timezone.utc),
+                        "metrics": {"views": v.get("view_count"), "likes": v.get("like_count"),
+                                    "comments": v.get("comment_count"), "shares": v.get("share_count")}})
+        cursor = data.get("cursor")
+        if not data.get("has_more") or not cursor:
+            break
+    return out[:limit]
 
 
 # ------------------------------------------------------------------ ručné metriky (TikTok, alebo bez kľúčov)
