@@ -98,7 +98,7 @@ postiz:
       integration_id: "DOPLN_Z_lavide.py_channels"
       # DIRECT_POST = zverejní automaticky (zvuk bude "original sound" s vašou piesňou).
       # UPLOAD = video príde do TikTok schránky, v appke pridáš oficiálny zvuk a zverejníš (~30 s na video).
-      content_posting_method: DIRECT_POST
+      content_posting_method: UPLOAD   # rozhodnutie 2026-12-13: oficiálny zvuk LaVide pridáš v appke
     instagram:
       enabled: true
       type: instagram          # alebo instagram-standalone
@@ -111,3 +111,6 @@ postiz:
 
 # Pieseň, pre ktorú týždenný beh (tyzden.bat / tyzden.sh) vyrobí ďalšiu dávku. Prázdne = len metriky.
 weekly_song: spaky
+
+weights:
+  explore: 0.2   # podiel videí, ktorý ide vždy rovnomerne na všetky živé háčiky (skúmanie), nech sa neuviazne v lokálnom optime

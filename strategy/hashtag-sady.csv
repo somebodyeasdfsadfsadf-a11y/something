@@ -1,0 +1,5 @@
+id,vzor,popis,vaha
+N2_SK,{n1} {n2} #slovenskahudba #lavide,2 nika + široký SK,1.0
+N1_SKCZ,{n1} #slovenskahudba #ceskahudba #lavide,1 nika + SK aj CZ,1.0
+N2_CZ,{n1} {n2} #ceskahudba #lavide,2 nika + široký CZ,1.0
+N1_ZANER,{n1} #slovenskahudba #akustickypop #lavide,1 nika + žáner,1.0

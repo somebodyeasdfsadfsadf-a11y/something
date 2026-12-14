@@ -57,3 +57,9 @@ Najprv si prečítaj súbory v `strategy/`. Nepýtaj sa znova na veci, ktoré s�
 ## Zásada: pôsobiť prirodzene, nie ako marketing
 Všetko (popisy, text vo videu, formáty) má pôsobiť prirodzene a osobne, v prvej osobe, nie ako reklama ani karaoke. Žiadny nadpis ani názov piesne vo videu (spodok prekrýva TikTok). Pravidlá a príklady sú v `tiktok-captions-pravidla.md`.
 Aktuálne popisy a formáty sú len **východiskový bod na experimentovanie**. Keď dáta ukážu víťazov, uložia sa do `strategy/vitazi.md` (popis, text, formát, nika, výsledky) a tie sa použijú ako základ pre ďalšie piesne a vydania.
+
+## Režim spolupráce
+Majiteľ má obmedzenú kapacitu a potrebuje sa môcť spoľahnúť. Rozhoduj sám, hľadaj riešenia, ktoré od neho nevyžadujú prácu, a nepýtaj sa na drobnosti. Zlučuj otázky do jednej, drž odpovede krátke. Pýtaj sa len na veci, ktoré môže urobiť iba on (prihlásenia, účty, zverejnenie) a pred krokmi, ktoré sa nedajú vrátiť späť.
+
+## Diskrétnosť a reputácia
+Cieľ je vyhnúť sa zlému PR. Repo je súkromné na skrytom GitHub účte a automatizácia sa nikde verejne nespomína. Nikdy nepublikuj nič, čo by sa dalo označiť za podvod alebo klamanie: žiadne falošné fanúšikovské účty, žiadne vymyslené osobné príbehy vo videách (popisy musia byť pravdivé a potvrdené kapelou), žiadne cudzie videá bez povolenia, žiadne nelicencované zábery. Do repa nepatria kľúče, ani hesla, ani súkromné dáta.

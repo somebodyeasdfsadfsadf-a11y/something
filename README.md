@@ -60,7 +60,8 @@ Potom nahraj `strategy/videa-log.csv` a `strategy/metriky.csv` do projektu v Cla
 
 ## TikTok a oficiálny zvuk
 
-`content_posting_method: DIRECT_POST` zverejní video úplne automaticky. Zvuk sa ale na TikToku ukáže ako „original sound“, nie ako oficiálna pieseň z distribútora.
+Nastavené je `UPLOAD` (oficiálny zvuk). `content_posting_method: DIRECT_POST` by zverejnil video úplne automaticky. Zvuk sa ale na TikToku ukáže ako „original sound“, nie ako oficiálna pieseň z distribútora.
+V režime UPLOAD TikTok zahodí popis, preto publish zapíše `strategy/tiktok-popisy.md` (čas, video, popis na skopírovanie; týždenný beh ho pushne, takže ho otvoríš aj na mobile v GitHub appke). TikTok drží najviac 5 nedokončených konceptov za 24 h.
 `UPLOAD` pošle video do schránky v TikTok appke. Tam pridáš oficiálny zvuk LaVide (pôvodný zvuk stíš) a zverejníš, cca 30 s na video. Videá ostatných ľudí sa potom zbierajú pod jednu stránku zvuku.
 
 ## Pravidlá, ktoré skript dodržiava
@@ -113,3 +114,15 @@ Týždenný beh píše `strategy/tyzden-sumar.md` (čo sa zmenilo vo váhách, a
 - Štýl `karaoke-jemne` (v `config.yaml` → `render.styles`): biely text s obrysom, slová sa rozsvecujú z 55 % na 100 % nepriehľadnosti, bez farby. Je len jedným zo 4 striedajúcich sa štýlov. Vypneš ho zmazaním riadkov v `styles`.
 - `python lavide.py render spaky --preview`: rýchly náhľad (540x960, prvých 6 s, ultrafast), ukladá do `output/<pieseň>/preview/`, nezapisuje do logu ani dávok.
 - Kódovanie: `render.encoder: auto` použije grafickú kartu (NVENC), ak ju ffmpeg aj karta zvládnu, inak CPU. Vynútiť môžeš `cpu` alebo `nvenc`. Pri zlyhaní NVENC sa automaticky kóduje na CPU.
+
+## Skúmanie a nová pieseň
+
+- Pevných 20 % videí ide vždy rovnomerne na všetky živé háčiky bez ohľadu na váhy (`weights.explore` v `config.yaml`), aby sa neuviazlo v lokálnom optime.
+- Každá pieseň začína s rovnakými váhami a dvojtýždňový warm-up sa počíta od jej prvého videa. Víťazi z iných piesní sa nededia, sú len východiskom v `strategy/vitazi.md`.
+
+## Týždenná štatistická analýza
+
+`tyzden.bat` po metrikách a váhach spustí `python tools/analyza.py` (bez tokenov, len štandardná knižnica). Píše `strategy/model-prehlad.md` (parameter, odhad, 95 % interval, n), `strategy/tyzden-analyza.md` (čo sa zmenilo, čo je významné, čo dáta nepodporia, čo vyžaduje interpretáciu) a `strategy/model-historia.csv`. Zahŕňa save rate piesní (Wilson), trend štartu (Spearman, exaktný permutačný test), konverziu fanúšikov a zdvih, a pri TikTok/Reels/Shorts rozdiely podľa háčika, formátu a niky. Platformy sa spájajú: kreatíva = `video_id`, metriky sa normalizujú v rámci platformy (log vzhľadom na medián), poolujú sa len metriky dostupné na všetkých platformách, zdieľania/uloženia len TikTok+IG, efekt háčika sa čiastočne zmenšuje (k = 3), efekt platformy je osobitne a report je aj po platformách (testy na úrovni kreatív, min. 5 na skupinu a 100 zhliadnutí). Váhy háčikov (Thompson) berú dáta z TikToku (váha 1) a Instagramu (0,5). Spustiť ručne: `python tools/analyza.py`.
+
+## Popisy a hashtagy (tools/captions_bandit.py)
+Týždenný beh pred renderom prepočíta váhy štýlov popisu (`strategy/caption-styly.csv`) a sád hashtagov (`strategy/hashtag-sady.csv`) Thompson samplingom (prvých 14 dní rovnako, 20 % vždy na skúmanie) a doplní do `captions.csv` toľko nových riadkov, koľko má dávka videí. Generuje sa bez tokenov zo šablón v `strategy/caption-sablony.csv`, úryvkov v `hooky.csv` a nik v `hook-niky.csv`. Ručne: `python tools/captions_bandit.py gen "Špaky" 10 --dry`. Do `videa-log.csv` sa zapisuje `caption_styl`, `tag_set`, `caption_tpl`, `screen_tpl` a `tools/analyza.py` ich porovnáva (n, bootstrap interval, permutačný test).
