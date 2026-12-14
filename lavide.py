@@ -1353,7 +1353,8 @@ def cmd_stock(cfg: dict, song: str, per_query: int) -> None:
     rows = []
     pex, pix = os.environ.get("PEXELS_API_KEY"), os.environ.get("PIXABAY_API_KEY")
     if not (pex or pix):
-        sys.exit("Chýba PEXELS_API_KEY alebo PIXABAY_API_KEY (zadarmo na pexels.com/api, pixabay.com/api/docs).")
+        sys.exit("Chýba PIXABAY_API_KEY (zadarmo, kľúč hneď po prihlásení na pixabay.com/api/docs). "
+                 "Pexels je voliteľný. Bez kľúča: python tools/archive_fetch.py run (Wikimedia Commons).")
     for q in queries:
         folder = base / re.sub(r"[^a-z0-9]+", "-", norm(q)).strip("-")
         folder.mkdir(exist_ok=True)

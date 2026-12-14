@@ -408,7 +408,8 @@ def setup_status(cfg: dict) -> dict:
     bc = buffer_cfg(cfg)
     tt = [{"ucet": n, "pripojeny": bool(env.get(_tt_key(n))), "overenie": CHECKS.get(f"tiktok:{n}")} for n in names]
     kroky = [
-        {"id": "pexels", "hotovo": bool(env.get("PEXELS_API_KEY") or env.get("PIXABAY_API_KEY")), "overenie": CHECKS.get("pexels")},
+        {"id": "pixabay", "hotovo": bool(env.get("PIXABAY_API_KEY") or env.get("PEXELS_API_KEY")), "overenie": CHECKS.get("pixabay")},
+        {"id": "pexels", "hotovo": bool(env.get("PEXELS_API_KEY")), "nepovinne": True, "overenie": CHECKS.get("pexels")},
         {"id": "buffer", "hotovo": not bc["enabled"] or bool(env.get("BUFFER_API_KEY")) and (CHECKS.get("buffer") or {}).get("ok", True),
          "kluc": bool(env.get("BUFFER_API_KEY")), "overenie": CHECKS.get("buffer"), "zapnuty": bc["enabled"]},
         {"id": "tiktok_app", "hotovo": bool(env.get("TIKTOK_CLIENT_KEY") and env.get("TIKTOK_CLIENT_SECRET"))},
@@ -432,7 +433,13 @@ def setup_save(cfg: dict, krok: str, body: dict) -> dict:
     import requests
     import overenie
 
-    if krok == "pexels":
+    if krok == "pixabay":
+        val = str(body.get("hodnota") or "").strip()
+        o, t = overenie.pixabay(requests, val)
+        if o:
+            set_env("PIXABAY_API_KEY", val)
+            dennik.zapis("nastavenie", "Kľúč Pixabay uložený", "", "info")
+    elif krok == "pexels":
         val = str(body.get("hodnota") or "").strip()
         o, t = overenie.pexels(requests, val)
         if o:
@@ -1239,9 +1246,12 @@ td,th{padding:6px;border-bottom:1px solid var(--line);text-align:left;vertical-a
 <main>
 <section id="nastavenie"><h2>Prvé nastavenie</h2>
 <p class="mut">Len účty a kľúče, raz. Každý kľúč sa po vložení hneď overí. Keď sú všetky kroky ✓, ide všetko samo: týždenná dávka, Buffer aj metriky zo všetkých TikTok účtov.</p>
-<div class="card" id="k-pexels"><h3>1. Kľúč Pexels (zábery) <span class="st"></span></h3>
-<ol><li>Otvor <a href="https://www.pexels.com/api/" target="_blank">pexels.com/api</a>, prihlás sa (zadarmo) a klikni <b>Your API Key</b>.</li><li>Skopíruj kľúč a vlož ho sem.</li></ol>
-<div class="row"><input type="text" id="v-pexels" placeholder="kľúč Pexels" style="flex:1"><button class="btn yes" onclick="setS('pexels',{hodnota:$('v-pexels').value})">Uložiť a overiť</button></div><div class="mut ov"></div></div>
+<div class="card" id="k-pixabay"><h3>1. Kľúč Pixabay (stock zábery) <span class="st"></span></h3>
+<ol><li>Na <a href="https://pixabay.com/accounts/register/" target="_blank">pixabay.com</a> si založ účet (zadarmo) a prihlás sa.</li><li>Otvor <a href="https://pixabay.com/api/docs/" target="_blank">pixabay.com/api/docs</a>, kľúč je hneď v časti <b>Parameters → key</b>. Skopíruj ho sem.</li></ol>
+<p class="mut">Pexels momentálne nevydáva nové kľúče, preto je hlavným zdrojom Pixabay. Zábery pribúdajú aj z bezplatných archívov (Wikimedia Commons, len public domain) a z tvojich videí, bez kľúča.</p>
+<div class="row"><input type="text" id="v-pixabay" placeholder="kľúč Pixabay" style="flex:1"><button class="btn yes" onclick="setS('pixabay',{hodnota:$('v-pixabay').value})">Uložiť a overiť</button></div><div class="mut ov"></div>
+<details style="margin-top:8px"><summary class="mut">Mám aj kľúč Pexels (nepovinné) <span class="st" id="k-pexels-st"></span></summary>
+<div class="row" id="k-pexels"><span class="st" hidden></span><input type="text" id="v-pexels" placeholder="kľúč Pexels" style="flex:1"><button class="btn" onclick="setS('pexels',{hodnota:$('v-pexels').value})">Uložiť a overiť</button><div class="mut ov"></div></div></details></div>
 
 <div class="card" id="k-buffer"><h3>2. Buffer (zverejňovanie) <span class="st"></span></h3>
 <ol><li>Založ si účet na <a href="https://buffer.com/" target="_blank">buffer.com</a> (plán Free).</li>
@@ -1350,7 +1360,7 @@ async function loadOv(){const o=await get('/api/prehlad');
  const z=o.zabery;$('zstat').textContent=`${z.spolu} záberov v katalógu: ${z.ano} schválených, ${z.nie} zamietnutých, ${z.zostava} čaká na hlas, ${z.vlastne} tvojich.`;
  const opts=o.piesne.map(s=>`<option value="${esc(s.id)}" ${s.id===o.tyzdenna?'selected':''}>${esc(s.nazov)}${s.audio?'':' (chýba nahrávka)'}</option>`).join('');
  $('song').innerHTML=opts;$('wsong').innerHTML=opts;
- $('nast').innerHTML=`Kľúč Pexels: ${o.nastavenia.pexels?'✓':'chýba'} · Pixabay: ${o.nastavenia.pixabay?'✓':'nie'} · TikTok metriky: ${o.nastavenia.tiktok?'✓ automaticky':'ručne'}<br>Zložka na mobil: ${esc(o.nastavenia.zlozka)}<br>Synchronizácia s projektom: ${o.git?'zapnutá':'vypnutá (nevadí)'}`;
+ $('nast').innerHTML=`Kľúč Pixabay: ${o.nastavenia.pixabay?'✓':'chýba'} · Pexels (voliteľný): ${o.nastavenia.pexels?'✓':'nie'} · TikTok metriky: ${o.nastavenia.tiktok?'✓ automaticky':'ručne'}<br>Zložka na mobil: ${esc(o.nastavenia.zlozka)}<br>Synchronizácia s projektom: ${o.git?'zapnutá':'vypnutá (nevadí)'}`;
  badge(o.dotazy)}
 function badge(n){$('nd').hidden=!n;$('nd').textContent=n}
 async function refreshBadge(){const j=await get('/api/dotazy');badge(j.dotazy.length)}

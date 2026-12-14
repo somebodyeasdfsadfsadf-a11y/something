@@ -29,6 +29,20 @@ def pexels(rq, key: str) -> tuple[bool, str]:
     return True, "Pexels kľúč funguje"
 
 
+def pixabay(rq, key: str) -> tuple[bool, str]:
+    if not key:
+        return False, "chýba kľúč Pixabay"
+    try:
+        r = rq.get("https://pixabay.com/api/videos/", params={"key": key, "q": "night city", "per_page": 3}, timeout=30)
+    except rq.RequestException as e:
+        return False, f"Pixabay nedostupný: {e}"
+    if r.status_code in (400, 401, 403):
+        return False, "Pixabay kľúč nefunguje (skopíruj ho celý z pixabay.com/api/docs po prihlásení)"
+    if r.status_code >= 400:
+        return False, f"Pixabay: chyba {r.status_code}"
+    return True, "Pixabay kľúč funguje"
+
+
 def buffer(rq, key: str, ucty: list[dict]) -> tuple[bool, str, list[dict]]:
     """Overí kľúč a priradenie účtov ku kanálom. Vráti aj zoznam TikTok/IG/YT kanálov v Bufferi."""
     if not key:
