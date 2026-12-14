@@ -1,6 +1,6 @@
 # LaVide – automatické videá k vydaniu
 
-Jeden príkaz vyrobí 10–15 krátkych videí 9:16 k piesni a pošle ich do plánovača Postiz. Ty ich tam len schváliš.
+Jeden príkaz vyrobí 10–15 krátkych videí 9:16 k piesni a pripraví ich do zložky na zverejnenie: video, popis, hashtagy a čas. Ty ich zverejníš z mobilu (cca 1 min na video a platformu). Zadarmo, bez Postizu.
 Všetko beží na tvojom počítači, bez Claude a bez tokenov. Žiadne AI zábery, žiadne boty.
 
 **Čo sa deje automaticky**
@@ -9,8 +9,8 @@ Všetko beží na tvojom počítači, bez Claude a bez tokenov. Žiadne AI zábe
 2. Vyberú sa háčiky zo `strategy/hooky.csv` a texty, popisy, hashtagy, niky a časy zo `strategy/captions.csv` a `strategy/posting_slots.csv` (pripravené v projekte). Ak pieseň v týchto súboroch nie je, skript vezme refrén a začiatok piesne sám. Každý úryvok má cca 13 s.
 3. Stiahnu sa skutočné stock zábery z Pexels/Pixabay podľa textu piesne (vlak, dážď, auto, noc …). Hľadajú sa „surové“ zábery z ruky (POV, handheld, phone) a vyradia sa drony, timelapse a reklamné zábery.
 4. FFmpeg poskladá videá: úryvok × záber × text na obrazovke × štýl. Stock dostane „mobilný“ vzhľad (zrnitosť, jemné chvenie, tlmené farby, vinetácia), aby nevyzeral ako reklama. Text sa vysvieti slovo po slove ako karaoke.
-5. Videá idú do Postizu ako koncepty na TikTok, Instagram Reels a YouTube Shorts, 2 denne (17:30 a 20:30).
-6. Každé video sa zapíše do `strategy/videa-log.csv` (pieseň, úryvok, formát, zdroj záberu, čas). Týždenný beh stiahne metriky do `strategy/metriky.csv`.
+5. Videá a popisy pre TikTok, Instagram Reels a YouTube Shorts idú do zložky na zverejnenie s plánom (časy podľa `posting_slots.csv`, max. 2 denne). Postup v časti [Zverejňovanie zadarmo](#zverejňovanie-zadarmo-bez-postizu).
+6. Každé video sa zapíše do `strategy/videa-log.csv` (pieseň, úryvok, formát, zdroj záberu, čas). Týždenný beh nájde zverejnené príspevky a stiahne metriky do `strategy/metriky.csv`.
 
 ## Inštalácia (raz, cca 15 minút)
 
@@ -26,9 +26,8 @@ Všetko beží na tvojom počítači, bez Claude a bez tokenov. Žiadne AI zábe
 3. Skopíruj `.env.example` ako `.env` a doplň kľúče:
    - `PEXELS_API_KEY`: zadarmo na pexels.com/api (licencia Pexels dovoľuje použitie na sociálnych sieťach bez uvedenia autora)
    - `PIXABAY_API_KEY` (voliteľné, viac záberov): zadarmo na pixabay.com/api/docs
-   - `POSTIZ_API_KEY`: v Postize (postiz.com, cloud alebo vlastný server) Settings → Public API
-4. V Postize pripoj kanály TikTok, Instagram (profesionálny účet) a YouTube. Potom spusti
-   `python lavide.py channels` a ID kanálov vpíš do `config.yaml` (sekcia `postiz.platforms`).
+   - `YOUTUBE_API_KEY` a `IG_ACCESS_TOKEN` (voliteľné, na automatické metriky): postup nižšie v časti [Metriky zadarmo](#metriky-zadarmo).
+4. Nastav synchronizovaný priečinok, aby si videá mal v mobile (časť [Zverejňovanie zadarmo](#zverejňovanie-zadarmo-bez-postizu)).
 
 Prvé spustenie Whisperu stiahne model (cca 3 GB pri `large-v3`). Na slabšom počítači daj v `config.yaml` `model: medium`.
 
@@ -37,13 +36,13 @@ Prvé spustenie Whisperu stiahne model (cca 3 GB pri `large-v3`). Na slabšom po
 1. Vytvor priečinok `songs/<nazov>/` a daj doň `audio.wav` alebo `audio.mp3` (master) a `lyrics.txt` (text; akordy a nadpisy ako „Refrén“ sa ignorujú) a `song.yaml` (názov a počet videí, pozri `songs/spaky/song.yaml`). Ak máš z projektu nové `hooky.csv` a `captions.csv`, prepíš nimi tie v `strategy/`.
 
    Pripravené: `songs/spaky` (text aj MP3), `songs/stavy`, `songs/inhalujem`, `songs/projekcie` (text; doplň `audio.mp3`).
-2. Spusti `vydanie.bat <nazov>` (Mac/Linux: `./vydanie.sh <nazov>`). Potom otvor Postiz a schváľ koncepty.
+2. Spusti `vydanie.bat <nazov>` (Mac/Linux: `./vydanie.sh <nazov>`). Potom v mobile otvor `PLAN.md` a zverejňuj podľa neho.
 
 Chceš si videá najprv pozrieť bez nahrávania? `python lavide.py stock spaky` a `python lavide.py release spaky` (bez `--confirm`). Hotové MP4 sú v `output/`.
 
 ## Raz týždenne (automaticky)
 
-`tyzden.bat` stiahne metriky a vyrobí ďalšiu dávku pre pieseň v `config.yaml` → `weekly_song`. Nové kombinácie sa nikdy neopakujú, váhy háčikov berie z `strategy/hooky.csv`.
+`tyzden.bat` stiahne metriky a pripraví ďalšiu dávku pre pieseň v `config.yaml` → `weekly_song`. Nové kombinácie sa nikdy neopakujú, váhy háčikov berie z `strategy/hooky.csv`.
 
 Naplánovanie na pondelok 9:00:
 - Windows (cmd): `schtasks /create /sc weekly /d MON /tm 09:00 /tn LaVide /tr "C:\cesta\k\lavide-video\tyzden.bat"`
@@ -58,29 +57,29 @@ Potom nahraj `strategy/videa-log.csv` a `strategy/metriky.csv` do projektu v Cla
 - Pomer nastavíš v `config.yaml` → `render.footage_mix` (napr. `stock: 0.5, vlastne: 0.5`). V logu je to stĺpec `zdroj_zaberu`, takže analýza vie porovnať faceless a vlastné zábery.
 - Štýly (`render.styles`): `text-hore` (háčik hore + karaoke), `len-text` (veľký POV text), `karaoke` (iba spievaný text). Striedajú sa automaticky.
 
-## TikTok a oficiálny zvuk
+## TikTok a oficiálny zvuk (len pri Postize)
 
-Nastavené je `UPLOAD` (oficiálny zvuk). `content_posting_method: DIRECT_POST` by zverejnil video úplne automaticky. Zvuk sa ale na TikToku ukáže ako „original sound“, nie ako oficiálna pieseň z distribútora.
+Pri ručnom zverejňovaní pridáš oficiálny zvuk priamo v appke (pozri nižšie). Toto platí len pre `publish.mode: postiz`: nastavené je `UPLOAD` (oficiálny zvuk). `content_posting_method: DIRECT_POST` by zverejnil video úplne automaticky. Zvuk sa ale na TikToku ukáže ako „original sound“, nie ako oficiálna pieseň z distribútora.
 V režime UPLOAD TikTok zahodí popis, preto publish zapíše `strategy/tiktok-popisy.md` (čas, video, popis na skopírovanie; týždenný beh ho pushne, takže ho otvoríš aj na mobile v GitHub appke). TikTok drží najviac 5 nedokončených konceptov za 24 h.
 `UPLOAD` pošle video do schránky v TikTok appke. Tam pridáš oficiálny zvuk LaVide (pôvodný zvuk stíš) a zverejníš, cca 30 s na video. Videá ostatných ľudí sa potom zbierajú pod jednu stránku zvuku.
 
 ## Pravidlá, ktoré skript dodržiava
 
-- Jeden skutočný účet na platformu, publikovanie len cez oficiálne API (cez Postiz).
+- Jeden skutočný účet na platformu. Zverejňuješ ty v oficiálnych appkách; skript iba číta metriky cez oficiálne API.
 - Žiadne automatické lajky, sledovania, komentáre ani správy.
 - Každé video je iné (úryvok, záber, text alebo štýl). Rovnaká kombinácia sa nikdy nepošle dvakrát.
-- Max. 2 videá denne na platformu. Postiz API má limit 30 požiadaviek za hodinu, skript na to sám počká.
+- Max. 2 videá denne na platformu (plán v `PLAN.md`).
 
 ## Príkazy
 
 | Príkaz | Čo robí |
 | --- | --- |
 | `python lavide.py stock <piesen>` | stiahne stock zábery podľa textu |
-| `python lavide.py release <piesen> --confirm` | zarovnanie + háčiky + render + Postiz |
+| `python lavide.py release <piesen> --confirm` | zarovnanie + háčiky + render + zložka na zverejnenie |
 | `python lavide.py render <piesen> -n 20` | len vyrobí videá |
 | `python lavide.py publish <piesen> --start 2027-01-10 --confirm` | naplánuje od dátumu |
-| `python lavide.py metrics` | stiahne metriky |
-| `python lavide.py channels` | vypíše ID kanálov v Postize |
+| `python lavide.py metrics` | spáruje zverejnené príspevky a stiahne metriky |
+| `python lavide.py channels` | vypíše ID kanálov v Postize (len pri `publish.mode: postiz`) |
 
 Ak Whisper zle trafí text, daj do priečinka piesne `lyrics.lrc` (synchronizovaný text) a Whisper sa preskočí. Alebo vpíš presné časy do `hooky.csv` (`cas_od`, `cas_do` v sekundách).
 
@@ -98,7 +97,7 @@ Priečinok `strategy/` je jediný zdroj pravdy. Projekt v Claude ho číta z Git
 **Každý pondelok**
 1. Stiahni export zo Spotify for Artists (jediné, čo zostáva ručné, Spotify na to nemá API) a nahraj ho do projektu v Claude.
 2. Dvojklik na `tyzden.bat` (Mac/Linux `./tyzden.sh`). Sám: `git pull`, stiahne metriky, prepočíta váhy háčikov (Thompson sampling, bez tokenov), vyrobí a naplánuje videá a pushne `videa-log.csv`, `metriky.csv` a `hooky.csv`.
-3. V Postize schváľ front.
+3. Počas týždňa zverejňuj podľa `PLAN.md` a v pondelok doplň čísla z TikToku do `strategy/metriky-rucne.csv` (pozri nižšie).
 
 Prepočet váh: úspech videa = nadpriemerný súčet zdieľaní a uložení na 1 000 zhliadnutí; prvé 2 týždne rovnaké váhy; háčik bez úspechu po 6 videách vypadne (`vaha` = 0). Ručne ho môžeš vrátiť zmenou `vaha` v `hooky.csv`. Ručný prepočet: `python lavide.py weights`. Test: `python -m unittest discover -s tests`.
 Ak git nie je nastavený alebo zlyhá, týždenný beh pokračuje a len vypíše upozornenie, nič sa nestratí.
@@ -126,3 +125,58 @@ Týždenný beh píše `strategy/tyzden-sumar.md` (čo sa zmenilo vo váhách, a
 
 ## Popisy a hashtagy (tools/captions_bandit.py)
 Týždenný beh pred renderom prepočíta váhy štýlov popisu (`strategy/caption-styly.csv`) a sád hashtagov (`strategy/hashtag-sady.csv`) Thompson samplingom (prvých 14 dní rovnako, 20 % vždy na skúmanie) a doplní do `captions.csv` toľko nových riadkov, koľko má dávka videí. Generuje sa bez tokenov zo šablón v `strategy/caption-sablony.csv`, úryvkov v `hooky.csv` a nik v `hook-niky.csv`. Ručne: `python tools/captions_bandit.py gen "Špaky" 10 --dry`. Do `videa-log.csv` sa zapisuje `caption_styl`, `tag_set`, `caption_tpl`, `screen_tpl` a `tools/analyza.py` ich porovnáva (n, bootstrap interval, permutačný test).
+
+## Zverejňovanie zadarmo (bez Postizu)
+
+Prečo nie automaticky: TikTok aj YouTube cez API zverejnia video od neovereného vývojárskeho projektu len ako súkromné. Odomknutie vyžaduje audit aplikácie (web, zásady ochrany súkromia, podmienky, video ukážka), čo pre jednu kapelu nemá zmysel. Platí to aj pre vlastný (self-hosted) Postiz, ktorý potrebuje tie isté vlastné vývojárske aplikácie. Navyše oficiálny zvuk LaVide na TikTok aj tak pridáš len v appke. Preto skript všetko pripraví a ty len zverejníš.
+
+**Raz**
+1. V `config.yaml` → `publish.folder` daj synchronizovaný priečinok, napr. `C:/Users/<ty>/Google Drive/LaVide` (Google Drive pre počítač, OneDrive alebo Dropbox, verzia zadarmo stačí). V mobile si nainštaluj tú istú appku.
+2. Nechaj `publish.mode: manual` a v `publish.platforms` nechaj len platformy, kde chceš zverejňovať.
+
+**Po každom vydaní / týždennom behu** sa v zložke objaví:
+- `RRRR-MM-DD/ČČMM_<video>.mp4`: video,
+- `RRRR-MM-DD/ČČMM_<video>.txt`: popis pre TikTok a Instagram, nadpis a popis pre YouTube,
+- `PLAN.md`: čo a kedy zverejniť. Ten istý plán je aj v `strategy/na-zverejnenie.md` (týždenný beh ho pushne, takže ho vidíš aj v GitHub appke).
+
+**V mobile (cca 1 min na video a platformu)**
+1. TikTok: + → nahraj video → Zvuk: pôvodný zvuk na 0, pridaj oficiálny zvuk LaVide (ten istý úsek) → vlož popis → zverejni (alebo naplánuj v TikTok Studio).
+2. Instagram: + → Reel → vlož popis → zdieľaj.
+3. YouTube: + → Short → nahraj → nadpis z `.txt` (to je prvý riadok popisu + `#shorts`), popis vlož → nahraj.
+
+Nič netreba zapisovať. Metriky si príspevok nájdu samé podľa času (±3 dni od plánu) a podobnosti popisu, preto popis nemeň viac, než treba. Ak sa niečo nespáruje, vpíš odkaz do stĺpca `url` v `strategy/metriky-rucne.csv`.
+
+## Metriky zadarmo
+
+`python lavide.py metrics` (beží aj v `tyzden.bat`) zapíše všetko do `strategy/metriky.csv` v rovnakom formáte ako predtým, takže analýza a váhy fungujú bez zmeny.
+
+| Platforma | Odkiaľ | Čo musíš doplniť |
+| --- | --- | --- |
+| YouTube Shorts | YouTube Data API v3 (zadarmo, 10 000 jednotiek denne, beh spotrebuje cca 5) | `YOUTUBE_API_KEY` do `.env`, `youtube_channel_id` do `config.yaml` |
+| Instagram Reels | Instagram API s prihlásením cez Instagram (zadarmo) | `IG_ACCESS_TOKEN` do `.env` |
+| TikTok | ručne z TikTok Studia, cca 5 min týždenne | čísla do `strategy/metriky-rucne.csv` |
+
+Bez kľúča pre YouTube alebo Instagram sa tá platforma tiež presunie do `metriky-rucne.csv`.
+
+**YouTube API kľúč (raz, 5 min)**
+1. console.cloud.google.com → vytvor projekt (napr. „lavide“).
+2. APIs & Services → Library → „YouTube Data API v3“ → Enable.
+3. APIs & Services → Credentials → Create credentials → API key. Obmedz ho na YouTube Data API v3 a vlož do `.env` ako `YOUTUBE_API_KEY=`.
+4. ID kanála: YouTube Studio → Nastavenia → Kanál → Rozšírené nastavenia (začína `UC`), vpíš do `config.yaml` → `publish.youtube_channel_id`.
+API kľúč číta len verejné čísla (zhliadnutia, lajky, komentáre). Nič nezverejňuje.
+
+**Instagram token (raz, cca 15 min)**
+1. Instagram účet kapely musí byť profesionálny (Tvorca alebo Firma): Nastavenia → Typ účtu.
+2. developers.facebook.com → My Apps → Create app → typ Business. Pridaj produkt „Instagram“ → „API setup with Instagram login“.
+3. V časti „Generate access tokens“ pridaj účet kapely (Add account, prihlás sa, povoľ `instagram_business_basic` a `instagram_business_manage_insights`) a klikni Generate token.
+4. Token vlož do `.env` ako `IG_ACCESS_TOKEN=`. Aplikácia môže ostať v režime vývoja, App Review netreba, lebo ide o tvoj vlastný účet s rolou v aplikácii.
+Token platí 60 dní. Týždenný beh ho sám obnoví a zapíše do `.env`. Ak počítač nebeží viac ako 60 dní, zopakuj krok 3.
+
+**TikTok (ručne)**
+Týždenný beh pridá do `strategy/metriky-rucne.csv` riadok pre každé TikTok video, ktoré už malo byť zverejnené. V TikTok Studiu (appka: Profil → ☰ → TikTok Studio → Analytika → príspevok) prepíš zhliadnutia, lajky, komentáre, zdieľania a uloženia do stĺpcov `views, likes, comments, shares, saves` (napr. `1,2k` sa prepočíta na 1200). Stačí raz, cca 7 dní po zverejnení; neskoršie prepísanie sa uloží ako nová snímka. Prázdne riadky sa preskočia. Otvoríš ho v Exceli alebo Google Tabuľkách, ukladaj ako CSV (UTF-8).
+
+## Iné cesty (nie sú nastavené)
+
+- **Instagram automaticky cez API (zadarmo):** oficiálne API vie zverejniť Reel z vlastného profesionálneho účtu bez App Review, ale video musí byť na verejnej HTTPS adrese (Meta si ho stiahne). Vyžadovalo by to verejné úložisko videí. Úspora je ~1 min na video, preto to zatiaľ nie je zapnuté; dá sa doplniť, ak bude ručné zverejňovanie zdržovať.
+- **TikTok Display API** (automatické metriky TikToku bez saves) a **TikTok Content Posting API**: vyžadujú schválenú vývojársku aplikáciu s webom a zásadami ochrany súkromia, verejné príspevky aj audit. Neoplatí sa.
+- **Postiz** (cloud je platený; self-host je zadarmo, ale potrebuje server a tie isté vlastné aplikácie s auditom): kód ostáva, zapneš ho `publish.mode: postiz` a `POSTIZ_API_KEY`.

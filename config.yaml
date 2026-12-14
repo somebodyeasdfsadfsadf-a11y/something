@@ -104,7 +104,16 @@ schedule:
   times: ["17:30", "20:30"]   # použije sa, keď popis nemá slot z posting_slots.csv
   per_day: 2
 
-postiz:
+# Ako sa videá dostanú na siete. manual = zadarmo: skript pripraví zložku (MP4 + popisy + PLAN.md),
+# ty zverejníš z mobilu. postiz = platený plánovač (sekcia postiz nižšie). Postup je v README.
+publish:
+  mode: manual
+  folder: output/na-publikovanie   # daj sem synchronizovaný priečinok (Google Drive, OneDrive), nech ho máš v mobile
+  platforms: [tiktok, instagram, youtube]
+  youtube_channel_id: "DOPLN_UC..."   # YouTube Studio -> Nastavenia -> Kanál -> Rozšírené (ID začína UC)
+  instagram_api_version: v23.0
+
+postiz:   # používa sa len pri publish.mode: postiz
   base_url: https://api.postiz.com/public/v1   # self-hosted: https://tvoja-domena/api/public/v1
   requests_per_hour: 30
   post_type: draft        # draft = čaká na tvoje schválenie v Postize; schedule = naplánuje rovno
