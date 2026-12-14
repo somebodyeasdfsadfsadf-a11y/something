@@ -1,24 +1,30 @@
 # Denník – report
 
-_Automaticky z `dennik.py`, 2026-12-14 13:53. Zdroj: `strategy/dennik.csv`._
+_Automaticky z `dennik.py`, 2026-12-14 14:21. Zdroj: `strategy/dennik.csv`._
 
 ## Zdravie
 
-- ⚠️ Ešte nebola vyrobená žiadna týždenná dávka.
+- ✅ Posledná dávka: 14.12. 13:56.
 - ⚠️ Metriky sa ešte nespracovali.
 - ❌ Neopravená chyba: Pripojenie TikToku (2026-12-14 13:15): Niečo sa nepodarilo. Podrobnosti sú nižšie, pošli ich Claude v projekte. Otváram prehliadač. Prihlás sa účtom tt-noc (ak si prihlásený iným, najprv sa na tiktok
 
 ## Posledných 7 dní
 
-- Záznamy za posledných 7 dní: 12, chyby: 1.
+- Záznamy za posledných 7 dní: 16, chyby: 1.
 - Projekt: 2×, naposledy 2026-12-14 07:42 – Rozhodnutie: týždenný beh nezverejňuje bez schválenia (tyzden.bat aj tlačidlo v paneli len vyrobia dávku; na mobil idú iba videá s ÁNO v karte Videá. Dôvod: zadanie chce ÁNO/N)
 - Nastavenia: 5×, naposledy 2026-12-14 13:43 – Skúšobný beh (i TikTok čísla idú z Buffera (pre zverejnené príspevky, 30 dní) · i TikTok tt-noc priamo: nepripojený (nepovinné) · i Ti)
-- Príprava na mobil: 5×, naposledy 2026-12-14 13:53 – Buffer (-> Buffer: 0 nových príspevkov naplánovaných. Vo fronte: tt-noc 1, tt-vnutro 1, tt-hudba 0.)
+- Príprava na mobil: 6×, naposledy 2026-12-14 14:12 – Buffer (-> Buffer: 0 nových príspevkov naplánovaných. Vo fronte: tt-noc 1, tt-vnutro 1, tt-hudba 0.)
+- Dávky videí: 1×, naposledy 2026-12-14 13:56 – Týždenná dávka (-> dávka R01: 16 videí v C:\Users\matej\Music\Marketing\lavide-video\output\spaky (súbory R01_*.mp4) · -> dávka čaká na )
+- Zábery: 2×, naposledy 2026-12-14 14:21 – Hľadám nové zábery (-> vlastné: 0 nových klipov z 0 videí · náhľadové listy: 24 klipov -> C:\Users\matej\Music\Marketing\lavide-video\footag)
 
 ## Posledné záznamy
 
 | čas | typ | udalosť | výsledok | detail |
 |---|---|---|---|---|
+| 2026-12-14 14:21 | zabery | Hľadám nové zábery | ok | -> vlastné: 0 nových klipov z 0 videí · náhľadové listy: 24 klipov -> C:\Users\matej\Music\Marketing\lavide-video\footage\archive/sheet-*.jp |
+| 2026-12-14 14:12 | zverejnenie | Buffer | ok | -> Buffer: 0 nových príspevkov naplánovaných. Vo fronte: tt-noc 1, tt-vnutro 1, tt-hudba 0. |
+| 2026-12-14 14:08 | zabery | Hľadám nové zábery | ok | -> vlastné: 0 nových klipov z 0 videí · náhľadové listy: 12 klipov -> C:\Users\matej\Music\Marketing\lavide-video\footage\archive/sheet-*.jp |
+| 2026-12-14 13:56 | davka | Týždenná dávka | ok | -> dávka R01: 16 videí v C:\Users\matej\Music\Marketing\lavide-video\output\spaky (súbory R01_*.mp4) · -> dávka čaká na schválenie v ovládac |
 | 2026-12-14 13:53 | zverejnenie | Buffer | ok | -> Buffer: 0 nových príspevkov naplánovaných. Vo fronte: tt-noc 1, tt-vnutro 1, tt-hudba 0. |
 | 2026-12-14 13:51 | zverejnenie | Buffer | ok | -> Buffer: 0 nových príspevkov naplánovaných. Vo fronte: tt-noc 1, tt-vnutro 1, tt-hudba 0. |
 | 2026-12-14 13:50 | zverejnenie | Buffer | ok | -> Buffer: 0 nových príspevkov naplánovaných. Vo fronte: tt-noc 1, tt-vnutro 1, tt-hudba 0. |
