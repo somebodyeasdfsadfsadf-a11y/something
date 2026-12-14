@@ -1038,21 +1038,54 @@ def load_slot_defs(cfg: dict) -> dict:
     return defs
 
 
-def assign_times(cfg: dict, order: list[dict], start: dt.date | None, taken: set[str]) -> list[dt.datetime]:
-    """Each video gets the earliest free time of its caption's slot (posting_slots.csv); max per_day a day."""
+def tiktok_accounts(cfg: dict) -> tuple[list[str], dict[str, str]]:
+    """(TikTok účty v poradí z publish.buffer.ucty, nika -> účet). Bez účtov = jeden účet „tiktok“."""
+    names, by_niche = [], {}
+    for u in ((cfg.get("publish") or {}).get("buffer") or {}).get("ucty") or []:
+        if str(u.get("siet", "")).lower() == "tiktok":
+            nm = str(u.get("nazov") or "tiktok")
+            if nm not in names:
+                names.append(nm)
+            for n in u.get("niky") or []:
+                by_niche.setdefault(str(n), nm)
+    return names or ["tiktok"], by_niche
+
+
+def weekly_count(cfg: dict, song: str) -> int:
+    """Veľkosť týždennej dávky: schedule.na_ucet_denne x počet TikTok účtov x 7, inak song.yaml videos."""
+    pa = int((cfg.get("schedule") or {}).get("na_ucet_denne") or 0)
+    if pa:
+        return pa * len(tiktok_accounts(cfg)[0]) * 7
+    return song_meta(cfg, song).get("videos", cfg.get("render", {}).get("videos_per_song", 15))
+
+
+def assign_times(cfg: dict, order: list[dict], start: dt.date | None, taken: set[str],
+                 taken_niches: dict[str, str] | None = None) -> list[dt.datetime]:
+    """Each video gets the earliest free time of its caption's slot (posting_slots.csv); max per_day a day.
+    S schedule.na_ucet_denne: každý TikTok účet má vlastný limit za deň a časy casy_uctov (+ posun_uctov_min
+    podľa poradia účtu, nech sa účty nepostujú v tú istú minútu); sloty popisov sa vtedy nepoužijú."""
     defs = load_slot_defs(cfg)
     sc = cfg["schedule"]
     tz = ZoneInfo(sc.get("timezone", "Europe/Bratislava"))
     day0 = start or (dt.datetime.now(tz).date() + dt.timedelta(days=1))
-    per_day = sc.get("per_day", 2)
+    per_acc = int(sc.get("na_ucet_denne") or 0)
+    per_day = per_acc or sc.get("per_day", 2)
+    accs, by_niche = tiktok_accounts(cfg)
+    shift = int(sc.get("posun_uctov_min", 15))
+    acc_times = [dt.time.fromisoformat(t) for t in sc.get("casy_uctov") or sc.get("times", ["18:00"])]
+
+    def key(d: dt.date, niche: str):
+        return (d, by_niche.get(niche, accs[0])) if per_acc else d
+
     used = set(taken)
-    per: dict[dt.date, int] = {}
+    per: dict = {}
     for t in taken:
         try:
             d = dt.datetime.fromisoformat(t).date()
-            per[d] = per.get(d, 0) + 1
         except ValueError:
-            pass
+            continue
+        k = key(d, (taken_niches or {}).get(t, ""))
+        per[k] = per.get(k, 0) + 1
     default = [dt.time.fromisoformat(t) for t in sc.get("times", ["18:00"])]
     out = []
     seasons = {}
@@ -1073,8 +1106,11 @@ def assign_times(cfg: dict, order: list[dict], start: dt.date | None, taken: set
         while True:
             if (day - day0).days > 400:
                 raise SystemExit(f"Nenašiel som termín pre {v['video_id']} (nika {niche}).")
-            if per.get(day, 0) < per_day and in_season(niche, day):
-                if slot in defs:
+            if per.get(key(day, niche), 0) < per_day and in_season(niche, day):
+                if per_acc:
+                    off = dt.timedelta(minutes=shift * accs.index(by_niche.get(niche, accs[0])))
+                    cands = [dt.datetime.combine(day, tm, tzinfo=tz) + off for tm in acc_times[:per_acc]]
+                elif slot in defs:
                     days, tm, zone = defs[slot]
                     cands = [dt.datetime.combine(day, tm, tzinfo=ZoneInfo(zone))] if day.weekday() in days else []
                 else:
@@ -1083,7 +1119,7 @@ def assign_times(cfg: dict, order: list[dict], start: dt.date | None, taken: set
                 if free:
                     out.append(free[0])
                     used.add(free[0].isoformat())
-                    per[day] = per.get(day, 0) + 1
+                    per[key(day, niche)] = per.get(key(day, niche), 0) + 1
                     break
             day += dt.timedelta(days=1)
     return out
@@ -1243,7 +1279,8 @@ def cmd_publish(cfg: dict, song: str, start: str | None, confirm: bool, only_app
         return
     order = interleave(todo)
     taken = {r["datum"] for r in log if r.get("datum")}
-    when = assign_times(cfg, order, dt.date.fromisoformat(start) if start else None, taken)
+    taken_niches = {r["datum"]: r.get("nika", "") for r in log if r.get("datum")}
+    when = assign_times(cfg, order, dt.date.fromisoformat(start) if start else None, taken, taken_niches)
     pairs = sorted(zip(when, order), key=lambda x: x[0])
     when, order = [w for w, _ in pairs], [o for _, o in pairs]
     mode = "rucne" if manual else cfg["postiz"].get("post_type", "draft")
@@ -1913,7 +1950,7 @@ def captions_batch(cfg: dict, song: str) -> None:
     if not tool.exists():
         return
     meta = song_meta(cfg, song)
-    n = meta.get("videos", cfg.get("render", {}).get("videos_per_song", 15))
+    n = weekly_count(cfg, song)
     for args in (["weights"], ["ensure", meta["title"], str(n)]):
         r = subprocess.run([sys.executable, str(tool), *args])
         if r.returncode:
@@ -1987,7 +2024,7 @@ def main() -> None:
             captions_batch(cfg, ws)
             cmd_hooks(cfg, ws)
             print(f"4/4 videá pre {ws}")
-            cmd_render(cfg, ws, None, typ="release")
+            cmd_render(cfg, ws, weekly_count(cfg, ws), typ="release")
             if a.bez_zverejnenia:
                 print("  -> dávka čaká na schválenie v ovládacom paneli")
             else:
