@@ -36,6 +36,8 @@ import dennik  # noqa: E402
 import dotazy  # noqa: E402
 
 PORT = 8766
+LAST_SEEN = 0.0  # čas posledného „žijem“ z okna panela (app.pyw podľa toho pozná, že je okno zavreté)
+CLOSED_AT = 0.0  # čas, keď okno panela hlásilo zavretie (pagehide)
 S = ROOT / "strategy"
 ENV = ROOT / ".env"
 CONFIG = ROOT / "config.yaml"
@@ -964,6 +966,10 @@ def make_server(port: int = PORT):
             q = {k: v[0] for k, v in parse_qs(u.query).items()}
             cfg = load_cfg()
             try:
+                if u.path == "/api/zije":
+                    global LAST_SEEN
+                    LAST_SEEN = time.time()
+                    return self._json({"ok": True, "app": "lavide"})
                 if u.path in ("/", "/index.html"):
                     self._html(APP.encode())
                 elif u.path == "/zabery":
@@ -1001,6 +1007,11 @@ def make_server(port: int = PORT):
 
         def do_POST(self):
             u = urlparse(self.path)
+            if u.path == "/api/zatvorene":
+                global CLOSED_AT
+                CLOSED_AT = time.time()
+                self.rfile.read(int(self.headers.get("Content-Length", 0) or 0))
+                return self._json({"ok": True})
             q = {k: v[0] for k, v in parse_qs(u.query).items()}
             n = int(self.headers.get("Content-Length", 0) or 0)
             if u.path == "/api/nahraj":
@@ -1175,7 +1186,12 @@ def make_server(port: int = PORT):
                 dotazy.odpovedz(q.get("id", ""), f"súbor: {dst.relative_to(ROOT).as_posix()}")
             self._json({"ok": True, "subor": dst.name})
 
-    return ThreadingHTTPServer(("127.0.0.1", port), H)
+    class Server(ThreadingHTTPServer):
+        # Windows: SO_REUSEADDR dovolí dvom panelom počúvať na tom istom porte (druhý klik na ikonu).
+        # Bez neho druhé spustenie zlyhá s OSError a len otvorí okno k bežiacemu panelu.
+        allow_reuse_address = not sys.platform.startswith("win")
+
+    return Server(("127.0.0.1", port), H)
 
 
 def buffer_auto(every_h: float = 6) -> None:
@@ -1458,6 +1474,8 @@ async function loadDen(){const j=await get('/api/dennik');const ic={ok:'✅',poz
  $('dtab').innerHTML=rows.map(r=>`<tr><td style="white-space:nowrap">${esc(r.cas.replace('T',' '))}</td><td>${ic[r.vysledok]||''}</td><td><b>${esc(r.udalost)}</b><div class="mut">${esc(r.detail)}</div></td></tr>`).join('')||'<tr><td class="mut">Zatiaľ prázdne.</td></tr>';
  $('dgit').innerHTML=j.zmeny.map(c=>`<tr><td style="white-space:nowrap">${esc(c.cas)}</td><td>${esc(c.text)}</td></tr>`).join('')||'<tr><td class="mut">Synchronizácia s projektom nie je zapnutá.</td></tr>'}
 get('/api/nastavenie').then(j=>tab(j.zostava.length?'nastavenie':'dotazy'));loadOv();poll();
+const zije=()=>fetch('/api/zije').catch(()=>{});zije();setInterval(zije,4000);
+addEventListener('pagehide',()=>navigator.sendBeacon('/api/zatvorene'));addEventListener('pageshow',zije);
 </script></html>"""
 
 
