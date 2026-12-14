@@ -209,5 +209,47 @@ class GuiBufferTest(unittest.TestCase):
         self.assertEqual(st["posledne"], "2027-01-10 07:00")
 
 
+class SetupTest(unittest.TestCase):
+    def test_tiktok_env_keys(self):
+        self.assertEqual(pub.tiktok_env_key(""), "TIKTOK_REFRESH_TOKEN")
+        self.assertEqual(pub.tiktok_env_key("tt-noc"), "TIKTOK_REFRESH_TOKEN_TT_NOC")
+        env = {"TIKTOK_REFRESH_TOKEN_TT_NOC": "a", "TIKTOK_REFRESH_TOKEN_TT_HUDBA": "b", "TIKTOK_REFRESH_TOKEN": "a"}
+        self.assertEqual(pub.tiktok_accounts(env, ["tt-noc", "tt-vnutro", "tt-hudba"]),
+                         [("tt-noc", "TIKTOK_REFRESH_TOKEN_TT_NOC", "a"), ("tt-hudba", "TIKTOK_REFRESH_TOKEN_TT_HUDBA", "b")])
+        self.assertEqual(pub.tiktok_accounts({"TIKTOK_REFRESH_TOKEN": "x"}, []), [("tiktok", "TIKTOK_REFRESH_TOKEN", "x")])
+
+    def test_fill_channels_in_config(self):
+        import gui
+        txt = ('publish:\n  buffer:\n    ucty:\n      - nazov: tt-noc\n        siet: tiktok\n        kanal: ""   # x\n'
+               '      - nazov: tt-vnutro\n        siet: tiktok\n        kanal: "lavide.vnutro"\n'
+               '      - nazov: tt-hudba\n        siet: tiktok\n        kanal: ""\n      - nazov: ig\n        siet: instagram\n        kanal: ""\n')
+        chans = [{"id": "1", "name": "lavide.vnutro", "service": "tiktok"}, {"id": "2", "name": "lavide.noc", "service": "tiktok"},
+                 {"id": "3", "name": "lavide.hudba", "service": "tiktok"}]
+        out, n = gui.fill_buffer_channels(txt, chans)
+        self.assertEqual(n, 2)
+        self.assertIn('kanal: "lavide.noc"   # x', out)
+        self.assertIn('nazov: tt-hudba\n        siet: tiktok\n        kanal: "lavide.hudba"', out)
+        self.assertIn('nazov: ig\n        siet: instagram\n        kanal: ""', out)
+
+    def test_dry_run_writes_nothing(self):
+        now = dt.datetime(2027, 1, 10, 8, 0, tzinfo=TZ)
+        with tempfile.TemporaryDirectory() as t:
+            f = make_folder(Path(t), 3, now + dt.timedelta(hours=4))
+            fb = FakeBuffer()
+            res = pub.bf_fill(fb, "k", f, ["tiktok"], TZ, now=now, log=lambda *_: None, dry=True)
+            self.assertEqual(res["odoslane"], {"tiktok": 3})
+            self.assertEqual((fb.uploads, fb.posts), (0, []))
+            self.assertFalse((f / pub.BF_ZAZNAM).exists())
+
+    def test_setup_status_lists_accounts(self):
+        import gui
+        cfg = {"publish": {"buffer": {"enabled": True, "ucty": [{"nazov": "tt-noc", "siet": "tiktok"}, {"nazov": "ig", "siet": "instagram"}]}},
+               "_dir": ROOT}
+        self.assertEqual(gui.tiktok_account_names(cfg), ["tt-noc"])
+        st = gui.setup_status(cfg)
+        self.assertEqual([k["id"] for k in st["kroky"]], ["pexels", "buffer", "tiktok_app", "tiktok_ucty", "zlozka", "skuska"])
+        self.assertEqual(st["kroky"][3]["ucty"][0]["ucet"], "tt-noc")
+
+
 if __name__ == "__main__":
     unittest.main()

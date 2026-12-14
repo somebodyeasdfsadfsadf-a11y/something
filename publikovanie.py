@@ -282,13 +282,32 @@ def tiktok_exchange_code(rq, client_key: str, secret: str, code: str, verifier: 
                           "redirect_uri": redirect, "code_verifier": verifier})
 
 
-def tiktok_access_token(rq, client_key: str, secret: str, refresh: str, env_file: Path) -> str:
+def tiktok_access_token(rq, client_key: str, secret: str, refresh: str, env_file: Path,
+                        env_key: str = "TIKTOK_REFRESH_TOKEN") -> str:
     """Prístupový token platí 24 h, obnovovací 365 dní. Ak TikTok vráti nový obnovovací token, zapíše sa do .env."""
     d = _tt_token(rq, {"client_key": client_key, "client_secret": secret, "grant_type": "refresh_token", "refresh_token": refresh})
     new = d.get("refresh_token")
     if new and new != refresh:
-        set_env_line(env_file, "TIKTOK_REFRESH_TOKEN", new)
+        set_env_line(env_file, env_key, new)
     return d["access_token"]
+
+
+def tiktok_env_key(ucet: str = "") -> str:
+    """Kde je v .env obnovovací token účtu: TIKTOK_REFRESH_TOKEN (jeden účet) alebo TIKTOK_REFRESH_TOKEN_TT_NOC."""
+    suf = re.sub(r"[^A-Z0-9]+", "_", (ucet or "").upper()).strip("_")
+    return f"TIKTOK_REFRESH_TOKEN_{suf}" if suf else "TIKTOK_REFRESH_TOKEN"
+
+
+def tiktok_accounts(env: dict, names: list[str]) -> list[tuple[str, str, str]]:
+    """[(účet, kľúč v .env, obnovovací token)] pre všetky pripojené TikTok účty: menované + pôvodný jeden token."""
+    out, seen = [], set()
+    for n in list(names) + [""]:
+        k = tiktok_env_key(n)
+        tok = (env.get(k) or "").strip()
+        if tok and tok not in seen:
+            seen.add(tok)
+            out.append((n or "tiktok", k, tok))
+    return out
 
 
 def tiktok_posts(rq, token: str, limit: int = 100) -> list[dict]:
@@ -632,10 +651,11 @@ def folder_items(folder: Path, tz, now: dt.datetime) -> list[dict]:
 
 def bf_fill(rq, key: str, folder: Path, platforms: list[str], tz, limit: int = BF_LIMIT,
             now: dt.datetime | None = None, min_lead_min: int = 15, log=print, wait=None,
-            accounts: list[dict] | None = None, meta: dict[str, dict] | None = None) -> dict:
+            accounts: list[dict] | None = None, meta: dict[str, dict] | None = None, dry: bool = False) -> dict:
     """Doplní frontu Buffera zo zložky na zverejnenie: na každý účet najviac `limit` čakajúcich príspevkov.
     Každé video ide na každej sieti najviac na jeden účet (pick_account podľa niky), nahrá sa raz.
-    meta = {video_id: {nika, styl}} z logu. Záznam v <zložka>/.buffer.json. Vráti súhrn."""
+    meta = {video_id: {nika, styl}} z logu. Záznam v <zložka>/.buffer.json. Vráti súhrn.
+    dry = skúška: overí kľúč a kanály, vypíše, čo by sa naplánovalo, nič nenahrá ani nezapíše."""
     now = now or dt.datetime.now(dt.timezone.utc)
     meta = meta or {}
     accounts = bf_accounts(accounts, platforms)
@@ -674,6 +694,13 @@ def bf_fill(rq, key: str, folder: Path, platforms: list[str], tz, limit: int = B
                 todo.append(a)
         if not todo:
             continue
+        if dry:
+            for a in todo:
+                queue[a["nazov"]] = queue.get(a["nazov"], 0) + 1
+                load[a["nazov"]] = load.get(a["nazov"], 0) + 1
+                sent[a["nazov"]] += 1
+                log(f"  (skúška) {it['cas']:%a %d.%m. %H:%M} {it['kluc']} -> {a['nazov']}")
+            continue
         if not e.get("asset_id"):
             e["asset_id"] = bf_upload(rq, key, org, it["mp4"], wait=wait)
             bf_save(folder, rec)
@@ -693,8 +720,9 @@ def bf_fill(rq, key: str, folder: Path, platforms: list[str], tz, limit: int = B
             sent[a["nazov"]] += 1
             bf_save(folder, rec)
             log(f"  ✓ {it['cas']:%a %d.%m. %H:%M} {it['kluc']} -> {a['nazov']}")
-    rec = {k: v for k, v in rec.items() if v.get("kanaly") or v.get("asset_id")}
-    bf_save(folder, rec)
+    if not dry:
+        rec = {k: v for k, v in rec.items() if v.get("kanaly") or v.get("asset_id")}
+        bf_save(folder, rec)
     return {"odoslane": sent, "vo_fronte": {a["nazov"]: queue.get(a["nazov"], 0) for a in live}, "chyba_kanal": missing}
 
 

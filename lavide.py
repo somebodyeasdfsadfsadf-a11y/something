@@ -1505,15 +1505,22 @@ def cmd_metrics_free(cfg: dict) -> None:
         print(f"  {pl}: spárovaných {len(hit)} z {len(mine)}" + (f", {len(due)} zatiaľ nenájdených (nezverejnené?)" if due else ""))
 
     if "tiktok" in enabled_platforms(cfg):
-        tk = {k: os.environ.get(f"TIKTOK_{k}", "").strip() for k in ("CLIENT_KEY", "CLIENT_SECRET", "REFRESH_TOKEN")}
-        if all(tk.values()):
+        ck, cs = (os.environ.get(f"TIKTOK_{k}", "").strip() for k in ("CLIENT_KEY", "CLIENT_SECRET"))
+        names = [str(u.get("nazov") or "") for u in (pc.get("buffer") or {}).get("ucty") or [] if u.get("siet") == "tiktok"]
+        accs = pub.tiktok_accounts(dict(os.environ), names) if ck and cs else []
+        posts: list[dict] = []
+        for nazov, env_key, refresh in accs:  # všetky TikTok účty; každé video ide len na jeden, párovanie podľa času a popisu
             try:
-                tok = pub.tiktok_access_token(requests, tk["CLIENT_KEY"], tk["CLIENT_SECRET"], tk["REFRESH_TOKEN"], ROOT / ".env")
-                apply("tiktok", pub.tiktok_posts(requests, tok))
+                tok = pub.tiktok_access_token(requests, ck, cs, refresh, ROOT / ".env", env_key)
+                got = pub.tiktok_posts(requests, tok)
+                print(f"  tiktok {nazov}: {len(got)} videí")
+                posts += got
             except (RuntimeError, requests.RequestException) as e:
-                print(f"  ! TikTok: {e} (ak obnovovací token vypršal, spusti znova: python tools/tiktok_login.py)")
-        else:
-            print("  TikTok: API nepripojené (python tools/tiktok_login.py), čísla zapíš do metriky-rucne.csv")
+                print(f"  ! TikTok {nazov}: {e} (ak token vypršal, pripoj účet znova v paneli: Nastavenie)")
+        if posts:
+            apply("tiktok", posts)
+        elif not accs:
+            print("  TikTok: API nepripojené (panel → Nastavenie), čísla zapíš do metriky-rucne.csv")
     if "youtube" in enabled_platforms(cfg):
         key, ch = os.environ.get("YOUTUBE_API_KEY"), pc.get("youtube_channel_id") or os.environ.get("YOUTUBE_CHANNEL_ID")
         if key and ch and not str(ch).upper().startswith("DOPLN"):
