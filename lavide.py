@@ -827,7 +827,8 @@ def cmd_render(cfg: dict, song: str, n: int | None = None, typ: str = "test", pr
 
 LOG_FIELDS = ["datum", "platforma", "piesen", "uryvok_text", "format", "video_url",
               "video_id", "hook_id", "caption_id", "zdroj_zaberu", "styl", "nika", "cta_type", "slot", "text_na_obrazovke", "klip", "cas_od", "cas_do",
-              "popis", "postiz_post_id", "stav", "vytvorene", "batch", "typ"]
+              "popis", "postiz_post_id", "stav", "vytvorene", "batch", "typ",
+              "screen_tpl", "caption_tpl", "caption_styl", "tag_set"]
 
 
 def read_log(cfg: dict) -> list[dict]:
@@ -1030,6 +1031,10 @@ def cmd_publish(cfg: dict, song: str, start: str | None, confirm: bool) -> None:
     if not confirm:
         print("\n  Suchý beh. Pridaj --confirm, keď chceš nahrať do Postizu.")
         return
+    missing = [pl for pl in platforms if str(cfg["postiz"]["platforms"][pl].get("integration_id", "")).upper().startswith("DOPLN")]
+    if missing:
+        sys.exit(f"V config.yaml chýba integration_id pre: {', '.join(missing)}. Spusti `python lavide.py channels` "
+                 "a ID vpíš do postiz.platforms, alebo platformu vypni (enabled: false).")
     pz = Postiz(cfg)
     stamp = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
     for i, (v, t) in enumerate(zip(order, when)):
@@ -1055,6 +1060,7 @@ def cmd_publish(cfg: dict, song: str, start: str | None, confirm: bool) -> None:
                         "caption_id": (v.get("caption_row") or {}).get("hook_id", ""),
                         "cta_type": (v.get("caption_row") or {}).get("cta_type", ""),
                         "slot": (v.get("caption_row") or {}).get("slot", ""),
+                        **{k: (v.get("caption_row") or {}).get(k, "") for k in ("screen_tpl", "caption_tpl", "caption_styl", "tag_set")},
                         "text_na_obrazovke": v["overlay"], "klip": Path(v["clip"]).name,
                         "cas_od": v["start"], "cas_do": v["end"], "popis": cap.replace("\n", " "),
                         "postiz_post_id": pid, "stav": mode, "vytvorene": stamp,
@@ -1062,6 +1068,37 @@ def cmd_publish(cfg: dict, song: str, start: str | None, confirm: bool) -> None:
         write_log(cfg, log)  # after every video, so a crash loses nothing
         print(f"  ✓ {v['video_id']} -> {', '.join(pls)}")
     print(f"  -> log: {p(cfg, 'log_csv')}")
+    write_tiktok_captions(cfg, log)
+
+
+def write_tiktok_captions(cfg: dict, log: list[dict], now: dt.datetime | None = None) -> None:
+    """Pri TikTok UPLOAD príde video do schránky bez popisu (TikTok ho v tomto režime zahodí).
+    Zapíše strategy/tiktok-popisy.md: čas, video a popis na skopírovanie v appke (týždenný beh ho pushne na GitHub)."""
+    tc = cfg["postiz"]["platforms"].get("tiktok", {})
+    if not tc.get("enabled", True) or tc.get("content_posting_method", "UPLOAD") != "UPLOAD":
+        return
+    now = now or dt.datetime.now(dt.timezone.utc)
+    rows = []
+    for r in log:
+        if r.get("platforma") != "tiktok" or not r.get("datum"):
+            continue
+        try:
+            t = dt.datetime.fromisoformat(r["datum"])
+        except ValueError:
+            continue
+        if t.tzinfo is None:
+            t = t.replace(tzinfo=dt.timezone.utc)
+        if t >= now - dt.timedelta(days=1):
+            rows.append((t, r))
+    L = ["# TikTok popisy na skopírovanie", "",
+         "Video príde do TikTok schránky bez popisu. V appke: otvor koncept, vlož popis, pridaj oficiálny zvuk LaVide, zverejni.",
+         "TikTok drží najviac 5 nedokončených konceptov za 24 h a koncept zahodí po 24 h.", ""]
+    for t, r in sorted(rows, key=lambda x: x[0]):
+        L += [f"## {t:%a %d.%m. %H:%M} · {r.get('video_id', '')}", "",
+              f"Text vo videu: {r.get('text_na_obrazovke', '')}", "", "```", r.get("popis", ""), "```", ""]
+    f = p(cfg, "log_csv").with_name("tiktok-popisy.md")
+    f.write_text("\n".join(L), encoding="utf-8")
+    print(f"  -> {f} ({len(rows)} popisov)")
 
 
 def interleave(vs: list[dict]) -> list[dict]:
@@ -1253,22 +1290,36 @@ METRIC_ALIASES = {
 }
 
 
+PLATFORM_WEIGHT = {"tiktok": 1.0, "instagram": 0.5}  # zdieľania/uloženia majú len TikTok a IG; TikTok váži najviac
+
+
 def video_totals(log: list[dict], metrics: list[dict]) -> dict[str, dict]:
-    """Per video_id: views/shares/saves summed over platforms, from the latest snapshot of each metric."""
+    """Per video_id: vážené views/shares/saves z platforiem, ktoré vracajú zdieľania alebo uloženia (YouTube nie,
+    jeho zhliadnutia by riedili pomer). Z poslednej snímky každej metriky."""
     latest: dict[tuple, tuple[str, float]] = {}
     for m in metrics:
         try:
             val = float(m.get("hodnota") or 0)
         except ValueError:
             continue
-        k = (m["video_id"], m.get("platforma", ""), (m.get("metrika") or "").strip().lower())
+        k = (m["video_id"], (m.get("platforma", "") or "").lower(), (m.get("metrika") or "").strip().lower())
         if k not in latest or m.get("stiahnute", "") >= latest[k][0]:
             latest[k] = (m.get("stiahnute", ""), val)
-    out: dict[str, dict] = {}
-    for (vid, _plat, label), (_d, val) in latest.items():
+    per: dict[tuple, dict] = {}
+    for (vid, plat, label), (_d, val) in latest.items():
         for key, names in METRIC_ALIASES.items():
             if label in names:
-                out.setdefault(vid, {"views": 0.0, "shares": 0.0, "saves": 0.0})[key] += val
+                per.setdefault((vid, plat), {})[key] = val
+    out: dict[str, dict] = {}
+    for (vid, plat), c in per.items():
+        if "shares" not in c and "saves" not in c:
+            continue
+        w = next((x for k, x in PLATFORM_WEIGHT.items() if k in plat), 0.0)
+        if w <= 0:
+            continue
+        t = out.setdefault(vid, {"views": 0.0, "shares": 0.0, "saves": 0.0})
+        for key in ("views", "shares", "saves"):
+            t[key] += w * c.get(key, 0.0)
     return out
 
 
@@ -1403,6 +1454,19 @@ def cmd_weights(cfg: dict) -> None:
     print(f"  -> {hf}")
 
 
+def captions_batch(cfg: dict, song: str) -> None:
+    """Váhy štýlov popisu a sád hashtagov + doplnenie nepoužitých riadkov do captions.csv (tools/captions_bandit.py)."""
+    tool = ROOT / "tools" / "captions_bandit.py"
+    if not tool.exists():
+        return
+    meta = song_meta(cfg, song)
+    n = meta.get("videos", cfg.get("render", {}).get("videos_per_song", 15))
+    for args in (["weights"], ["ensure", meta["title"], str(n)]):
+        r = subprocess.run([sys.executable, str(tool), *args])
+        if r.returncode:
+            print(f"  ! captions_bandit {args[0]} zlyhal (kód {r.returncode}), pokračujem so starými popismi")
+
+
 # --------------------------------------------------------------------------- cli
 
 
@@ -1460,6 +1524,7 @@ def main() -> None:
         ws = cfg.get("weekly_song")
         if ws:
             print(f"ďalšia dávka pre {ws}")
+            captions_batch(cfg, ws)
             cmd_hooks(cfg, ws)
             cmd_render(cfg, ws, None, typ="release")
             cmd_publish(cfg, ws, None, confirm=True)

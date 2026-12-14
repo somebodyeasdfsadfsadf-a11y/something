@@ -1,0 +1,53 @@
+id,niche,kind,styl,cta_type,text
+introvert-s1,introvert,screen,,,"v piatok sa tvárim, že som extrovert"
+introvert-s2,introvert,screen,,,sociálna batéria 3 % a ešte sme len prišli
+introvert-s3,introvert,screen,,,"doma by mi bolo lepšie, ale som tu"
+introvert-c1,introvert,caption,vyzva,share,komu by si to poslal? {title}
+introvert-c2,introvert,caption,priznanie,save,poznám to až príliš dobre. {title}
+introvert-c3,introvert,caption,vyzva,comment,"introvert na párty, poznáš to? {title}"
+rano_po-s1,rano_po,screen,,,"sobota ráno, skladám si včerajšok"
+rano_po-s2,rano_po,screen,,,"noc, ktorú by som chcel vrátiť"
+rano_po-s3,rano_po,screen,,,"notifikácia z fotiek, 9:41"
+rano_po-c1,rano_po,caption,vyzva,share,komu by si túto noc vrátil ty? {title}
+rano_po-c2,rano_po,caption,priznanie,save,"nechcem to vidieť, ale už je neskoro. {title}"
+rano_po-c3,rano_po,caption,vyzva,comment,ktorú noc by si reklamoval? {title}
+piatok_vecer-s1,piatok_vecer,screen,,,plán na piatok: len na jedno
+piatok_vecer-s2,piatok_vecer,screen,,,vraj sa vrátim skoro
+piatok_vecer-c1,piatok_vecer,caption,vyzva,share,vždy to tak začne. s kým to máš ty? {title}
+piatok_vecer-c2,piatok_vecer,caption,priznanie,save,vždy to tak začne. {title}
+situationship-s1,situationship,screen,,,"viem, že sa už neuvidíme"
+situationship-s2,situationship,screen,,,"len na jednu noc, vraj"
+situationship-c1,situationship,caption,vyzva,share,a napriek tomu som ostal. komu to pripomína? {title}
+situationship-c2,situationship,caption,priznanie,save,a napriek tomu som ostal. {title}
+red_flags-s1,red_flags,screen,,,odpísala mi po týždni a ja som sa potešil
+red_flags-s2,red_flags,screen,,,"všetky red flagy som videl, aj tak som šiel"
+red_flags-c1,red_flags,caption,vyzva,share,"vedel som, že by som nemal. komu to pošleš? {title}"
+red_flags-c2,red_flags,caption,priznanie,save,"vedel som, že by som nemal. {title}"
+zly_den-s1,zly_den,screen,,,mám zlý deň a neviem prečo
+zly_den-s2,zly_den,screen,,,"všetkým hovorím, že som v pohode"
+zly_den-c1,zly_den,caption,vyzva,comment,tieto stavy poznáš aj ty? {title}
+zly_den-c2,zly_den,caption,priznanie,save,niekedy to proste tak je. {title}
+skuskove-s1,skuskove,screen,,,"skúškové a všetci sa pýtajú, ako sa mám"
+skuskove-s2,skuskove,screen,,,mal by som sa učiť
+skuskove-c1,skuskove,caption,vyzva,share,"pošli tomu, kto sa tiež neučí. {title}"
+skuskove-c2,skuskove,caption,priznanie,save,pauza od učenia. {title}
+silvester-s1,silvester,screen,,,"1. januára, 13:00"
+silvester-s2,silvester,screen,,,posledná noc roka
+silvester-c1,silvester,caption,vyzva,share,ktorú noc roka by si vrátil? {title}
+silvester-c2,silvester,caption,priznanie,save,a takto začal rok. {title}
+sk_cz_hudba-s1,sk_cz_hudba,screen,,,hľadáš nový slovenský akustický pop?
+sk_cz_hudba-c1,sk_cz_hudba,caption,priznanie,follow,"sme 4 z Bratislavy: bicie, klavír, akustika, basa. {title}"
+sk_cz_hudba-c2,sk_cz_hudba,caption,vyzva,comment,ktorý verš je o tebe? {title}
+muzikanti-s1,muzikanti,screen,,,počuť tú basu pod refrénom?
+muzikanti-s2,muzikanti,screen,,,"bicie, klavír, akustika, basa. nič viac"
+muzikanti-c1,muzikanti,caption,vyzva,comment,ktorý nástroj počuješ najviac? {title}
+introvert-k1,introvert,caption,kratke,save,{title}
+muzikanti-k1,muzikanti,caption,kratke,save,{title}
+piatok_vecer-k1,piatok_vecer,caption,kratke,save,{title}
+rano_po-k1,rano_po,caption,kratke,save,{title}
+red_flags-k1,red_flags,caption,kratke,save,{title}
+silvester-k1,silvester,caption,kratke,save,{title}
+situationship-k1,situationship,caption,kratke,save,{title}
+sk_cz_hudba-k1,sk_cz_hudba,caption,kratke,save,{title}
+skuskove-k1,skuskove,caption,kratke,save,{title}
+zly_den-k1,zly_den,caption,kratke,save,{title}

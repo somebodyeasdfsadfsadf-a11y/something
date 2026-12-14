@@ -15,13 +15,14 @@ if "%GIT%"=="1" (
 )
 python lavide.py tyzden >> tyzden.log 2>&1
 set RC=%errorlevel%
+python tools\analyza.py >> tyzden.log 2>&1
 if "%GIT%"=="1" (
   git add strategy/ >> tyzden.log 2>&1
   git diff --cached --quiet
   if errorlevel 1 (
     git commit -m "Tyzdenny beh: logy, metriky, vahy" >> tyzden.log 2>&1
     git push >> tyzden.log 2>&1
-    if errorlevel 1 echo ! git push zlyhal, data su ulozene lokalne a poslu sa nabudúce
+    if errorlevel 1 echo ! git push zlyhal, data su ulozene lokalne a poslu sa nabuduce
   )
 )
 exit /b %RC%
