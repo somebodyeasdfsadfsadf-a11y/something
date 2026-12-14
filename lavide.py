@@ -405,9 +405,21 @@ def ass_escape(s: str) -> str:
 def wrap(text: str, width: int) -> str:
     if "/" in text:  # "/" in captions.csv = explicit new line
         return r"\N".join(wrap(part.strip(), width) for part in text.split("/") if part.strip())
-    words, lines, cur = text.split(), [], ""
+    words = text.split()
+    if len(text) <= width or len(words) < 2:
+        return text
+    # balanced lines (no single orphan word on the last line), like text typed on a phone
+    n = -(-len(text) // width)
+    if n == 2:  # best split point: short longest line, prefer breaking after a comma or colon
+        def score(i):
+            a, b = " ".join(words[:i]), " ".join(words[i:])
+            return max(len(a), len(b)) - (6 if a[-1] in ",:;—–-" else 0)
+        i = min(range(1, len(words)), key=score)
+        return " ".join(words[:i]) + r"\N" + " ".join(words[i:])
+    target = len(text) / n
+    lines, cur = [], ""
     for w in words:
-        if len(cur) + len(w) + 1 > width and cur:
+        if cur and len(lines) < n - 1 and len(cur) + 1 + len(w) / 2 > target:
             lines.append(cur)
             cur = w
         else:
@@ -440,6 +452,10 @@ def build_ass(al: dict, hook: dict, overlay: str, title: str, cfg: dict, style: 
     ml, mr = tx.get("margin_left", 130), tx.get("margin_right", 190)  # right edge has TikTok buttons
     top_y = tx.get("top_y", 330)               # top of the sentence block
     verse_bottom = tx.get("verse_bottom_y", 1350)  # bottom of the verse block
+    # civil typography: semibold sentence, regular verse, thin outline + soft shadow (no heavy "template" stroke)
+    top_font = tx.get("top_font", f"{font} SemiBold")
+    verse_font = tx.get("verse_font", font)
+    ol, sh = tx.get("outline", 1.6), tx.get("shadow", 1.2)
     head = f"""[Script Info]
 ScriptType: v4.00+
 PlayResX: {W}
@@ -449,8 +465,8 @@ ScaledBorderAndShadow: yes
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Top,{font},{tx.get('top_size', 62)},&H00FFFFFF,&H00FFFFFF,&H00000000,&H96000000,1,0,0,0,100,100,0,0,1,4,3,8,{ml},{mr},{top_y},1
-Style: Verse,{font},{tx.get('verse_size', 58)},&H00FFFFFF,&H00FFFFFF,&H00000000,&H96000000,1,0,0,0,100,100,0,0,1,4,3,2,{ml},{mr},{H - verse_bottom},1
+Style: Top,{top_font},{tx.get('top_size', 56)},&H00FFFFFF,&H00FFFFFF,&H50000000,&HA0000000,0,0,0,0,100,100,0,0,1,{ol},{sh},8,{ml},{mr},{top_y},1
+Style: Verse,{verse_font},{tx.get('verse_size', 50)},&H10FFFFFF,&H10FFFFFF,&H50000000,&HA0000000,0,0,0,0,100,100,0,0,1,{ol},{sh},2,{ml},{mr},{H - verse_bottom},1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
@@ -460,10 +476,14 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
     def clean(t: str) -> str:
         return re.sub(r"\s+", " ", EMOJI.sub("", ass_escape(t))).strip()
 
+    def vclean(t: str) -> str:  # verse in lowercase too, so it reads like a note, not a lyric video
+        t = clean(t)
+        return t.lower() if tx.get("lowercase_verse", True) else t
+
     ev = []
     steps = [x.strip() for x in (overlay or "").split("|")]
     top = clean(steps[0]) if steps and steps[0] else ""
-    verse = clean(steps[1]) if len(steps) > 1 and steps[1] else ""
+    verse = vclean(steps[1]) if len(steps) > 1 and steps[1] else ""
     if top and style.get("top", True):
         if tx.get("lowercase_top", True):
             top = top.lower()
@@ -489,7 +509,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                 for k in grp:
                     cur, n = [], 0
                     for w in by_line[k]:
-                        t = clean(w["w"])
+                        t = vclean(w["w"])
                         if not t:
                             continue
                         if n + len(t) > chars and cur:
@@ -518,7 +538,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                 s0 = max(0.0, by_line[grp[0]][0]["start"] - hook["start"] - 0.15)
                 nxt = keys[i + 2] if i + 2 < len(keys) else None
                 e0 = dur if nxt is None else max(s0 + 0.5, by_line[nxt][0]["start"] - hook["start"] - 0.15)
-                text = (chr(92) + "N").join(wrap(clean(al["lines"][k]), chars) for k in grp)
+                text = (chr(92) + "N").join(wrap(vclean(al["lines"][k]), chars) for k in grp)
                 ev.append(f"Dialogue: 1,{ass_time(s0)},{ass_time(min(dur, e0))},Verse,,0,0,0,,{{\\fad({fade},{fade})}}{text}")
     return head + "\n".join(ev) + "\n"
 
@@ -536,11 +556,19 @@ def list_clips(cfg: dict, song: str) -> dict[str, list[Path]]:
     """Clips grouped by category: footage/vlastne/*, footage/stock/<song or common>/* ..."""
     dirs = [song_dir(cfg, song) / "footage", p(cfg, "footage")]
     groups: dict[str, list[Path]] = {}
+    # render.exclude_clips: names of clips that look like ads (drone, timelapse, CGI) or are off-topic
+    excl = {x.lower() for x in cfg.get("render", {}).get("exclude_clips", []) or []}
+    seen: set[str] = set()  # the same stock clip is often saved under several search folders
     for d in dirs:
         if d.exists():
             for f in sorted(d.rglob("*")):
-                if f.suffix.lower() in VIDEO_EXT | IMAGE_EXT:
-                    groups.setdefault(clip_source(f), []).append(f)
+                if f.suffix.lower() not in VIDEO_EXT | IMAGE_EXT:
+                    continue
+                key = f.stem.lower()
+                if key in excl or (clip_source(f) == "stock" and key in seen):
+                    continue
+                seen.add(key)
+                groups.setdefault(clip_source(f), []).append(f)
     if not groups:
         cover = [f for f in song_dir(cfg, song).iterdir() if f.stem.lower() in {"cover", "obal"} and f.suffix.lower() in IMAGE_EXT]
         if cover:
@@ -603,6 +631,14 @@ def load_captions(cfg: dict, song: str, hook: dict) -> list[dict]:
     return out
 
 
+def pick_clip(clips: list[Path], prefer: list[str], uses: dict[str, int]) -> Path:
+    """Least used clip, among those that fit the niche if there are any (order of clips = tie-break)."""
+    fit = [c for c in clips if c.stem.lower() in prefer or c.parent.name.lower() in prefer] or clips
+    best = min(fit, key=lambda c: uses.get(str(c), 0))
+    uses[str(best)] = uses.get(str(best), 0) + 1
+    return best
+
+
 def plan_variants(cfg: dict, song: str, hooks: list[dict], n: int, seed: str) -> list[dict]:
     """Balanced design: hooks get shares by weight, clips and overlay texts rotate without repeats."""
     rng = random.Random(seed)
@@ -621,6 +657,9 @@ def plan_variants(cfg: dict, song: str, hooks: list[dict], n: int, seed: str) ->
         acc[pick] -= sum(mix.values())
         src_seq.append(pick)
     used = {k: 0 for k in groups}
+    # render.footage_niky: niche -> clip names that fit its mood (introvert = room, piatok = street ...)
+    niche_clips = {k: [x.lower() for x in v] for k, v in (cfg.get("render", {}).get("footage_niky") or {}).items()}
+    clip_uses: dict[str, int] = {}
     styles = cfg.get("render", {}).get("styles", [{"name": "default"}])
     meta = song_meta(cfg, song)
     # texts per hook: captions.csv rows first, then song.yaml overlays
@@ -651,7 +690,7 @@ def plan_variants(cfg: dict, song: str, hooks: list[dict], n: int, seed: str) ->
         ptr[hid] += 1
         st = styles[(ci + rep_round) % len(styles)]
         src = src_seq[ci % len(src_seq)]
-        clip = groups[src][used[src] % len(groups[src])]
+        clip = pick_clip(groups[src], niche_clips.get((crow or {}).get("niche", ""), []), clip_uses)
         used[src] += 1
         v = {
             "song": song,
@@ -1000,7 +1039,8 @@ def platform_settings(cfg: dict, platform: str, v: dict, cap: str) -> dict:
     if t in {"instagram", "instagram-standalone"}:
         return {"__type": t, "post_type": "post", "collaborators": []}
     if t == "youtube":
-        title = f"{v['title']} – LaVide #shorts"
+        top = (v.get("overlay") or "").split("|")[0].strip().lower()
+        title = f"{top} · {v['title']}" if top else f"{v['title']} · LaVide"
         return {"__type": "youtube", "title": title[:100], "type": pc.get("visibility", "public"),
                 "selfDeclaredMadeForKids": "no", "tags": [{"value": "LaVide", "label": "LaVide"}]}
     return {"__type": t}

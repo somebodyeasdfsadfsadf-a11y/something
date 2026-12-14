@@ -33,6 +33,19 @@ render:
   looks:
     archive: phone
     stock: phone          # "mobilný" vzhľad: zrnitosť, jemné chvenie, tlmené farby, aby stock nevyzeral ako reklama
+  # Zábery, ktoré pôsobia ako reklama (dron, timelapse, nočné panorámy, CGI krb) alebo nesedia k piesni (veterník, kvety).
+  # Kontrola 2026-12-14 podľa náhľadov; nový nevhodný záber sem dopíš názvom súboru bez prípony.
+  exclude_clips: [pixabay-12127, pixabay-19627, pixabay-18386, pixabay-21116, pixabay-14385,
+                  pixabay-112957, pixabay-384550, pixabay-159948, pixabay-108292]
+  # Nika -> zábery, ktoré k nej náladou sedia (názov súboru alebo priečinka). Ostatné niky berú hocijaký záber.
+  footage_niky:
+    introvert: [pixabay-106622, pixabay-38084, pixabay-3614]
+    rano_po: [pixabay-38084, pixabay-106622]
+    piatok_vecer: [pixabay-171103, pixabay-31965, pixabay-3614, pixabay-5715]
+    situationship: [pixabay-152798, pixabay-43633, pixabay-5715]
+    silvester: [pixabay-171103, pixabay-38084]
+    muzikanti: [pixabay-106622, vlastne]
+    sk_cz_hudba: [pixabay-106622, pixabay-5715, vlastne]
   font: Inter            # písmo je priložené v fonts/ (slovenská diakritika)
   fonts_dir: fonts
   fps: 30
@@ -44,11 +57,12 @@ render:
   # pred prvou dávkou nahraj 1 video ako súkromné a pozri, či text nezakrýva TikTok.
   text:
     top_y: 330             # horná veta začína na y ~330 px (pásmo 300–600)
-    top_size: 62
+    top_size: 56           # SemiBold, tenký obrys + mäkký tieň = civilný text ako z mobilu, nie šablóna
     top_hold_s: 0          # 0 = veta ostane celé video; napr. 3 = zmizne po 3 s
     lowercase_top: true
+    lowercase_verse: true  # aj verš malými písmenami, pôsobí ako poznámka, nie lyric video
     verse_bottom_y: 1350   # spodok verša (pásmo 1000–1350), pod tým nič
-    verse_size: 58
+    verse_size: 50
     verse_start_s: 0.3
     verse_fade_ms: 250
     margin_left: 130       # ~75 % šírky, vpravo väčšia rezerva kvôli tlačidlám
@@ -62,18 +76,21 @@ render:
     - name: len-vers
       top: false
       dim: 0.35
-    - name: karaoke-jemne  # biely text, slová sa rozsvecujú z 55 % na 100 %, bez farby
-      karaoke: true
+    # karaoke-jemne vypnuté 2026-12-14: pravidlá (tiktok-captions-pravidla.md, bod 4–5) chcú celý verš naraz,
+    # zvýrazňovanie slov pôsobí šablónovo. Zapneš odkomentovaním.
+    # - name: karaoke-jemne
+    #   karaoke: true
 
 stock:
   # Hľadania sa automaticky odvodia z textu piesne (vlak, dážď, auto ...). Vlastné: song.yaml -> stock_queries
   queries: ["rain window night", "city night walk pov", "car interior night", "train window handheld"]
 
+# Záložné popisy, keď pre video nie je riadok v captions.csv. Osobne, bez reklamy a bez "link v bio".
 captions:
-  - "{title} – nová pieseň LaVide, celá na Spotify (link v bio)"
-  - "„{uryvok}“ 🎹 {title} od LaVide"
-  - "Poznáš to? {title} – LaVide"
-hashtags: "#slovenskahudba #akustickypop #lavide #novapiesen"
+  - "toto mám v hlave celý týždeň. {title}"
+  - "„{uryvok}“\n\n{title}"
+  - "poznáš to? {title}"
+hashtags: "#slovenskahudba #akustickypop #lavide"
 
 band:
   mesto: Bratislava   # doplní [mesto] v popisoch
