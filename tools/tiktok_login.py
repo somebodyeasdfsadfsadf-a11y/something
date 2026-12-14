@@ -8,6 +8,8 @@ Postup (raz, ~15 min, návod v README v časti Metriky -> TikTok automaticky):
   5. python tools/tiktok_login.py -> otvorí prehliadač, prihlásiš sa účtom kapely a povolíš prístup.
 Voliteľne --nahravanie: aj posielanie hotových videí ako konceptov do TikTok schránky (tools/tiktok_schranka.py);
 aplikácia musí mať navyše produkt Content Posting API a scope video.upload.
+Viac účtov (napr. 3 TikToky v Bufferi): --ucet tt-noc uloží token ako TIKTOK_REFRESH_TOKEN_TT_NOC; každý účet
+musí byť v Sandboxe medzi Target users (max. 10). Metriky sa potom stiahnu zo všetkých pripojených účtov.
 Skript uloží TIKTOK_REFRESH_TOKEN (a TIKTOK_SCOPES) do .env (platí 365 dní, týždenný beh ho sám obnovuje).
 Nič nesťahuje mimo oficiálneho API, heslo nevidí (prihlásenie prebieha na stránke TikToku).
 """
@@ -82,6 +84,7 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--port", type=int, default=3455)
     ap.add_argument("--test", action="store_true", help="len overí uložené pripojenie (vypíše posledné videá)")
+    ap.add_argument("--ucet", default="", help="názov účtu z publish.buffer.ucty (viac TikTok účtov)")
     ap.add_argument("--nahravanie", action="store_true", help="povoliť aj posielanie konceptov do TikTok schránky (video.upload)")
     a = ap.parse_args()
     for stream in (sys.stdout, sys.stderr):
@@ -107,7 +110,9 @@ def main() -> None:
         verifier, challenge = pub.tiktok_pkce()
         state = secrets.token_urlsafe(16)
         url = pub.tiktok_auth_url(key, challenge, state, redirect, upload=a.nahravanie)
-        print("Otváram prehliadač. Prihlás sa účtom kapely a povoľ prístup. Ak sa neotvoril, skopíruj odkaz:\n" + url)
+        kto = f"účtom {a.ucet}" if a.ucet else "účtom kapely"
+        print(f"Otváram prehliadač. Prihlás sa {kto} (ak si prihlásený iným, najprv sa na tiktok.com odhlás) a povoľ prístup. "
+              "Ak sa neotvoril, skopíruj odkaz:\n" + url)
         webbrowser.open(url)
         try:
             code = wait_for_code(a.port, state)
@@ -118,15 +123,25 @@ def main() -> None:
             print("! TikTok nepovolil video.list. Skontroluj, či má aplikácia produkt Display API a scope video.list.")
         if a.nahravanie and "video.upload" not in (tok.get("scope") or ""):
             print("! TikTok nepovolil video.upload. Pridaj aplikácii produkt Content Posting API a scope video.upload.")
-        pub.set_env_line(ENV, "TIKTOK_REFRESH_TOKEN", tok["refresh_token"])
+        env_key = pub.tiktok_env_key(a.ucet)
+        oid_key = env_key.replace("REFRESH_TOKEN", "OPEN_ID")
+        oid = tok.get("open_id") or ""
+        dup = [k for k, v in read_env(ENV).items() if k.startswith("TIKTOK_OPEN_ID") and k != oid_key and oid and v == oid]
+        if dup:
+            sys.exit(f"! Tento TikTok účet už je pripojený ({dup[0]}). Odhlás sa na tiktok.com, prihlás sa správnym účtom a skús znova.")
+        pub.set_env_line(ENV, env_key, tok["refresh_token"])
+        os.environ[env_key] = tok["refresh_token"]
+        if oid:
+            pub.set_env_line(ENV, oid_key, oid)
         pub.set_env_line(ENV, "TIKTOK_SCOPES", tok.get("scope") or "")
-        print("-> TIKTOK_REFRESH_TOKEN uložený do .env (platí 365 dní)")
+        print(f"-> {env_key} uložený do .env (platí 365 dní)")
 
-    refresh = os.environ.get("TIKTOK_REFRESH_TOKEN") or env.get("TIKTOK_REFRESH_TOKEN", "")
+    env_key = pub.tiktok_env_key(a.ucet)
+    refresh = os.environ.get(env_key) or read_env(ENV).get(env_key, "")
     if not refresh:
         sys.exit("Chýba TIKTOK_REFRESH_TOKEN, spusti bez --test.")
     try:
-        posts = pub.tiktok_posts(requests, pub.tiktok_access_token(requests, key, secret, refresh, ENV), limit=5)
+        posts = pub.tiktok_posts(requests, pub.tiktok_access_token(requests, key, secret, refresh, ENV, env_key), limit=5)
     except (RuntimeError, requests.RequestException) as e:
         sys.exit(f"! TikTok test zlyhal: {e}")
     print(f"-> TikTok pripojený, posledné videá: {len(posts)}")

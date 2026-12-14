@@ -179,10 +179,10 @@ Nič netreba zapisovať. Metriky si príspevok nájdu samé podľa času (±3 dn
 
 Buffer má schválený prístup k API TikToku, Instagramu aj YouTube, takže videá sa v naplánovanom čase zverejnia samé, **verejne**, bez mobilu. Zložka na zverejnenie ostáva ako záloha.
 
-**Nastavenie (raz, ~10 minút):**
-1. Založ si účet na buffer.com (Free) a pripoj kanály: teraz 3 TikTok účty (Instagram musí byť profesionálny účet, keď príde na rad).
-2. Na publish.buffer.com/settings/api vytvor API kľúč a vlož ho v paneli do okna „Čo potrebujem od teba“ (uloží sa do `.env` ako `BUFFER_API_KEY`, do gitu nejde).
-3. V `config.yaml` → `publish.buffer.ucty` doplň pri každom účte `kanal` (meno účtu v Bufferi). Zoznam: `python tools/buffer_fronta.py --kanaly`.
+**Nastavenie (raz):** v paneli karta **Nastavenie** (otvorí sa sama, kým nie je hotové). Kroky po jednom s odkazmi, každý kľúč sa hneď overí:
+1. Kľúč Pexels. 2. Buffer: účet, pripojiť 3 TikTok účty, API kľúč (účty sa v `config.yaml` priradia samé podľa poradia v Bufferi; zoznam: `python tools/buffer_fronta.py --kanaly`). 3. TikTok aplikácia v Sandboxe (Login Kit + Display API, všetky 3 účty ako Target users, max. 10). 4. Pripojiť každý TikTok účet k metrikám (token sa uloží ako `TIKTOK_REFRESH_TOKEN_TT_NOC` atď.). 5. Zložka na mobil (nepovinné). 6. **Skúšobný beh** (`python tools/skuska.py`): prejde celý reťazec bez zverejnenia a vypíše, čo chýba.
+
+Metriky sa potom sťahujú zo všetkých pripojených TikTok účtov naraz a párujú sa s videami podľa času a popisu; ručne netreba dopĺňať nič (uloženia sú nepovinné).
 
 **Ako to beží:** po „Pripraviť schválené“ sa videá hneď naplánujú v Bufferi. Free plán drží najviac 10 naplánovaných príspevkov na kanál, preto sa fronta dopĺňa sama: pri spustení panela a potom každých 6 hodín, tlačidlom **Doplniť frontu teraz** v karte **Buffer**, alebo denne cez `buffer.bat` / `buffer.sh` (Plánovač úloh vo Windows, cron na Macu/Linuxe). Čo je v Bufferi, panel označí „zverejní sa samo“ a `PLAN.md` to už neuvádza. Záznam je v `<zložka>/.buffer.json`.
 

@@ -186,7 +186,7 @@ class TikTokInboxTest(unittest.TestCase):
                 ts.posli(FakeUpload(), mp4, env)
             env["TIKTOK_SCOPES"] += ",video.upload"
             orig = pub.tiktok_access_token
-            pub.tiktok_access_token = lambda rq, k, s, r, e: "acc"
+            pub.tiktok_access_token = lambda rq, k, s, r, e, *a: "acc"
             try:
                 self.assertEqual(ts.posli(FakeUpload(), mp4, env), "v_inbox_1")
                 with self.assertRaisesRegex(RuntimeError, "už v schránke"):
@@ -296,7 +296,7 @@ class TikTokTest(unittest.TestCase):
             old = {k: os.environ.get(k) for k in keys}
             orig = (pub.tiktok_access_token, pub.tiktok_posts)
             os.environ.update(keys)
-            pub.tiktok_access_token = lambda rq, k, s, r, env: "acc"
+            pub.tiktok_access_token = lambda rq, k, s, r, env, *a: "acc"
             pub.tiktok_posts = lambda rq, tok, real=orig[1]: real(FakeTikTok(), tok)
             try:
                 lavide.cmd_metrics_free(cfg)
@@ -314,6 +314,42 @@ class TikTokTest(unittest.TestCase):
             r = lavide.read_log(cfg)[0]
             self.assertEqual((r["stav"], r["postiz_post_id"]), ("publikovane", "7300000000000000002"))
 
+
+    def test_metrics_from_all_tiktok_accounts(self):
+        with tempfile.TemporaryDirectory() as t:
+            t = Path(t)
+            cfg = {"_dir": t, "paths": {"log_csv": "strategy/videa-log.csv", "metrics_csv": "strategy/metriky.csv"},
+                   "publish": {"mode": "manual", "platforms": ["tiktok"],
+                               "buffer": {"ucty": [{"nazov": "tt-noc", "siet": "tiktok"}, {"nazov": "tt-hudba", "siet": "tiktok"}]}}}
+            (t / "strategy").mkdir()
+            lavide.write_log(cfg, [
+                {"video_id": "v1", "platforma": "tiktok", "datum": "2026-01-10T22:30:00+01:00", "popis": "nočný vlak domov #lavide", "stav": "rucne"},
+                {"video_id": "v2", "platforma": "tiktok", "datum": "2026-01-11T12:30:00+01:00", "popis": "skúška v pivnici, bicie #lavide", "stav": "rucne"}])
+            T = dt.timezone(dt.timedelta(hours=1))
+            per = {"r-noc": [{"id": "a1", "time": dt.datetime(2026, 1, 10, 22, 31, tzinfo=T), "text": "nočný vlak domov #lavide",
+                              "url": "u1", "metrics": {"views": 100}}],
+                   "r-hudba": [{"id": "b1", "time": dt.datetime(2026, 1, 11, 12, 31, tzinfo=T), "text": "skúška v pivnici, bicie #lavide",
+                                "url": "u2", "metrics": {"views": 200}}]}
+            keys = {"TIKTOK_CLIENT_KEY": "ck", "TIKTOK_CLIENT_SECRET": "cs",
+                    "TIKTOK_REFRESH_TOKEN_TT_NOC": "r-noc", "TIKTOK_REFRESH_TOKEN_TT_HUDBA": "r-hudba"}
+            old = {k: os.environ.get(k) for k in [*keys, "TIKTOK_REFRESH_TOKEN"]}
+            orig = (pub.tiktok_access_token, pub.tiktok_posts)
+            os.environ.pop("TIKTOK_REFRESH_TOKEN", None)
+            os.environ.update(keys)
+            pub.tiktok_access_token = lambda rq, k, s, r, env, *a: r
+            pub.tiktok_posts = lambda rq, tok, *a, **kw: per[tok]
+            try:
+                lavide.cmd_metrics_free(cfg)
+            finally:
+                pub.tiktok_access_token, pub.tiktok_posts = orig
+                for k, v in old.items():
+                    if v is None:
+                        os.environ.pop(k, None)
+                    else:
+                        os.environ[k] = v
+            with open(t / "strategy" / "metriky.csv", encoding="utf-8") as fh:
+                got = {(r["video_id"], r["metrika"]): r["hodnota"] for r in csv.DictReader(fh)}
+            self.assertEqual(got, {("v1", "views"): "100", ("v2", "views"): "200"})
 
 if __name__ == "__main__":
     unittest.main()

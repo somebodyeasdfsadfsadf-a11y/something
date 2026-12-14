@@ -95,7 +95,8 @@ def tiktok_upload_ok(env: dict | None = None) -> bool:
 def tiktok_connected(env: dict | None = None) -> bool:
     """TikTok Display API pripojené (tools/tiktok_login.py): views, likes, comments, shares sa sťahujú samy."""
     env = env if env is not None else read_env() | {k: v for k, v in os.environ.items() if k.startswith("TIKTOK_")}
-    return all(env.get(f"TIKTOK_{k}") for k in ("CLIENT_KEY", "CLIENT_SECRET", "REFRESH_TOKEN"))
+    return bool(env.get("TIKTOK_CLIENT_KEY") and env.get("TIKTOK_CLIENT_SECRET")
+                and any(v for k, v in env.items() if k.startswith("TIKTOK_REFRESH_TOKEN")))
 
 
 def set_env(key: str, value: str, f: Path | None = None) -> None:
@@ -353,6 +354,111 @@ def rel_url(f: Path) -> str:
     return "/subor?p=" + str(f.resolve())
 
 
+# ------------------------------------------------------------------ sprievodca prvým nastavením
+
+CHECKS: dict[str, dict] = {}  # posledné overenie kľúčov v tomto behu panela {krok: {ok, text}}
+
+
+def tiktok_account_names(cfg: dict) -> list[str]:
+    ucty = ((cfg.get("publish") or {}).get("buffer") or {}).get("ucty") or []
+    return [str(u.get("nazov")) for u in ucty if u.get("siet") == "tiktok" and u.get("nazov")]
+
+
+def fill_buffer_channels(text: str, chans: list[dict]) -> tuple[str, int]:
+    """Doplní prázdne `kanal: ""` v publish.buffer.ucty menami kanálov z Buffera (v poradí, podľa siete).
+    Mená, ktoré už v configu sú, sa nepoužijú znova. Vráti (nový text, koľko doplnil)."""
+    used = set(re.findall(r'^\s+kanal:\s*"([^"]+)"', text, re.M))
+    free = {}
+    for c in chans:
+        if c.get("name") not in used and c.get("id") not in used:
+            free.setdefault(c["service"], []).append(c.get("name") or c["id"])
+    lines, siet, n = text.split("\n"), "", 0
+    for i, line in enumerate(lines):
+        m = re.match(r"^\s+(?:-\s+)?siet:\s*(\w+)", line)
+        if re.match(r"^\s+-\s", line):
+            siet = ""
+        if m:
+            siet = m.group(1)
+        m2 = re.match(r'^(\s+kanal:\s*)""(.*)$', line)
+        if m2 and siet and free.get(siet):
+            lines[i] = f'{m2.group(1)}"{free[siet].pop(0)}"{m2.group(2)}'
+            n += 1
+    return "\n".join(lines), n
+
+
+def setup_status(cfg: dict) -> dict:
+    """Kroky prvého nastavenia: čo je hotové a čo ostáva (len veci, ktoré musí urobiť človek)."""
+    env = read_env() | {k: v for k, v in os.environ.items() if v}
+    names = tiktok_account_names(cfg)
+    bc = buffer_cfg(cfg)
+    tt = [{"ucet": n, "pripojeny": bool(env.get(_tt_key(n))), "overenie": CHECKS.get(f"tiktok:{n}")} for n in names]
+    kroky = [
+        {"id": "pexels", "hotovo": bool(env.get("PEXELS_API_KEY") or env.get("PIXABAY_API_KEY")), "overenie": CHECKS.get("pexels")},
+        {"id": "buffer", "hotovo": not bc["enabled"] or bool(env.get("BUFFER_API_KEY")) and (CHECKS.get("buffer") or {}).get("ok", True),
+         "kluc": bool(env.get("BUFFER_API_KEY")), "overenie": CHECKS.get("buffer"), "zapnuty": bc["enabled"]},
+        {"id": "tiktok_app", "hotovo": bool(env.get("TIKTOK_CLIENT_KEY") and env.get("TIKTOK_CLIENT_SECRET"))},
+        {"id": "tiktok_ucty", "hotovo": bool(tt) and all(x["pripojeny"] for x in tt), "ucty": tt},
+        {"id": "zlozka", "hotovo": (cfg.get("publish") or {}).get("folder") not in (None, "", "output/na-publikovanie"),
+         "nepovinne": True, "zlozka": str(publish_folder(cfg))},
+        {"id": "skuska", "hotovo": (CHECKS.get("skuska") or {}).get("ok", False), "overenie": CHECKS.get("skuska")},
+    ]
+    zostava = [k["id"] for k in kroky if not k["hotovo"] and not k.get("nepovinne") and k["id"] != "skuska"]
+    return {"kroky": kroky, "zostava": zostava, "ucty": names}
+
+
+def _tt_key(ucet: str) -> str:
+    import publikovanie as pub
+    return pub.tiktok_env_key(ucet)
+
+
+def setup_save(cfg: dict, krok: str, body: dict) -> dict:
+    """Uloží kľúč a hneď ho overí. Vráti {ok, text}."""
+    sys.path.insert(0, str(ROOT / "tools"))
+    import requests
+    import overenie
+
+    if krok == "pexels":
+        val = str(body.get("hodnota") or "").strip()
+        o, t = overenie.pexels(requests, val)
+        if o:
+            set_env("PEXELS_API_KEY", val)
+            dennik.zapis("nastavenie", "Kľúč Pexels uložený", "", "info")
+    elif krok == "buffer":
+        val = str(body.get("hodnota") or "").strip() or buffer_key()
+        o, t, chans = overenie.buffer(requests, val, buffer_cfg(cfg)["ucty"])
+        if chans or o:
+            set_env("BUFFER_API_KEY", val)
+        if chans:
+            txt, n = fill_buffer_channels(CONFIG.read_text(encoding="utf-8"), chans)
+            if n:
+                CONFIG.write_text(txt, encoding="utf-8")
+                o, t, _ = overenie.buffer(requests, val, buffer_cfg(load_cfg())["ucty"])
+                t += f" (doplnil som {n} účtov podľa Buffera, poradie: {', '.join(c.get('name', '') for c in chans)})"
+        if o:
+            dennik.zapis("nastavenie", "Buffer pripojený", t, "info")
+    elif krok == "tiktok_app":
+        for k, env_key in (("kluc", "TIKTOK_CLIENT_KEY"), ("tajne", "TIKTOK_CLIENT_SECRET")):
+            if str(body.get(k) or "").strip():
+                set_env(env_key, str(body[k]))
+        env = read_env()
+        o = bool(env.get("TIKTOK_CLIENT_KEY") and env.get("TIKTOK_CLIENT_SECRET"))
+        t = "uložené, teraz pripoj účty" if o else "vlož Client key aj Client secret"
+    elif krok == "tiktok_over":
+        res = overenie.tiktok(requests, read_env() | dict(os.environ), tiktok_account_names(cfg))
+        for n, oo, tt in res:
+            CHECKS[f"tiktok:{n}"] = {"ok": oo, "text": tt}
+        o = bool(res) and all(x[1] for x in res)
+        t = " · ".join(f"{n}: {tt}" for n, _, tt in res)
+    elif krok == "zlozka":
+        val = str(body.get("hodnota") or "").strip().replace("\\", "/")
+        CONFIG.write_text(set_config_value(CONFIG.read_text(encoding="utf-8"), "publish", "folder", val), encoding="utf-8")
+        o, t = True, "zložka uložená"
+    else:
+        raise ValueError(krok)
+    CHECKS[krok] = {"ok": o, "text": t}
+    return {"ok": o, "text": t}
+
+
 # ------------------------------------------------------------------ zložka na mobil
 
 
@@ -541,10 +647,12 @@ def computed_asks(cfg: dict) -> list[dict]:
         asks.append({"id": "_kniznice", "otazka": "Doinštalovať knižnice Pythonu",
                      "preco": "Panel ich potrebuje na výrobu videí a sťahovanie metrík. Stačí kliknúť, trvá pár minút.",
                      "typ": "akcia", "akcia": "kniznice"})
-    if not (env.get("PEXELS_API_KEY") or env.get("PIXABAY_API_KEY")):
-        asks.append({"id": "_pexels", "otazka": "Vlož kľúč Pexels (zadarmo na pexels.com/api)",
-                     "preco": "Bez neho panel nevie hľadať nové zábery na internete. Tvoje vlastné zábery fungujú aj bez neho.",
-                     "typ": "text", "ciel": "pexels", "nepovinne": True})
+    st = setup_status(cfg)
+    if st["zostava"]:
+        n = len(st["zostava"])
+        asks.append({"id": "_nastavenie", "otazka": f"Dokonči prvé nastavenie ({n} {'krok' if n == 1 else 'kroky' if n < 5 else 'krokov'}: účty a kľúče)",
+                     "preco": "Jedna obrazovka, krok po kroku, s odkazmi. Každý kľúč sa hneď overí. Potom ide všetko samo.",
+                     "typ": "karta", "karta": "nastavenie"})
     ws = cfg.get("weekly_song") or ""
     for s in songs():
         if s["id"] == ws and not s["audio"]:
@@ -590,15 +698,6 @@ def computed_asks(cfg: dict) -> list[dict]:
         asks.append({"id": "_metriky", "otazka": f"Doplň čísla pre {len(empty)} zverejnených videí (TikTok Studio)",
                      "preco": "Model sa učí len z čísel. Stačí vložiť text zo štatistík alebo screenshot.",
                      "typ": "karta", "karta": "metriky"})
-    if buffer_cfg(cfg)["enabled"] and not env.get("BUFFER_API_KEY"):
-        asks.append({"id": "_buffer", "otazka": "Vlož kľúč Buffer API (zadarmo: publish.buffer.com/settings/api)",
-                     "preco": "S ním sa videá na TikTok, Instagram aj YouTube zverejnia samé, bez mobilu. Najprv v Bufferi "
-                              "pripoj tieto 3 účty (Instagram musí byť profesionálny účet). Bez kľúča zverejňuješ z mobilu.",
-                     "typ": "text", "ciel": "buffer"})
-    if (cfg.get("publish") or {}).get("folder") in (None, "", "output/na-publikovanie"):
-        asks.append({"id": "_zlozka", "otazka": "Kam dávať videá na mobil? Vlož cestu k zložke Google Drive / OneDrive",
-                     "preco": "Keď je zložka synchronizovaná, videá máš hneď v mobile. Napr. C:/Users/ty/Google Drive/LaVide",
-                     "typ": "text", "ciel": "folder", "nepovinne": True})
     return asks
 
 
@@ -660,6 +759,11 @@ def job_steps(akcia: str, piesen: str = "") -> tuple[str, list[tuple]]:
         ] + git_push_steps("Ovládací panel: metriky")
     if akcia == "tiktok":
         extra = ["--nahravanie"] if piesen == "nahravanie" else []
+        if piesen.startswith("ucet:"):
+            u = piesen[5:]
+            if u not in tiktok_account_names(load_cfg()):
+                raise ValueError("neznámy účet")
+            extra = ["--ucet", u]
         return "Pripojenie TikToku", [("Prihlásenie do TikToku v prehliadači", py("tools/tiktok_login.py", *extra), False)]
     if akcia == "schranka":
         cfg = load_cfg()
@@ -667,6 +771,8 @@ def job_steps(akcia: str, piesen: str = "") -> tuple[str, list[tuple]]:
             raise ValueError("neznáme video")
         return "Do TikTok schránky", [("Posielam koncept do TikTok schránky",
                                        py("tools/tiktok_schranka.py", str(publish_folder(cfg) / piesen)), False)]
+    if akcia == "skuska":
+        return "Skúšobný beh", [("Kontrolujem celý reťazec (nič sa nezverejní)", py("tools/skuska.py"), False)]
     if akcia == "buffer":
         return "Buffer", [("Dopĺňam frontu Buffera", py("tools/buffer_fronta.py"), False)]
     if akcia == "ffmpeg":
@@ -687,7 +793,7 @@ def friendly(lines: list[str]) -> str:
     return "Niečo sa nepodarilo. Podrobnosti sú nižšie, pošli ich Claude v projekte."
 
 
-JOB_TYP = {"zabery": "zabery", "tyzden": "davka", "zverejni": "zverejnenie", "metriky": "metriky", "tiktok": "nastavenie", "schranka": "zverejnenie", "buffer": "zverejnenie",
+JOB_TYP = {"zabery": "zabery", "tyzden": "davka", "zverejni": "zverejnenie", "metriky": "metriky", "tiktok": "nastavenie", "schranka": "zverejnenie", "buffer": "zverejnenie", "skuska": "nastavenie",
            "ffmpeg": "nastavenie", "kniznice": "nastavenie", "git": "projekt"}
 KEY_LINE = re.compile(r"TikTok|->|dávka|fáza|spárovaných|ručné metriky|schválenie|Katalóg|katalóg záberov|^\s*!|zlyhal|Error|chyba", re.I)
 
@@ -727,6 +833,9 @@ def _run(nazov: str, steps: list[tuple], akcia: str = "") -> None:
         if pr.returncode and not optional:
             ok = False
             break
+    if akcia == "skuska":
+        CHECKS["skuska"] = {"ok": ok, "text": "Všetko pripravené." if ok else
+                            " · ".join(ln.strip()[2:] for ln in JOB["riadky"] if ln.strip().startswith("! "))[:600]}
     JOB.update(bezi=False, vysledok="ok" if ok else "chyba", pokrok=None,
                sprava="Hotovo." if ok else friendly(JOB["riadky"]))
     try:
@@ -832,6 +941,8 @@ def make_server(port: int = PORT):
                 elif u.path == "/api/videa":
                     s = q.get("piesen") or cfg.get("weekly_song") or ""
                     self._json({"piesen": s, "videa": videos_for_review(cfg, s)})
+                elif u.path == "/api/nastavenie":
+                    self._json(setup_status(cfg))
                 elif u.path == "/api/mobil":
                     self._json(mobile_items(cfg))
                 elif u.path == "/api/metriky":
@@ -915,6 +1026,21 @@ def make_server(port: int = PORT):
                     return self._json({"ok": False, "sprava": "Najprv pripoj TikTok so zaškrtnutým „aj do schránky“ (Model → Nastavenia)."})
                 try:
                     ok, msg = start_job("schranka", str(body.get("kluc", "")))
+                except ValueError as e:
+                    return self._json({"ok": False, "sprava": str(e)}, 400)
+                self._json({"ok": ok, "sprava": msg})
+            elif path == "/api/nastavenie":
+                try:
+                    self._json(setup_save(cfg, str(body.get("krok", "")), body))
+                except ValueError:
+                    self._json({"chyba": "neznámy krok"}, 400)
+            elif path == "/api/nastavenie/tiktok":
+                u = str(body.get("ucet", ""))
+                env = read_env()
+                if not (env.get("TIKTOK_CLIENT_KEY") and env.get("TIKTOK_CLIENT_SECRET")):
+                    return self._json({"ok": False, "sprava": "Najprv vlož Client key a Client secret (krok 3)."})
+                try:
+                    ok, msg = start_job("tiktok", f"ucet:{u}")
                 except ValueError as e:
                     return self._json({"ok": False, "sprava": str(e)}, 400)
                 self._json({"ok": ok, "sprava": msg})
@@ -1074,15 +1200,47 @@ textarea{width:100%}.grid{display:grid;grid-template-columns:repeat(auto-fill,mi
 iframe{width:100%;height:88vh;border:0;border-radius:12px;background:#111}table{width:100%;border-collapse:collapse;font-size:13px}
 td,th{padding:6px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}td input{width:70px}
 #job{position:fixed;right:14px;bottom:14px;width:340px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px;display:none;z-index:9}
-.ask{border-left:4px solid var(--ac)}.ask.opt{border-left-color:#555}h2{margin:4px 0 12px;font-size:20px}ul{margin:6px 0;padding-left:20px}
+.ask{border-left:4px solid var(--ac)}.ask.opt{border-left-color:#555}h2{margin:4px 0 12px;font-size:20px}a{color:#5dade2}ul{margin:6px 0;padding-left:20px}
 </style>
 <nav><b>LaVide</b>
+<button data-t="nastavenie">Nastavenie<span id="ns" class="badge" hidden></span></button>
 <button data-t="dotazy">Čo potrebujem od teba<span id="nd" class="badge" hidden></span></button>
 <button data-t="zabery">Zábery</button><button data-t="tyzden">Týždenná dávka</button>
 <button data-t="videa">Videá</button><button data-t="mobil">Na mobil</button><button data-t="buffer">Buffer</button>
 <button data-t="metriky">Metriky</button><button data-t="model">Model</button><button data-t="dennik">Denník a postup</button>
 <span style="flex:1"></span><button class="btn" id="off">Vypnúť panel</button></nav>
 <main>
+<section id="nastavenie"><h2>Prvé nastavenie</h2>
+<p class="mut">Len účty a kľúče, raz. Každý kľúč sa po vložení hneď overí. Keď sú všetky kroky ✓, ide všetko samo: týždenná dávka, Buffer aj metriky zo všetkých TikTok účtov.</p>
+<div class="card" id="k-pexels"><h3>1. Kľúč Pexels (zábery) <span class="st"></span></h3>
+<ol><li>Otvor <a href="https://www.pexels.com/api/" target="_blank">pexels.com/api</a>, prihlás sa (zadarmo) a klikni <b>Your API Key</b>.</li><li>Skopíruj kľúč a vlož ho sem.</li></ol>
+<div class="row"><input type="text" id="v-pexels" placeholder="kľúč Pexels" style="flex:1"><button class="btn yes" onclick="setS('pexels',{hodnota:$('v-pexels').value})">Uložiť a overiť</button></div><div class="mut ov"></div></div>
+
+<div class="card" id="k-buffer"><h3>2. Buffer (zverejňovanie) <span class="st"></span></h3>
+<ol><li>Založ si účet na <a href="https://buffer.com/" target="_blank">buffer.com</a> (plán Free).</li>
+<li>Na <a href="https://publish.buffer.com/" target="_blank">publish.buffer.com</a> → <b>Channels / Connect channel</b> → TikTok. Pripoj postupne všetky 3 TikTok účty (pred každým sa na tiktok.com odhlás a prihlás ďalším účtom).</li>
+<li>Na <a href="https://publish.buffer.com/settings/api" target="_blank">publish.buffer.com/settings/api</a> vytvor API kľúč a vlož ho sem. Účty sa priradia samé v poradí, v akom sú v Bufferi.</li></ol>
+<div class="row"><input type="text" id="v-buffer" placeholder="Buffer API kľúč (prázdne = len znova overiť)" style="flex:1"><button class="btn yes" onclick="setS('buffer',{hodnota:$('v-buffer').value})">Uložiť a overiť</button></div><div class="mut ov"></div><div class="mut" id="bmap"></div></div>
+
+<div class="card" id="k-tiktok_app"><h3>3. TikTok aplikácia (metriky) <span class="st"></span></h3>
+<ol><li><a href="https://developers.tiktok.com/" target="_blank">developers.tiktok.com</a> → prihlás sa → <b>Manage apps → Connect an app</b>, typ <b>Desktop</b>. Hore prepni na <b>Sandbox</b> (bez schvaľovania).</li>
+<li><b>Add products</b>: <b>Login Kit</b> (Desktop, Redirect URI <code>http://127.0.0.1:3455/callback/</code>) a <b>Display API</b>. Scopes: <code>user.info.basic</code>, <code>video.list</code>.</li>
+<li><b>Sandbox settings → Target users → Add account</b>: pridaj všetky 3 TikTok účty (max. 10, môže to trvať do hodiny).</li>
+<li>Skopíruj <b>Client key</b> a <b>Client secret</b> sem.</li></ol>
+<div class="row"><input type="text" id="v-ttk" placeholder="Client key"><input type="text" id="v-tts" placeholder="Client secret"><button class="btn yes" onclick="setS('tiktok_app',{kluc:$('v-ttk').value,tajne:$('v-tts').value})">Uložiť</button></div><div class="mut ov"></div></div>
+
+<div class="card" id="k-tiktok_ucty"><h3>4. Pripojiť TikTok účty k metrikám <span class="st"></span></h3>
+<p class="mut">Klikni pri účte, otvorí sa prehliadač: prihlás sa <b>tým</b> účtom a povoľ prístup. Pred ďalším účtom sa na tiktok.com odhlás.</p>
+<div id="ttucty"></div><div class="row"><button class="btn" onclick="setS('tiktok_over',{})">Overiť všetky</button></div><div class="mut ov"></div></div>
+
+<div class="card" id="k-zlozka"><h3>5. Zložka na mobil (nepovinné) <span class="st"></span></h3>
+<p class="mut">Záloha, keby Buffer niečo odmietol. Cesta k zložke Google Drive / OneDrive, napr. C:/Users/ty/Google Drive/LaVide.</p>
+<div class="row"><input type="text" id="v-zlozka" style="flex:1"><button class="btn" onclick="setS('zlozka',{hodnota:$('v-zlozka').value})">Uložiť</button></div><div class="mut ov"></div></div>
+
+<div class="card" id="k-skuska"><h3>6. Skúšobný beh <span class="st"></span></h3>
+<p class="mut">Prejde celý reťazec bez zverejnenia: knižnice, pieseň, zábery, kľúče, Buffer (čo by sa naplánovalo), metriky z každého účtu.</p>
+<button class="big" onclick="run('skuska')">Spustiť skúšobný beh</button><div class="mut ov"></div></div></section>
+
 <section id="dotazy"><h2>Čo potrebujem od teba</h2>
 <p class="mut">Sem píše model, skripty aj projekt v Claude, keď niečo potrebujú. Nič nie je naliehavé, vráť sa, keď budeš chcieť. Sivé sú nepovinné.</p>
 <div id="asks"></div></section>
@@ -1152,7 +1310,7 @@ document.querySelectorAll('nav button[data-t]').forEach(b=>b.onclick=()=>tab(b.d
 function tab(t){curTab=t;document.querySelectorAll('nav button[data-t]').forEach(b=>b.classList.toggle('on',b.dataset.t===t));
  document.querySelectorAll('section').forEach(s=>s.classList.toggle('on',s.id===t));
  if(t==='zabery'&&$('zf').src.endsWith('blank'))$('zf').src='/zabery';if(t==='zabery')$('zf').contentWindow.focus();
- ({dotazy:loadAsks,videa:loadVids,mobil:loadMob,buffer:loadBuf,metriky:loadMet,model:loadOv,tyzden:loadOv,dennik:loadDen})[t]?.()}
+ ({nastavenie:loadSet,dotazy:loadAsks,videa:loadVids,mobil:loadMob,buffer:loadBuf,metriky:loadMet,model:loadOv,tyzden:loadOv,dennik:loadDen})[t]?.()}
 $('off').onclick=async()=>{if(!confirm('Vypnúť panel?'))return;await post('/api/vypni');document.body.innerHTML='<p style="padding:40px">Panel je vypnutý. Znova ho spustíš dvojklikom na gui.bat.</p>'};
 async function run(a,extra){const j=await post('/api/spusti',Object.assign({akcia:a},extra||{}));if(!j.ok)alert(j.sprava);poll()}
 async function poll(){const j=await get('/api/uloha');if(!j.id)return;$('job').style.display='block';$('jn').textContent=j.nazov+(j.bezi?' …':'');
@@ -1220,6 +1378,17 @@ async function loadBuf(){const j=await get('/api/mobil');const b=j.buffer;
   return `<div class="card row" style="align-items:flex-start"><video src="${esc(x.subor)}" controls preload="metadata" style="width:150px;aspect-ratio:9/16;background:#000;border-radius:8px"></video>
   <div style="flex:1"><b>${esc(x.den)} ${esc(x.cas)}</b> · ${st}${t}</div></div>`}).join('');window.MOB=j.polozky}
 async function bfRun(){const j=await post('/api/buffer');if(!j.ok)alert(j.sprava);else poll()}
+async function loadSet(){const j=await get('/api/nastavenie');
+ j.kroky.forEach(k=>{const c=$('k-'+k.id);if(!c)return;c.querySelector('.st').innerHTML=k.hotovo?'<span style="color:var(--ok)">✓</span>':(k.nepovinne?'<span class="mut">nepovinné</span>':'<span class="mut">čaká</span>');
+  if(k.overenie)c.querySelector('.ov').innerHTML=`<span style="color:${k.overenie.ok?'var(--ok)':'#e74c3c'}">${esc(k.overenie.text)}</span>`;
+  if(k.id==='zlozka'&&!$('v-zlozka').value)$('v-zlozka').placeholder=k.zlozka;
+  if(k.id==='tiktok_ucty')$('ttucty').innerHTML=k.ucty.map(u=>`<div class="row"><b style="min-width:110px">${esc(u.ucet)}</b>${u.pripojeny?'<span style="color:var(--ok)">pripojený ✓</span>':'<span class="mut">nepripojený</span>'}
+   <button class="btn" onclick="ttAcc('${esc(u.ucet)}')">${u.pripojeny?'Pripojiť znova':'Pripojiť'}</button>${u.overenie?` <span class="mut">${esc(u.overenie.text)}</span>`:''}</div>`).join('')||'<p class="mut">V config.yaml nie sú TikTok účty (publish.buffer.ucty).</p>';});
+ $('ns').hidden=!j.zostava.length;$('ns').textContent=j.zostava.length}
+async function setS(k,b){const c=$('k-'+(k==='tiktok_over'?'tiktok_ucty':k));c.querySelector('.ov').textContent='overujem …';
+ const j=await post('/api/nastavenie',Object.assign({krok:k},b));c.querySelectorAll('input').forEach(i=>i.value='');
+ c.querySelector('.ov').innerHTML=`<span style="color:${j.ok?'var(--ok)':'#e74c3c'}">${esc(j.text||j.chyba)}</span>`;setTimeout(loadSet,300);refreshBadge()}
+async function ttAcc(u){const j=await post('/api/nastavenie/tiktok',{ucet:u});if(!j.ok)alert(j.sprava);poll()}
 async function inbox(i){const j=await post('/api/tiktok/schranka',{kluc:MOB[i].kluc});if(!j.ok)alert(j.sprava);else poll()}
 function cp(b,i,m){navigator.clipboard.writeText(Object.values(MOB[i].texty)[m]);b.textContent='Skopírované ✓'}
 async function loadMet(){const j=await get('/api/metriky');MROWS=j.riadky;
@@ -1240,7 +1409,7 @@ async function loadDen(){const j=await get('/api/dennik');const ic={ok:'✅',poz
  const f=$('dfil').value;const rows=j.zaznamy.filter(r=>!f||(f==='chyba'?r.vysledok==='chyba':r.typ===f));
  $('dtab').innerHTML=rows.map(r=>`<tr><td style="white-space:nowrap">${esc(r.cas.replace('T',' '))}</td><td>${ic[r.vysledok]||''}</td><td><b>${esc(r.udalost)}</b><div class="mut">${esc(r.detail)}</div></td></tr>`).join('')||'<tr><td class="mut">Zatiaľ prázdne.</td></tr>';
  $('dgit').innerHTML=j.zmeny.map(c=>`<tr><td style="white-space:nowrap">${esc(c.cas)}</td><td>${esc(c.text)}</td></tr>`).join('')||'<tr><td class="mut">Synchronizácia s projektom nie je zapnutá.</td></tr>'}
-tab('dotazy');loadOv();poll();
+get('/api/nastavenie').then(j=>tab(j.zostava.length?'nastavenie':'dotazy'));loadOv();poll();
 </script></html>"""
 
 
