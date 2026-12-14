@@ -23,12 +23,12 @@ tag_set,,N1_SKCZ,aktivne,,1,,štart
 tag_set,,N2_CZ,caka,N2_SK,0,,
 tag_set,,N1_ZANER,caka,N1_SKCZ,0,,
 styl_videa,,veta-vers,aktivne,,1,,štart
-styl_videa,,len-vers,aktivne,,1,,štart
-styl_videa,,karaoke-jemne,aktivne,,1,,štart
+styl_videa,,len-vers,caka,veta-vers,0,,vypnuté po výbere štýlov
+styl_videa,,karaoke-jemne,caka,veta-vers,0,,vypnuté po výbere štýlov
 styl_videa,,len-veta,caka,veta-vers,0,,
-styl_videa,,A-dennik,caka,veta-vers,0,,
-styl_videa,,B-vers,caka,len-vers,0,,
-styl_videa,,C-pribeh,caka,veta-vers,0,,
+styl_videa,,A-dennik,aktivne,,1,,vybraný 2026-12-14
+styl_videa,,B-vers,aktivne,,1,,vybraný 2026-12-14
+styl_videa,,C-pribeh,vyradene,,0,,vynechaný používateľom
 zaber,,archive,aktivne,,1,,štart
 zaber,,stock,aktivne,,1,,štart
 zaber,,vlastne,caka,,0,,

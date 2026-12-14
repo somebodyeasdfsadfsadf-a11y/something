@@ -13,7 +13,6 @@ Nezapisuje do strategy/videa-log.csv ani do batches.csv.
 from __future__ import annotations
 
 import argparse
-import re
 import subprocess
 import sys
 import tempfile
@@ -25,83 +24,18 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 import lavide  # noqa: E402  (zdieľaný render: zábery, vzhľad "phone", kódovanie)
 
+import rozlozenie  # noqa: E402  (rovnaké rozloženie textu ako v týždennej dávke)
+
 STYLY = ROOT / "styly"
-W, H = 1080, 1920
 
 
-def esc(t: str) -> str:
-    return re.sub(r"\s+", " ", lavide.EMOJI.sub("", lavide.ass_escape(t))).strip()
-
-
-def head(styles: list[str]) -> str:
-    return ("[Script Info]\nScriptType: v4.00+\nPlayResX: 1080\nPlayResY: 1920\nWrapStyle: 2\nScaledBorderAndShadow: yes\n\n"
-            "[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, "
-            "Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
-            + "\n".join(styles) + "\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n")
-
-
-def style_line(name, font, size, bold, outline, shadow, align, ml, mr, mv, primary="&H00FFFFFF", back="&H96000000"):
-    return (f"Style: {name},{font},{size},{primary},{primary},&H00000000,{back},{-1 if bold else 0},0,0,0,100,100,0,0,1,"
-            f"{outline},{shadow},{align},{ml},{mr},{mv},1")
-
-
-def ass_dennik(s: dict, u: dict, dur: float, font: str) -> str:
-    """A: malý čas/deň + jedna veta, vľavo hore, tenké písmo, od prvej snímky."""
-    tx = s["text"]
-    x, y = tx.get("x", 110), tx.get("y", 360)
-    a = tx.get("stamp_alpha", "60")
-    st = [style_line("Stamp", font, tx.get("stamp_size", 38), False, 2, 1, 7, x, 190, y, primary=f"&H{a}E6E6E6"),
-          style_line("Note", font, tx.get("size", 58), tx.get("bold", False), 3, 2, 7, x, 190, y + int(tx.get("stamp_size", 38) * 1.5))]
-    t0 = lavide.ass_time(tx.get("appear_s", 0.0))
-    ev = []
-    if u.get("stamp"):
-        ev.append(f"Dialogue: 1,{t0},{lavide.ass_time(dur)},Stamp,,0,0,0,,{esc(u['stamp'])}")
-    ev.append(f"Dialogue: 2,{t0},{lavide.ass_time(dur)},Note,,0,0,0,,"
-              f"{lavide.wrap(esc(u['text']).lower(), tx.get('chars_per_line', 26))}")
-    return head(st) + "\n".join(ev) + "\n"
-
-
-def ass_vers(s: dict, u: dict, dur: float, font: str) -> str:
-    """B: len verš v strede, riadky sa pomaly objavujú po sebe a ostanú. Bez obrysu, mäkký tieň."""
-    tx = s["text"]
-    size, chars = tx.get("size", 54), tx.get("chars_per_line", 28)
-    lines = []
-    for part in [p.strip() for p in u["vers"].split("/") if p.strip()]:
-        lines += lavide.wrap(esc(part), chars).split(r"\N")
-    lh = int(size * 1.45)
-    top = tx.get("y_center", 900) - lh * len(lines) // 2
-    st = [style_line("Calm", font, size, tx.get("bold", False), 0, 3, 8, 130, 190, 0, back="&H64000000")]
-    fade = int(tx.get("fade_ms", 900))
-    ev = []
-    for i, line in enumerate(lines):
-        t = tx.get("first_s", 1.0) + i * tx.get("next_s", 2.2)
-        ev.append(f"Dialogue: 1,{lavide.ass_time(t)},{lavide.ass_time(dur)},Calm,,0,0,0,,"
-                  f"{{\\an8\\pos(540,{top + i * lh})\\fad({fade},400)}}{line}")
-    return head(st) + "\n".join(ev) + "\n"
-
-
-def ass_pribeh(s: dict, u: dict, dur: float, font: str) -> str:
-    """C: 2 vety príbehu hore (vymenia sa), potom verš dole, ktorý to uzavrie."""
-    tx = s["text"]
-    beats = tx.get("beat_s", [0.0, 3.2, 6.6])
-    chars, fade = tx.get("chars_per_line", 26), int(tx.get("fade_ms", 220))
-    st = [style_line("Story", font, tx.get("size", 62), tx.get("bold", True), 4, 3, 8, 130, 190, tx.get("top_y", 360)),
-          style_line("Verse", font, tx.get("verse_size", 52), False, 3, 2, 2, 130, 190, H - tx.get("verse_bottom_y", 1350))]
-    ev = []
-    kroky = [k for k in u.get("kroky", []) if k.strip()]
-    for i, k in enumerate(kroky):
-        t0 = beats[i] if i < len(beats) else beats[-1]
-        t1 = beats[i + 1] if i + 1 < len(kroky) and i + 1 < len(beats) else dur
-        ev.append(f"Dialogue: 2,{lavide.ass_time(t0)},{lavide.ass_time(t1)},Story,,0,0,0,,"
-                  f"{{\\fad({0 if i == 0 else fade},{fade})}}{lavide.wrap(esc(k).lower(), chars)}")
-    if u.get("vers"):
-        tv = beats[len(kroky)] if len(kroky) < len(beats) else beats[-1]
-        verse = r"\N".join(lavide.wrap(esc(x), chars + 4) for x in u["vers"].split("/") if x.strip())
-        ev.append(f"Dialogue: 1,{lavide.ass_time(tv)},{lavide.ass_time(dur)},Verse,,0,0,0,,{{\\fad(400,300)}}{verse}")
-    return head(st) + "\n".join(ev) + "\n"
-
-
-BUILDERS = {"A": ass_dennik, "B": ass_vers, "C": ass_pribeh}
+def ass_for(letter: str, s: dict, u: dict, dur: float, font: str) -> str:
+    tx = s.get("text", {})
+    if letter == "A":
+        return rozlozenie.dennik(u.get("text", ""), u.get("stamp", ""), dur, font, tx)
+    if letter == "B":
+        return rozlozenie.vers(u.get("vers", ""), dur, font, tx)
+    return rozlozenie.pribeh(u.get("kroky", []), u.get("vers", ""), dur, font, tx)
 
 
 def load_styles(only: str | None) -> list[tuple[str, Path, dict]]:
@@ -145,7 +79,7 @@ def cmd_ukazky(args) -> None:
             for i, u in enumerate(ukazky, 1):
                 named = [c for c in clips if u.get("zaber") and c.name == u["zaber"]]
                 clip = named[0] if named else clips[(n + i) % len(clips)]
-                ass_text = BUILDERS[letter](s, u, dur, font)
+                ass_text = ass_for(letter, s, u, dur, font)
                 v = {"start": 0.0, "end": dur, "title": "", "overlay": "", "clip": str(clip), "zdroj": "",
                      "video_id": f"{letter}{i}-{clip.stem}",
                      "style": {"name": f.stem, "look": s.get("look", ""), "dim": s.get("dim", 0.25),

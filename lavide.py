@@ -446,6 +446,11 @@ def build_ass(al: dict, hook: dict, overlay: str, title: str, cfg: dict, style: 
     bottom = one verse (1-2 lines) at once with a fade, band y ~1000-1350 px, ~75 % width;
     white text with outline and shadow, no karaoke, no colour, no emoji, no song title.
     Safe-zone pixels are unofficial: check with one private upload."""
+    if style.get("layout"):  # vybrané štýly A Denník / B Verš (styly/*.yaml, rozlozenie.py)
+        import rozlozenie
+        out = rozlozenie.build(al, hook, overlay, cfg, style)
+        if out is not None:
+            return out
     rc = cfg.get("render", {})
     tx = rc.get("text", {})
     font = rc.get("font", "Inter")
