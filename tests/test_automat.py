@@ -1,0 +1,78 @@
+import datetime as dt
+import os
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import automat  # noqa: E402
+
+T0 = dt.datetime(2027, 1, 10, 12, 0)
+
+
+class FakeGui:
+    def __init__(self, ws="spaky"):
+        self.ws = ws
+
+    def load_cfg(self):
+        return {"weekly_song": self.ws}
+
+    def job_steps(self, akcia, piesen=""):
+        return akcia, [(f"{akcia} {piesen}".strip(), ["x"], False)]
+
+
+class AutomatTest(unittest.TestCase):
+    def setUp(self):
+        self.d = Path(tempfile.mkdtemp())
+        self.stav, self.lock = self.d / "s.json", self.d / "a.lock"
+
+    def test_due_after_interval(self):
+        st = {"metriky": {"posledny_ok": (T0 - dt.timedelta(hours=25)).isoformat()}}
+        self.assertTrue(automat.na_rade("metriky", st, T0))
+        st["metriky"]["posledny_ok"] = (T0 - dt.timedelta(hours=5)).isoformat()
+        self.assertFalse(automat.na_rade("metriky", st, T0))
+        self.assertTrue(automat.na_rade("metriky", {"metriky": {"posledny_ok": (T0 - dt.timedelta(hours=13)).isoformat()}}, T0, cast=0.5))
+
+    def test_never_enabled_is_not_due(self):
+        self.assertFalse(automat.na_rade("tyzden", {}, T0))  # dobehnutie nesmie hneď vyrobiť dávku
+        st = {"tyzden": {"zapnute": (T0 - dt.timedelta(days=8)).isoformat()}}
+        self.assertTrue(automat.na_rade("tyzden", st, T0))
+
+    def test_record(self):
+        automat.zaznamenaj("buffer", "ok", now=T0, f=self.stav)
+        st = automat.zaznamenaj("buffer", "chyba", "Buffer kľúč chýba", now=T0 + dt.timedelta(hours=6), f=self.stav)
+        self.assertEqual(st["buffer"]["vysledok"], "chyba")
+        self.assertEqual(st["buffer"]["posledny_ok"], T0.isoformat(timespec="minutes"))
+
+    def test_lock(self):
+        self.assertTrue(automat.zamkni("Metriky", self.lock))
+        self.assertFalse(automat.zamkni("Buffer", self.lock))
+        self.assertEqual(automat.zamok_drzi(self.lock), "Metriky")
+        old = time.time() - (automat.ZAMOK_MAX_H + 1) * 3600
+        os.utime(self.lock, (old, old))
+        self.assertTrue(automat.zamkni("Buffer", self.lock))  # spadnutý beh neblokuje navždy
+        automat.odomkni(self.lock)
+        self.assertEqual(automat.zamok_drzi(self.lock), "")
+
+    def test_steps(self):
+        _, st = automat.kroky("buffer", FakeGui())
+        self.assertEqual([s[0] for s in st], ["zverejni spaky", "buffer"])
+        self.assertTrue(st[0][2])  # príprava schválených je nepovinná
+        self.assertEqual(automat.kroky("tyzden", FakeGui())[1][0][0], "tyzden spaky")
+        self.assertEqual(len(automat.kroky("buffer", FakeGui(ws=""))[1]), 1)
+
+    def test_register_script(self):
+        s = automat.registruj_skript("buffer", Path("C:/x/pythonw.exe"))
+        self.assertIn("-StartWhenAvailable", s)
+        self.assertEqual(s.count("New-ScheduledTaskTrigger -Daily"), 4)
+        self.assertIn("spusti buffer", s)
+        self.assertIn("-LogonType Interactive", s)
+        w = automat.registruj_skript("tyzden", Path("C:/x/pythonw.exe"))
+        self.assertIn("-Weekly -DaysOfWeek Sunday -At '09:00'", w)
+        self.assertIn("-AtLogOn", automat.registruj_skript("dobehni", Path("C:/x/pythonw.exe")))
+
+
+if __name__ == "__main__":
+    unittest.main()
