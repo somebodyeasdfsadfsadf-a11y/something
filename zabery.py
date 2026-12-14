@@ -4,7 +4,8 @@
   python zabery.py                 # všetko naraz: import vlastných, sťahovanie kandidátov, otvorí hlasovanie v prehliadači
   python zabery.py hlasuj          # len hlasovanie (http://127.0.0.1:8765), klávesy: → / A = áno, ← / N = nie, U = späť
   python zabery.py import          # nareže videá z footage/vlastne/ na krátke klipy a otaguje ich
-  python zabery.py stiahni -n 40   # stiahne kandidátov z Pexels/Pixabay (oficiálne API, kľúče v .env)
+  python zabery.py stiahni -n 40   # stiahne kandidátov z Pixabay (hlavný zdroj) / Pexels (voliteľne) cez oficiálne API
+                                   # bez kľúčov: bezplatné archívy (Wikimedia Commons, len public domain / CC0)
   python zabery.py sync            # zaeviduje už stiahnuté zábery (footage/stock/zdroje.csv, footage/archive/LICENSES.csv)
   python zabery.py stav            # koľko čoho je, čo treba natočiť (zapíše footage/katalog/katalog.csv a CO-NATOCIT.md)
   python zabery.py vyber introvert -n 6   # ukážka, aké zábery by sa vybrali pre niku
@@ -545,7 +546,7 @@ def cmd_stiahni(con: sqlite3.Connection, n: int = 30, pause: float = 2.0, niches
     load_env()
     pex, pix = os.environ.get("PEXELS_API_KEY"), os.environ.get("PIXABAY_API_KEY")
     if not (pex or pix):
-        print("  (sťahovanie preskočené: v .env chýba PEXELS_API_KEY alebo PIXABAY_API_KEY, obe zadarmo)")
+        print("  (Pixabay/Pexels kľúč nie je, beriem len z bezplatných archívov; kľúč Pixabay je zadarmo a hneď na pixabay.com/api/docs)")
         return 0
     rng = random.Random(seed)
     have = {r["id"] for r in con.execute("SELECT id FROM klipy")}
@@ -555,10 +556,10 @@ def cmd_stiahni(con: sqlite3.Connection, n: int = 30, pause: float = 2.0, niches
             break
         found = []
         try:
-            if pex:
-                found += search_pexels(q, pex, 8)
-            if pix:
+            if pix:  # hlavný zdroj (kľúč sa vydáva hneď)
                 found += search_pixabay(q, pix, 8)
+            if pex:  # voliteľný (Pexels dočasne nevydáva nové kľúče)
+                found += search_pexels(q, pex, 8)
         except Exception as e:
             print(f"  ! hľadanie '{q}': {e}"); continue
         time.sleep(pause)
@@ -583,6 +584,24 @@ def cmd_stiahni(con: sqlite3.Connection, n: int = 30, pause: float = 2.0, niches
             time.sleep(pause)
     print(f"  -> {got} nových kandidátov na hlasovanie")
     return got
+
+
+def cmd_archivy(pridaj: int = 12, run=None) -> int:
+    """Dotiahne pár nových klipov z Wikimedia Commons (len public domain / CC0, bez kľúča) cez tools/archive_fetch.py.
+    Nezávislé od Pixabay/Pexels, takže zábery pribúdajú aj bez kľúča. Chyba archívu nič nezastaví. Vráti návratový kód."""
+    import subprocess
+    lic = ROOT / "footage" / "archive" / "LICENSES.csv"
+    have = 0
+    if lic.exists():
+        with open(lic, encoding="utf-8") as fh:
+            have = max(0, sum(1 for _ in fh) - 1)
+    cmd = [sys.executable, str(ROOT / "tools" / "archive_fetch.py"), "run", "--target", str(have + pridaj),
+           "--per-query", "15", "--pause", "4"]
+    try:
+        return (run or subprocess.call)(cmd, cwd=ROOT)
+    except OSError as e:
+        print(f"  ! archívy: {e}")
+        return 1
 
 
 # --------------------------------------------------------------------------- výber záberu pre video
@@ -1120,15 +1139,17 @@ def main() -> None:
                 print("  katalóg je prázdny"); break
             print(f"  {k + 1}. {r['id']:22s} {r['zdroj']:8s} hlas={r['hlas']} stock={r['stock_skore']} niky={r['niky']}")
     elif a.cmd == "priprav":
-        print("1/3 vlastné videá"); cmd_import(con)
-        print("2/3 už stiahnuté zábery"); cmd_sync(con)
-        print("3/3 noví kandidáti z internetu"); cmd_stiahni(con)
+        print("1/4 vlastné videá"); cmd_import(con)
+        print("2/4 bezplatné archívy (Wikimedia Commons, bez kľúča)"); cmd_archivy()
+        print("3/4 už stiahnuté zábery"); cmd_sync(con)
+        print("4/4 noví kandidáti z Pixabay/Pexels"); cmd_stiahni(con)
         print(cmd_stav(con))
     else:  # jeden príkaz na všetko
-        print("1/4 vlastné videá"); cmd_import(con)
-        print("2/4 už stiahnuté zábery"); cmd_sync(con)
-        print("3/4 noví kandidáti z internetu"); cmd_stiahni(con)
-        print("4/4 prehľad"); print(cmd_stav(con))
+        print("1/5 vlastné videá"); cmd_import(con)
+        print("2/5 bezplatné archívy (Wikimedia Commons, bez kľúča)"); cmd_archivy()
+        print("3/5 už stiahnuté zábery"); cmd_sync(con)
+        print("4/5 noví kandidáti z Pixabay/Pexels"); cmd_stiahni(con)
+        print("5/5 prehľad"); print(cmd_stav(con))
         if counts(con)["zostava"]:
             cmd_hlasuj()
 

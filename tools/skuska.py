@@ -2,7 +2,7 @@
 
     python tools/skuska.py
 
-Skontroluje knižnice, FFmpeg, pieseň a nahrávku, zábery, kľúč Pexels, Buffer (kľúč, kanály, čo by sa
+Skontroluje knižnice, FFmpeg, pieseň a nahrávku, zábery, kľúč Pixabay (Pexels voliteľne), Buffer (kľúč, kanály, čo by sa
 naplánovalo – nič nenahrá), TikTok metriky pre každý účet a zložku na zverejnenie. Nič nezverejní ani nezapíše.
 Na konci vypíše, čo ešte chýba. Návratový kód 1, ak niečo chýba.
 """
@@ -64,16 +64,21 @@ def main() -> int:
     else:
         ok(f"pieseň {ws} má text aj nahrávku")
 
-    print("3/7 zábery a Pexels")
+    print("3/7 zábery (Pixabay, archívy, Pexels voliteľne)")
     n_own = sum(1 for f in (ROOT / "footage" / "vlastne").rglob("*") if f.suffix.lower() in (".mp4", ".mov"))
-    print(f"  i vlastných záberov: {n_own}")
-    o, t = overenie.pexels(requests, env.get("PEXELS_API_KEY", ""))
+    lic = ROOT / "footage" / "archive" / "LICENSES.csv"
+    n_arch = max(0, len(lic.read_text(encoding="utf-8").splitlines()) - 1) if lic.exists() else 0
+    print(f"  i vlastných záberov: {n_own}, z archívov (Wikimedia Commons, bez kľúča): {n_arch}")
+    o, t = overenie.pixabay(requests, env.get("PIXABAY_API_KEY", ""))
     if o:
         ok(t)
-    elif env.get("PIXABAY_API_KEY"):
-        ok("Pexels chýba, ale je Pixabay")
+    elif env.get("PEXELS_API_KEY") and overenie.pexels(requests, env["PEXELS_API_KEY"])[0]:
+        ok("Pixabay chýba, ale Pexels funguje")
     else:
-        nie(t)
+        nie(t + " (zábery pôjdu len z archívov a tvojich videí)")
+    if env.get("PEXELS_API_KEY"):
+        o, t = overenie.pexels(requests, env["PEXELS_API_KEY"])
+        print(f"  {'✓' if o else 'i'} {t} (voliteľné)")
 
     print("4/7 zložka na zverejnenie")
     folder = lavide.publish_folder(cfg)

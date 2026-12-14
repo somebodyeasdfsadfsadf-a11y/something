@@ -180,7 +180,7 @@ Nič netreba zapisovať. Metriky si príspevok nájdu samé podľa času (±3 dn
 Buffer má schválený prístup k API TikToku, Instagramu aj YouTube, takže videá sa v naplánovanom čase zverejnia samé, **verejne**, bez mobilu. Zložka na zverejnenie ostáva ako záloha.
 
 **Nastavenie (raz):** v paneli karta **Nastavenie** (otvorí sa sama, kým nie je hotové). Kroky po jednom s odkazmi, každý kľúč sa hneď overí:
-1. Kľúč Pexels. 2. Buffer: účet, pripojiť 3 TikTok účty, API kľúč (účty sa v `config.yaml` priradia samé podľa poradia v Bufferi; zoznam: `python tools/buffer_fronta.py --kanaly`). 3. TikTok aplikácia v Sandboxe (Login Kit + Display API, všetky 3 účty ako Target users, max. 10). 4. Pripojiť každý TikTok účet k metrikám (token sa uloží ako `TIKTOK_REFRESH_TOKEN_TT_NOC` atď.). 5. Zložka na mobil (nepovinné). 6. **Skúšobný beh** (`python tools/skuska.py`): prejde celý reťazec bez zverejnenia a vypíše, čo chýba.
+1. Kľúč Pixabay (Pexels je voliteľný, momentálne nevydáva nové kľúče; bez kľúča idú zábery z Wikimedia Commons a tvojich videí). 2. Buffer: účet, pripojiť 3 TikTok účty, API kľúč (účty sa v `config.yaml` priradia samé podľa poradia v Bufferi; zoznam: `python tools/buffer_fronta.py --kanaly`). 3. TikTok aplikácia v Sandboxe (Login Kit + Display API, všetky 3 účty ako Target users, max. 10). 4. Pripojiť každý TikTok účet k metrikám (token sa uloží ako `TIKTOK_REFRESH_TOKEN_TT_NOC` atď.). 5. Zložka na mobil (nepovinné). 6. **Skúšobný beh** (`python tools/skuska.py`): prejde celý reťazec bez zverejnenia a vypíše, čo chýba.
 
 Metriky sa potom sťahujú zo všetkých pripojených TikTok účtov naraz a párujú sa s videami podľa času a popisu; ručne netreba dopĺňať nič (uloženia sú nepovinné).
 

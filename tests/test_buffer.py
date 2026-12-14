@@ -210,6 +210,29 @@ class GuiBufferTest(unittest.TestCase):
 
 
 class SetupTest(unittest.TestCase):
+    def test_pexels_optional_not_pending(self):
+        import gui
+        import os
+        cfg = {"publish": {"buffer": {"enabled": False}}, "_dir": ROOT}
+        old = {k: os.environ.pop(k, None) for k in ("PEXELS_API_KEY", "PIXABAY_API_KEY")}
+        try:
+            os.environ["PIXABAY_API_KEY"] = "x"
+            st = gui.setup_status(cfg)
+            self.assertNotIn("pexels", st["zostava"])
+            self.assertNotIn("pixabay", st["zostava"])
+        finally:
+            os.environ.pop("PIXABAY_API_KEY", None)
+            for k, v in old.items():
+                if v is not None:
+                    os.environ[k] = v
+
+    def test_archives_step_runs_without_keys(self):
+        import zabery
+        seen = []
+        self.assertEqual(zabery.cmd_archivy(5, run=lambda cmd, cwd: seen.append(cmd) or 0), 0)
+        self.assertIn("archive_fetch.py", seen[0][1])
+        self.assertEqual(seen[0][2:4], ["run", "--target"])
+
     def test_tiktok_env_keys(self):
         self.assertEqual(pub.tiktok_env_key(""), "TIKTOK_REFRESH_TOKEN")
         self.assertEqual(pub.tiktok_env_key("tt-noc"), "TIKTOK_REFRESH_TOKEN_TT_NOC")
@@ -247,8 +270,8 @@ class SetupTest(unittest.TestCase):
                "_dir": ROOT}
         self.assertEqual(gui.tiktok_account_names(cfg), ["tt-noc"])
         st = gui.setup_status(cfg)
-        self.assertEqual([k["id"] for k in st["kroky"]], ["pexels", "buffer", "tiktok_app", "tiktok_ucty", "zlozka", "skuska"])
-        self.assertEqual(st["kroky"][3]["ucty"][0]["ucet"], "tt-noc")
+        self.assertEqual([k["id"] for k in st["kroky"]], ["pixabay", "pexels", "buffer", "tiktok_app", "tiktok_ucty", "zlozka", "skuska"])
+        self.assertEqual(st["kroky"][4]["ucty"][0]["ucet"], "tt-noc")
 
 
 if __name__ == "__main__":
