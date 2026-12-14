@@ -18,3 +18,6 @@ Beží samo v týždennom behu. Ručne: `python tools/fazy.py stav` (len výpis)
 
 # tools/tiktok_login.py
 Jednorazové pripojenie TikTok účtu (Display API, Sandbox aplikácia) pre automatické metriky. Návod v README (Metriky → TikTok automaticky). `--test` vypíše posledné videá s číslami.
+
+# tools/tiktok_schranka.py
+Pošle hotové video ako koncept do TikTok schránky (Content Posting API, Upload). Nezverejňuje; zvuk a popis pridáš v appke. Len po kliku v paneli (Na mobil → Do TikTok schránky). Predpoklad: `tiktok_login.py --nahravanie`.

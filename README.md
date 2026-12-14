@@ -213,11 +213,20 @@ Videá sa k `video_id` priradia podľa času a popisu (alebo podľa odkazu v `me
 **Uloženia sú nepovinné.** Úspech videa sa meria ako (zdieľania + uloženia) na 1000 zhliadnutí, ale uloženia sa na platforme započítajú len vtedy, keď ich má každé jej video. Inak sa vynechajú všetkým (aby video s vyplnenými uloženiami nebolo zvýhodnené) a úspech je zo zdieľaní. Instagram uloženia vracia sám, TikTok nie.
 Export „Stiahnuť tvoje údaje“ (Nastavenia → Účet → Stiahnuť tvoje údaje) na metriky nepomôže: pri vlastných príspevkoch obsahuje len počet lajkov, nie zhliadnutia, zdieľania ani uloženia.
 
+**TikTok schránka (voliteľné, bez prenosu videa do mobilu)**
+Hotové video pošle cez oficiálne Content Posting API (Upload) ako **koncept** do TikTok schránky. Nič sa nezverejní samo: v appke otvoríš upozornenie, pridáš oficiálny zvuk LaVide (pôvodný stíš), vložíš popis (tlačidlo Kopírovať v paneli) a zverejníš verejne ako doteraz.
+1. V tej istej Sandbox aplikácii pridaj produkt **Content Posting API** a scope `video.upload`.
+2. V paneli (Model → Nastavenia) zaškrtni „aj posielanie videí do TikTok schránky“ a znova klikni **Pripojiť TikTok**.
+3. V karte **Na mobil** má každé video tlačidlo **Do TikTok schránky** (posiela sa len po tvojom kliku). Ručne: `python tools/tiktok_schranka.py <zložka>/<deň>/<video>.mp4`.
+TikTok drží najviac 5 konceptov za 24 h. Ak to Sandbox na tvojom účte nepovolí, panel vypíše chybu a ostáva zložka na mobil.
+
+Prečo nie priame zverejnenie (Direct Post) ako súkromné a potom prepnúť: neoverená aplikácia smie zverejňovať len ako SELF_ONLY a **celý účet musí byť v čase zverejnenia súkromný** (Sandbox priame verejné príspevky vôbec nepovoľuje). Kapela by musela účet stále prepínať na súkromný, čo vypne dosah. Navyše API nevie pridať oficiálny zvuk a po zverejnení sa zvuk už zmeniť nedá. Koncept v schránke má rovnaký výsledok bez týchto problémov.
+
 **TikTok (ručne)**
 Týždenný beh pridá do `strategy/metriky-rucne.csv` riadok pre každé TikTok video, ktoré už malo byť zverejnené. V TikTok Studiu (appka: Profil → ☰ → TikTok Studio → Analytika → príspevok) prepíš zhliadnutia, lajky, komentáre, zdieľania a uloženia do stĺpcov `views, likes, comments, shares, saves` (napr. `1,2k` sa prepočíta na 1200). Stačí raz, cca 7 dní po zverejnení; neskoršie prepísanie sa uloží ako nová snímka. Prázdne riadky sa preskočia. Otvoríš ho v Exceli alebo Google Tabuľkách, ukladaj ako CSV (UTF-8).
 
 ## Iné cesty (nie sú nastavené)
 
 - **Instagram automaticky cez API (zadarmo):** oficiálne API vie zverejniť Reel z vlastného profesionálneho účtu bez App Review, ale video musí byť na verejnej HTTPS adrese (Meta si ho stiahne). Vyžadovalo by to verejné úložisko videí. Úspora je ~1 min na video, preto to zatiaľ nie je zapnuté; dá sa doplniť, ak bude ručné zverejňovanie zdržovať.
-- **TikTok Content Posting API** (verejné príspevky): vyžaduje schválenú aplikáciu s webom, zásadami ochrany súkromia a auditom; Sandbox ho nepovoľuje. Neoplatí sa. (Display API na metriky ide aj v Sandboxe, pozri vyššie.)
+- **TikTok priame zverejnenie (Direct Post)**: verejné príspevky vyžadujú audit (web, zásady ochrany súkromia, demo video) a Sandbox ich nepovoľuje; súkromné len pri súkromnom účte. Neoplatí sa. Metriky (Display API) a koncepty do schránky (Upload) idú aj v Sandboxe, pozri vyššie.
 - **Postiz** (cloud je platený; self-host je zadarmo, ale potrebuje server a tie isté vlastné aplikácie s auditom): kód ostáva, zapneš ho `publish.mode: postiz` a `POSTIZ_API_KEY`.

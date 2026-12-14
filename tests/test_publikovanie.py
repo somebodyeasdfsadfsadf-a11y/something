@@ -110,6 +110,11 @@ class FakeTikTok:
                 return FakeResp({"error": "invalid_grant", "error_description": "Refresh token is invalid"}, 400)
             return FakeResp({"access_token": "acc", "refresh_token": self.new_refresh, "expires_in": 86400,
                              "scope": "user.info.basic,video.list"})
+        if url.endswith("/inbox/video/init/"):
+            if self.error:
+                return FakeResp({"error": {"code": self.error, "message": "x"}}, 403)
+            return FakeResp({"data": {"publish_id": "v_inbox_1", "upload_url": "https://upload.example/u?x=1"},
+                             "error": {"code": "ok"}})
         if self.error:
             return FakeResp({"data": {}, "error": {"code": self.error, "message": "zle", "log_id": "1"}}, 401)
         if not (json or {}).get("cursor"):
@@ -120,6 +125,75 @@ class FakeTikTok:
         vids = [{"id": "7300000000000000001", "create_time": 1767990000, "title": "dym",
                  "view_count": 300, "like_count": 10, "comment_count": 0, "share_count": 1}]
         return FakeResp({"data": {"videos": vids, "cursor": 1767000000000, "has_more": False}, "error": {"code": "ok"}})
+
+
+class FakeUpload(FakeTikTok):
+    def __init__(self, **kw):
+        super().__init__(**kw)
+        self.puts = []
+
+    def put(self, url, data=None, headers=None, timeout=None):
+        self.puts.append((url, len(data), headers))
+        return FakeResp({}, 201)
+
+
+class TikTokInboxTest(unittest.TestCase):
+    def test_chunks_follow_rules(self):
+        MB = pub.MB
+        self.assertEqual(pub.tiktok_chunks(3 * MB), (3 * MB, [(0, 3 * MB - 1)]))
+        self.assertEqual(pub.tiktok_chunks(40 * MB)[1], [(0, 40 * MB - 1)])
+        size = 50_000_123 + 64 * MB
+        chunk, parts = pub.tiktok_chunks(size)
+        self.assertEqual(len(parts), size // chunk)
+        self.assertEqual(parts[0], (0, chunk - 1))
+        self.assertEqual(parts[-1][1], size - 1)
+        self.assertTrue(all(b - a + 1 == chunk for a, b in parts[:-1]))
+        self.assertTrue(chunk <= parts[-1][1] - parts[-1][0] + 1 <= 128 * MB)
+        self.assertTrue(all(parts[i][1] + 1 == parts[i + 1][0] for i in range(len(parts) - 1)))
+
+    def test_upload_single_file(self):
+        with tempfile.TemporaryDirectory() as t:
+            mp4 = Path(t) / "2130_v1.mp4"
+            mp4.write_bytes(b"x" * 1000)
+            rq = FakeUpload()
+            self.assertEqual(pub.tiktok_inbox_upload(rq, "acc", mp4), "v_inbox_1")
+            body = rq.calls[0][2]["source_info"]
+            self.assertEqual(body, {"source": "FILE_UPLOAD", "video_size": 1000, "chunk_size": 1000, "total_chunk_count": 1})
+            url, n, h = rq.puts[0]
+            self.assertEqual((url, n, h["Content-Range"], h["Content-Type"]),
+                             ("https://upload.example/u?x=1", 1000, "bytes 0-999/1000", "video/mp4"))
+            with self.assertRaisesRegex(RuntimeError, "5 konceptov"):
+                pub.tiktok_inbox_upload(FakeUpload(error="spam_risk_too_many_pending_share"), "acc", mp4)
+
+    def test_auth_url_upload_scope(self):
+        from urllib.parse import parse_qs, urlparse
+
+        q = parse_qs(urlparse(pub.tiktok_auth_url("ck", "c", "s", upload=True)).query)
+        self.assertEqual(q["scope"], ["user.info.basic,video.list,video.upload"])
+
+    def test_schranka_script(self):
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
+        import tiktok_schranka as ts
+
+        with tempfile.TemporaryDirectory() as t:
+            day = Path(t) / "2027-01-10"
+            day.mkdir()
+            mp4 = day / "2130_v1.mp4"
+            mp4.write_bytes(b"x" * 10)
+            env = {"TIKTOK_CLIENT_KEY": "ck", "TIKTOK_CLIENT_SECRET": "cs", "TIKTOK_REFRESH_TOKEN": "r1",
+                   "TIKTOK_SCOPES": "user.info.basic,video.list"}
+            with self.assertRaisesRegex(RuntimeError, "schránky"):
+                ts.posli(FakeUpload(), mp4, env)
+            env["TIKTOK_SCOPES"] += ",video.upload"
+            orig = pub.tiktok_access_token
+            pub.tiktok_access_token = lambda rq, k, s, r, e: "acc"
+            try:
+                self.assertEqual(ts.posli(FakeUpload(), mp4, env), "v_inbox_1")
+                with self.assertRaisesRegex(RuntimeError, "už v schránke"):
+                    ts.posli(FakeUpload(), mp4, env)
+            finally:
+                pub.tiktok_access_token = orig
+            self.assertIn("2027-01-10/2130_v1.mp4", ts.zaznam(Path(t)))
 
 
 class TikTokTest(unittest.TestCase):
