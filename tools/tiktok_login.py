@@ -2,12 +2,13 @@
 
 Postup (raz, ~15 min, návod v README v časti Metriky -> TikTok automaticky):
   1. developers.tiktok.com -> Manage apps -> Connect an app, typ Desktop, prepni na Sandbox.
-  2. Products: Login Kit (Desktop, redirect URI http://127.0.0.1:3455/callback/) a Display API; scopes user.info.basic, video.list.
+  2. Products: Login Kit (Desktop, redirect URI http://127.0.0.1:3455/callback/). Scopes → Add scopes: video.list
+     (user.info.basic je v Login Kite; samostatný produkt Display API už portál nemá).
   3. Sandbox -> Target users: pridaj účet kapely.
   4. Client key a Client secret vlož do .env ako TIKTOK_CLIENT_KEY a TIKTOK_CLIENT_SECRET (alebo ich zadaj tu).
   5. python tools/tiktok_login.py -> otvorí prehliadač, prihlásiš sa účtom kapely a povolíš prístup.
 Voliteľne --nahravanie: aj posielanie hotových videí ako konceptov do TikTok schránky (tools/tiktok_schranka.py);
-aplikácia musí mať navyše produkt Content Posting API a scope video.upload.
+aplikácia musí mať navyše produkt Content Posting API (scope video.upload prichádza s ním).
 Viac účtov (napr. 3 TikToky v Bufferi): --ucet tt-noc uloží token ako TIKTOK_REFRESH_TOKEN_TT_NOC; každý účet
 musí byť v Sandboxe medzi Target users (max. 10). Metriky sa potom stiahnu zo všetkých pripojených účtov.
 Skript uloží TIKTOK_REFRESH_TOKEN (a TIKTOK_SCOPES) do .env (platí 365 dní, týždenný beh ho sám obnovuje).
@@ -120,7 +121,7 @@ def main() -> None:
         except (RuntimeError, requests.RequestException) as e:
             sys.exit(f"! TikTok pripojenie zlyhalo: {e}")
         if "video.list" not in (tok.get("scope") or ""):
-            print("! TikTok nepovolil video.list. Skontroluj, či má aplikácia produkt Display API a scope video.list.")
+            print("! TikTok nepovolil video.list. V portáli pri Login Kite: Scopes → Add scopes → video.list, potom Save a pripoj znova.")
         if a.nahravanie and "video.upload" not in (tok.get("scope") or ""):
             print("! TikTok nepovolil video.upload. Pridaj aplikácii produkt Content Posting API a scope video.upload.")
         env_key = pub.tiktok_env_key(a.ucet)
