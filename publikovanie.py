@@ -653,7 +653,7 @@ def pick_account(accounts: list[dict], siet: str, meta: dict, load: dict[str, in
         other = [a for a in acc if a not in home]
         if other:
             return min(other, key=lambda a: (load.get(a["nazov"], 0), a["nazov"]))
-    cand = home or [a for a in acc if not a["niky"]]
+    cand = home or [a for a in acc if not a["niky"]] or (acc if not nika else [])  # bez niky: najmenej vyťažený účet
     return min(cand, key=lambda a: (load.get(a["nazov"], 0), a["nazov"])) if cand else None
 
 

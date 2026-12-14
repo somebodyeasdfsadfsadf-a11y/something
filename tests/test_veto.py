@@ -98,6 +98,12 @@ class VetoTest(unittest.TestCase):
                                                    stavy={"tt-noc": {"stav": "potlacenie"}, "tt-hudba": {"stav": "podozrenie"}})
         self.assertEqual(([u["nazov"] for u in keep], stop), (["tt-hudba"], ["tt-noc"]))
 
+    def test_video_without_niche_goes_to_least_loaded_account(self):
+        acc = [{"nazov": "noc", "siet": "tiktok", "niky": ["piatok_vecer"], "styly": []},
+               {"nazov": "hudba", "siet": "tiktok", "niky": ["muzikanti"], "styly": []}]
+        self.assertEqual(pub.pick_account(acc, "tiktok", {"nika": ""}, {"noc": 5, "hudba": 0})["nazov"], "hudba")
+        self.assertIsNone(pub.pick_account(acc, "tiktok", {"nika": "neznama"}, {}))
+
     def test_rejected_history(self):
         out = self.d / "output" / "s"
         out.mkdir(parents=True)
