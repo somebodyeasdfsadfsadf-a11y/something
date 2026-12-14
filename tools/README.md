@@ -21,3 +21,4 @@ Jednorazové pripojenie TikTok účtu (Display API, Sandbox aplikácia) pre auto
 
 # tools/tiktok_schranka.py
 Pošle hotové video ako koncept do TikTok schránky (Content Posting API, Upload). Nezverejňuje; zvuk a popis pridáš v appke. Len po kliku v paneli (Na mobil → Do TikTok schránky). Predpoklad: `tiktok_login.py --nahravanie`.
+- `historia.py`: história TikTok účtov z Bufferu (len čítanie) -> `strategy/historia-tiktok.csv`, `historia-prehlad.md`; štartovací prah úspechu pre `fazy.py` (váha 5 videí, posledný rok) a základ účtu pre `dosah.py`. Obnoví sa pri každom sťahovaní metrík.

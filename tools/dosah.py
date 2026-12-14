@@ -104,13 +104,14 @@ def videos(log: list[dict], metrics: list[dict], niche_acc: dict[str, str]) -> l
     return sorted(out, key=lambda v: (v["ucet"], v["datum"]))
 
 
-def classify(vs: list[dict]) -> list[dict]:
-    """Doplní zaklad_uctu, rel, stav (ok / podozrenie / zasumene / mlade) a dovod. Videá sú zoradené podľa účtu a času."""
+def classify(vs: list[dict], history_base: dict[str, float] | None = None) -> list[dict]:
+    """Doplní zaklad_uctu, rel, stav (ok / podozrenie / zasumene / mlade) a dovod. Videá sú zoradené podľa účtu a času.
+    history_base = medián zhliadnutí účtu z histórie (tools/historia.py), použije sa, kým účet nemá BASE_MIN videí."""
     prev: dict[str, list[float]] = {}
     for v in vs:
         acc = v["ucet"]
         hist = prev.setdefault(acc, [])
-        base = statistics.median(hist[-BASE_K:]) if len(hist) >= BASE_MIN else None
+        base = statistics.median(hist[-BASE_K:]) if len(hist) >= BASE_MIN else (history_base or {}).get(acc)
         v["zaklad_uctu"] = round(base) if base else ""
         v["rel"] = f"{v['zhliadnutia'] / base:.2f}" if base else ""
         if v["vek_dni"] < MIN_AGE:
@@ -229,8 +230,8 @@ def load_cfg() -> dict:
         return {}
 
 
-def analyze(log: list[dict], metrics: list[dict], cfg: dict) -> dict:
-    vs = classify(videos(log, metrics, accounts_by_niche(cfg)))
+def analyze(log: list[dict], metrics: list[dict], cfg: dict, history_base: dict[str, float] | None = None) -> dict:
+    vs = classify(videos(log, metrics, accounts_by_niche(cfg)), history_base)
     return {"videa": vs, "ucty": account_status(vs), "tyzdne": weekly_levels(vs), "obsah": content_suspects(vs)}
 
 
@@ -269,7 +270,12 @@ def write_report(f: Path, res: dict, today: dt.date) -> None:
 
 
 def run(today: dt.date | None = None, dry: bool = False) -> dict:
-    res = analyze(read(LOG), read(METRICS), load_cfg())
+    try:  # základ účtu z histórie (tools/historia.py), kým nie je 5 vlastných videí
+        import historia
+        hb = historia.account_bases()
+    except Exception:  # noqa: BLE001
+        hb = None
+    res = analyze(read(LOG), read(METRICS), load_cfg(), hb)
     if not dry:
         with open(OUT, "w", encoding="utf-8", newline="") as fh:
             w = csv.DictWriter(fh, fieldnames=FIELDS, extrasaction="ignore")
