@@ -254,7 +254,12 @@ CREATE TABLE IF NOT EXISTS klipy(
 CREATE TABLE IF NOT EXISTS pouzitia(klip TEXT, video_id TEXT, nika TEXT, datum TEXT);
 CREATE TABLE IF NOT EXISTS surove(cesta TEXT PRIMARY KEY, velkost INTEGER, mtime REAL, spracovane TEXT);
 CREATE TABLE IF NOT EXISTS hlasy_log(klip TEXT, hlas INTEGER, cas TEXT);
+CREATE TABLE IF NOT EXISTS stahovania(cas TEXT, id TEXT, hladanie TEXT, poskytovatel TEXT, bajty INTEGER, sekundy REAL,
+  odhad REAL, stav TEXT);
 """
+# hlasy_log si pamätá aj tagy klipu v čase hlasovania (zdroj, hľadanie, tagy, nálady, niky, dĺžka, pohyb, jas)
+LOG_COLS = {"zdroj": "TEXT", "hladanie": "TEXT", "tagy": "TEXT", "nalady": "TEXT", "niky": "TEXT", "dlzka_s": "REAL",
+            "pohyb": "REAL", "jas": "REAL"}
 # doplnkové stĺpce (pridajú sa aj do starej databázy): hodnotenie zo snímok (kontaktné listy) a z externého modelu (tools/clip_tagger.py)
 EXTRA_COLS = {"vizual_skore": "REAL", "vizual_niky": "TEXT DEFAULT ''", "vizual_pozn": "TEXT DEFAULT ''",
               "ext_stock": "REAL", "ext_niky": "TEXT DEFAULT ''", "ext_json": "TEXT DEFAULT ''"}
@@ -273,6 +278,10 @@ def connect(path: Path | None = None) -> sqlite3.Connection:
     for col, typ in EXTRA_COLS.items():
         if col not in have:
             con.execute(f"ALTER TABLE klipy ADD COLUMN {col} {typ}")
+    have = {r[1] for r in con.execute("PRAGMA table_info(hlasy_log)")}
+    for col, typ in LOG_COLS.items():
+        if col not in have:
+            con.execute(f"ALTER TABLE hlasy_log ADD COLUMN {col} {typ}")
     return con
 
 
@@ -441,8 +450,9 @@ class Model:
         self.w: dict[str, float] = {}
         self.l2, self.epochs, self.lr, self.n = l2, epochs, lr, 0
 
-    def fit(self, rows) -> "Model":
-        data = [(features(r), float(r["hlas"])) for r in rows if r["hlas"] is not None]
+    def fit(self, rows, label=None) -> "Model":
+        lab = label or (lambda r: r["hlas"])
+        data = [(features(r), float(y)) for r in rows if (y := lab(r)) is not None]
         self.n = len(data)
         if self.n < 4 or len({y for _, y in data}) < 2:
             return self
@@ -468,6 +478,49 @@ class Model:
         return round((1 - a) * prior + a * self._p(features(r)), 3)
 
 
+def perf_labels(con: sqlite3.Connection, metrics: list[dict] | None = None) -> dict[str, tuple[float, int]]:
+    """Výkon na TikToku podľa klipu: {klip: (podiel úspešných videí, počet videí)}. Úspešné video = (zdieľania +
+    uloženia) na 1000 zhliadnutí nad mediánom zmeraných videí (rovnaká metrika ako model fáz, tools/fazy.py)."""
+    try:
+        sys.path.insert(0, str(ROOT / "tools"))
+        import fazy
+        if metrics is None:
+            f = ROOT / "strategy" / "metriky.csv"
+            metrics = list(csv.DictReader(open(f, encoding="utf-8-sig", newline=""))) if f.exists() else []
+        rates = fazy.video_rates(metrics)
+    except Exception:  # noqa: BLE001 – bez metrík len hlasy
+        return {}
+    if len(rates) < 3:
+        return {}
+    xs = sorted(rates.values())
+    med = xs[len(xs) // 2]
+    per: dict[str, list[float]] = {}
+    for r in con.execute("SELECT DISTINCT klip, video_id FROM pouzitia"):
+        if r["video_id"] in rates:
+            v = rates[r["video_id"]]
+            per.setdefault(r["klip"], []).append(1.0 if v > med or (med > 0 and v == med) else 0.0)
+    return {k: (sum(v) / len(v), len(v)) for k, v in per.items()}
+
+
+class Skore:
+    """Skóre klipu = odhad tvojho ÁNO (Model na hlasoch) + výkon podobných záberov na TikToku (Model na metrikách).
+    Váha výkonu rastie s počtom zmeraných klipov: 0 bez dát, najviac 0.7 pri ~60 zmeraných."""
+
+    def __init__(self, con: sqlite3.Connection, rows, perf: dict | None = None):
+        self.perf = perf_labels(con) if perf is None else perf
+        self.user = Model().fit(rows)
+        self.tt = Model().fit(rows, label=lambda r: (self.perf.get(r["id"]) or (None,))[0])
+        self.n = self.user.n
+        self.n_perf = self.tt.n
+        self.a = min(0.7, self.n_perf / 85) if self.tt.w else 0.0
+
+    def p(self, r) -> float:
+        pu = self.user.p(r)
+        if not self.a:
+            return pu
+        return round((1 - self.a) * pu + self.a * self.tt._p(features(r)), 3)
+
+
 def query_stats(con: sqlite3.Connection) -> dict[str, tuple[int, int]]:
     """Hľadanie -> (áno, nie) z hlasov. Používa sa na Thompson sampling pri ďalšom sťahovaní."""
     out: dict[str, tuple[int, int]] = {}
@@ -476,12 +529,55 @@ def query_stats(con: sqlite3.Connection) -> dict[str, tuple[int, int]]:
     return out
 
 
+PERF_VAHA = 2.0   # jedno video z TikToku má váhu ako 2 hlasy
+ZREZ_MIN, ZREZ_PODIEL = 6, 0.15   # hľadanie s aspoň 6 hlasmi a pod 15 % ÁNO (a bez úspechu na TikToku) sa už nesťahuje
+
+
+def query_score(con: sqlite3.Connection, perf: dict | None = None) -> dict[str, dict]:
+    """Hľadanie -> {ano, nie, tt_ok, tt_zle, a, b, zrezane}: hlasy + výkon klipov z neho na TikToku."""
+    perf = perf_labels(con) if perf is None else perf
+    out: dict[str, dict] = {}
+    for q, (a, n) in query_stats(con).items():
+        out[q] = {"ano": a, "nie": n, "tt_ok": 0.0, "tt_zle": 0.0}
+    for r in con.execute("SELECT id, hladanie FROM klipy WHERE hladanie!=''"):
+        if r["id"] in perf:
+            s, k = perf[r["id"]]
+            d = out.setdefault(r["hladanie"], {"ano": 0, "nie": 0, "tt_ok": 0.0, "tt_zle": 0.0})
+            d["tt_ok"] += s * k
+            d["tt_zle"] += (1 - s) * k
+    for d in out.values():
+        d["a"] = 1 + d["ano"] + PERF_VAHA * d["tt_ok"]
+        d["b"] = 1 + d["nie"] + PERF_VAHA * d["tt_zle"]
+        nv = d["ano"] + d["nie"]
+        d["zrezane"] = nv >= ZREZ_MIN and d["ano"] / nv < ZREZ_PODIEL and d["tt_ok"] == 0
+    return out
+
+
 def choose_queries(con: sqlite3.Connection, k: int, rng: random.Random, niches: list[str] | None = None) -> list[tuple[str, str]]:
-    """Vyberie k hľadaní: Beta(1+áno, 1+nie) pre každé, vyššia vzorka vyhráva (nové hľadania majú šancu, zlé vypadnú)."""
-    stats = query_stats(con)
+    """Vyberie k hľadaní: Thompson sampling z Beta(áno + úspechy na TikToku, nie + neúspechy); nové hľadania majú šancu,
+    zrezané (opakovane zamietané a bez úspechu na TikToku) sa vynechajú."""
+    stats = query_score(con)
     cand = [(n, q) for n, qs in NICHE_QUERIES.items() if not niches or n in niches for q in qs]
-    scored = sorted(cand, key=lambda nq: -rng.betavariate(1 + stats.get(nq[1], (0, 0))[0], 1 + stats.get(nq[1], (0, 0))[1]))
-    return scored[:k]
+    live = [c for c in cand if not (stats.get(c[1]) or {}).get("zrezane")] or cand
+    def draw(q: str) -> float:
+        d = stats.get(q) or {"a": 1, "b": 1}
+        return rng.betavariate(d["a"], d["b"])
+    return sorted(live, key=lambda nq: -draw(nq[1]))[:k]
+
+
+def candidate_row(c: dict, q: str, niche: str) -> dict:
+    """Kandidát pred stiahnutím ako riadok katalógu (len metadáta: slová, zdroj, rozmer); obraz neutrálny."""
+    return {"id": c["id"], "zdroj": "internet", "hladanie": q, "tagy": c.get("text", ""), "niky": niche, "nalady": "",
+            "jas": 0.3, "sytost": 0.3, "pohyb": 0.0, "chvenie": 0.0, "ostrost": 0.0, "stock_skore": None,
+            "sirka": c.get("sirka", 0), "vyska": c.get("vyska", 1), "hlas": None}
+
+
+PREDFILTER_MIN_HLASOV, PREDFILTER_P = 20, 0.3  # keď je model naučený, kandidát s odhadom pod 0.3 sa nesťahuje
+
+
+def log_download(con: sqlite3.Connection, cid: str, q: str, prov: str, bajty: int, sek: float, odhad: float, stav: str) -> None:
+    con.execute("INSERT INTO stahovania VALUES(?,?,?,?,?,?,?,?)",
+                (dt.datetime.now().isoformat(timespec="seconds"), cid, q, prov, bajty, round(sek, 2), odhad, stav))
 
 
 # --------------------------------------------------------------------------- sťahovanie z internetu
@@ -536,6 +632,7 @@ def search_pixabay(q: str, key: str, per: int) -> list[dict]:
         if not v.get("url") or not 4 <= h.get("duration", 0) <= 60 or (v.get("height") or 0) < 720:
             continue
         out.append({"id": f"pixabay-{h['id']}", "link": v["url"], "url": h.get("pageURL", ""), "autor": h.get("user", ""),
+                    "sirka": v.get("width") or 0, "vyska": v.get("height") or 0,
                     "text": h.get("tags", ""), "poskytovatel": "pixabay",
                     "licencia": "Pixabay Content License", "licencia_url": "https://pixabay.com/service/license-summary/"})
     return out
@@ -550,6 +647,7 @@ def cmd_stiahni(con: sqlite3.Connection, n: int = 30, pause: float = 2.0, niches
         return 0
     rng = random.Random(seed)
     have = {r["id"] for r in con.execute("SELECT id FROM klipy")}
+    sk = Skore(con, all_clips(con))
     got = 0
     for niche, q in choose_queries(con, max(3, n // 3), rng, niches):
         if got >= n:
@@ -564,17 +662,28 @@ def cmd_stiahni(con: sqlite3.Connection, n: int = 30, pause: float = 2.0, niches
             print(f"  ! hľadanie '{q}': {e}"); continue
         time.sleep(pause)
         fresh = [c for c in found if c["id"] not in have and not is_glossy(f"{c['text']} {c['url']}")]
-        for c in fresh[:3]:  # max 3 z jedného hľadania, nech je front pestrý
+        # predfilter: najprv odhad z metadát (slová, zdroj, rozmer) podľa hlasov aj výkonu na TikToku, slabé sa nesťahujú
+        scored = sorted(((sk.p(candidate_row(c, q, niche)), c) for c in fresh), key=lambda x: -x[0])
+        if sk.n >= PREDFILTER_MIN_HLASOV:
+            for p_, c in scored:
+                if p_ < PREDFILTER_P:
+                    log_download(con, c["id"], q, c.get("poskytovatel", ""), 0, 0.0, p_, "preskocene")
+            scored = [(p_, c) for p_, c in scored if p_ >= PREDFILTER_P]
+        for odhad, c in scored[:3]:  # max 3 z jedného hľadania, nech je front pestrý
             if got >= n:
                 break
             out = NET_DIR / f"{c['id']}.mp4"
             out.parent.mkdir(parents=True, exist_ok=True)
+            t0, size = time.time(), 0
             try:
                 with http_get(c["link"], stream=True, timeout=300) as r, open(out, "wb") as fh:
                     for chunk in r.iter_content(1 << 20):
                         fh.write(chunk)
+                        size += len(chunk)
             except Exception as e:
+                log_download(con, c["id"], q, c.get("poskytovatel", ""), size, time.time() - t0, odhad, "chyba")
                 print(f"  ! {c['id']}: {e}"); out.unlink(missing_ok=True); continue
+            log_download(con, c["id"], q, c.get("poskytovatel", ""), size, time.time() - t0, odhad, "ok")
             text = f"{q} {niche} {c['text']}"
             if register(con, c["id"], out, "internet", text, poskytovatel=c["poskytovatel"], url=c["url"], autor=c["autor"],
                         licencia=c["licencia"], licencia_url=c["licencia_url"], hladanie=q):
@@ -623,7 +732,7 @@ class Picker:
                  today: dt.date | None = None):
         self.con, self.rng, self.min_p = con, random.Random(seed), min_p
         rows = all_clips(con, exclude)
-        self.model = Model().fit(rows)
+        self.model = Skore(con, rows)
         voted = any(r["hlas"] is not None for r in rows)
         self.clips = []
         for r in rows:
@@ -821,8 +930,34 @@ def vote(con: sqlite3.Connection, cid: str, h: int | None, niky: list[str] | Non
     con.execute("UPDATE klipy SET hlas=?, hlas_cas=? WHERE id=?", (h, now if h is not None else None, cid))
     if niky is not None:
         con.execute("UPDATE klipy SET niky=?, rucne=1 WHERE id=?", (",".join(niky), cid))
-    con.execute("INSERT INTO hlasy_log VALUES(?,?,?)", (cid, -1 if h is None else h, now))
+    r = con.execute(f"SELECT {', '.join(LOG_COLS)} FROM klipy WHERE id=?", (cid,)).fetchone()
+    con.execute(f"INSERT INTO hlasy_log(klip, hlas, cas, {', '.join(LOG_COLS)}) VALUES(?,?,?{',?' * len(LOG_COLS)})",
+                (cid, -1 if h is None else h, now, *([r[c] for c in LOG_COLS] if r else [None] * len(LOG_COLS))))
     con.commit()
+
+
+def model_stats(con: sqlite3.Connection) -> dict:
+    """Pre panel: úspešnosť podľa hľadania a zdroja (hlasy + TikTok), rýchlosť sťahovania, stav modelu."""
+    perf = perf_labels(con)
+    rows = all_clips(con)
+    sk = Skore(con, rows, perf)
+    qs = query_score(con, perf)
+    dotazy = sorted(({"hladanie": q, "ano": d["ano"], "nie": d["nie"], "tt_ok": round(d["tt_ok"], 1),
+                      "tt_zle": round(d["tt_zle"], 1), "podiel": round(d["a"] / (d["a"] + d["b"]), 2), "zrezane": d["zrezane"]}
+                     for q, d in qs.items()), key=lambda x: -x["podiel"])
+    zdroje = []
+    for r in con.execute("SELECT COALESCE(NULLIF(poskytovatel,''), zdroj) z, SUM(hlas=1) a, SUM(hlas=0) n, COUNT(*) c "
+                         "FROM klipy GROUP BY z ORDER BY c DESC"):
+        a, n = r["a"] or 0, r["n"] or 0
+        zdroje.append({"zdroj": r["z"], "ano": a, "nie": n, "spolu": r["c"], "podiel": round(a / (a + n), 2) if a + n else None})
+    st = con.execute("SELECT COUNT(*) c, SUM(stav='ok') ok, SUM(stav='preskocene') skip, SUM(bajty) b, SUM(sekundy) s "
+                     "FROM stahovania WHERE cas >= ?", ((dt.datetime.now() - dt.timedelta(days=30)).isoformat(),)).fetchone()
+    ok, sec, b = st["ok"] or 0, st["s"] or 0.0, st["b"] or 0
+    return {"hlasov": sk.n, "zmeranych_klipov": sk.n_perf, "vaha_tiktok": round(sk.a, 2), "dotazy": dotazy[:40],
+            "zdroje": zdroje, "stahovanie": {"stiahnute": ok, "preskocene": st["skip"] or 0,
+                                              "mb_s": round(b / 1e6 / sec, 2) if sec else None,
+                                              "s_na_klip": round(sec / ok, 1) if ok else None,
+                                              "predfilter": sk.n >= PREDFILTER_MIN_HLASOV}}
 
 
 def counts(con: sqlite3.Connection) -> dict:
@@ -1067,7 +1202,7 @@ TARGET_OWN = 8
 
 def cmd_stav(con: sqlite3.Connection) -> str:
     rows = all_clips(con)
-    m = Model().fit(rows)
+    m = Skore(con, rows)
     lines = ["nika            vlastné  schválené  čaká  spolu"]
     gaps = []
     for niche in NICHE_RULES:
