@@ -1,0 +1,1095 @@
+"""LaVide – ovládací panel. Spustíš dvojklikom na gui.bat (Mac: gui.command, Linux: ./gui.sh).
+
+Otvorí sa v prehliadači na http://127.0.0.1:8766 (beží len na tvojom počítači, nikam nič neposiela).
+Všetko sa robí klikaním:
+  Čo potrebujem od teba  otázky modelu a skriptov (pole, súbor alebo ÁNO/NIE), aj čo chýba v nastavení
+  Zábery                 hlasovanie ÁNO/NIE (to isté ako zabery.py) a tlačidlo „Nájsť nové zábery“
+  Týždenná dávka         jedno tlačidlo, živý stav
+  Videá                  náhľad hotových videí a popisov, ÁNO/NIE, potom „Pripraviť na mobil“
+  Na mobil               čo a kedy zverejniť, popisy na kopírovanie
+  Metriky                čísla z TikTok Studia (vložiť text alebo vpísať) a screenshoty
+  Model                  stav modelu v pár vetách
+Pod kapotou volá tie isté príkazy ako terminál (lavide.py, zabery.py, tools/analyza.py), nič nové nevymýšľa.
+"""
+from __future__ import annotations
+
+import csv
+import datetime as dt
+import importlib.util
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import threading
+import time
+import unicodedata
+from pathlib import Path
+from urllib.parse import parse_qs, unquote, urlparse
+
+ROOT = Path(__file__).resolve().parent
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "tools"))
+
+import dennik  # noqa: E402
+import dotazy  # noqa: E402
+
+PORT = 8766
+S = ROOT / "strategy"
+ENV = ROOT / ".env"
+CONFIG = ROOT / "config.yaml"
+SCREENS = S / "metriky-screenshoty"
+VIDEO_EXT = (".mp4", ".mov", ".m4v", ".webm")
+IMG_EXT = (".png", ".jpg", ".jpeg", ".webp")
+AUDIO_EXT = (".mp3", ".wav", ".m4a", ".flac")
+MAX_UPLOAD = 2 << 30  # 2 GB (vlastné videá z mobilu)
+
+
+# ------------------------------------------------------------------ pomocné
+
+
+def norm(s: str) -> str:
+    s = unicodedata.normalize("NFKD", (s or "").lower())
+    return "".join(c for c in s if not unicodedata.combining(c))
+
+
+def read_csv(f: Path) -> list[dict]:
+    if not f.exists():
+        return []
+    with open(f, encoding="utf-8-sig", newline="") as fh:
+        return list(csv.DictReader(fh))
+
+
+def load_cfg() -> dict:
+    try:
+        import yaml
+    except ImportError:
+        return {}
+    try:
+        return yaml.safe_load(CONFIG.read_text(encoding="utf-8")) or {}
+    except (OSError, ValueError):
+        return {}
+
+
+def read_env() -> dict[str, str]:
+    out = {}
+    if ENV.exists():
+        for line in ENV.read_text(encoding="utf-8").splitlines():
+            if "=" in line and not line.lstrip().startswith("#"):
+                k, v = line.split("=", 1)
+                out[k.strip()] = v.strip().strip('"').strip("'")
+    return out
+
+
+def set_env(key: str, value: str, f: Path | None = None) -> None:
+    """Zapíše KĽÚČ=hodnota do .env (vytvorí ho z .env.example, ak chýba). Ostatné riadky nechá."""
+    f = f or ENV
+    if not f.exists():
+        ex = f.with_name(".env.example")
+        f.write_text(ex.read_text(encoding="utf-8") if ex.exists() else "", encoding="utf-8")
+    value = value.strip().replace("\n", "")
+    lines = f.read_text(encoding="utf-8").splitlines()
+    for i, line in enumerate(lines):
+        if re.match(rf"\s*{re.escape(key)}\s*=", line):
+            lines[i] = f"{key}={value}"
+            break
+    else:
+        lines.append(f"{key}={value}")
+    f.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    os.environ[key] = value
+
+
+def set_config_value(text: str, section: str | None, key: str, value: str) -> str:
+    """Prepíše jednu hodnotu v config.yaml a zachová komentáre. section=None = kľúč na najvyššej úrovni."""
+    val = json.dumps(value, ensure_ascii=False) if value else '""'
+    if section is None:
+        pat = re.compile(rf"^({re.escape(key)}:[ \t]*)([^#\n]*?)([ \t]*#.*)?$", re.M)
+        if pat.search(text):
+            return pat.sub(lambda m: m.group(1) + val + (m.group(3) or ""), text, count=1)
+        return text.rstrip("\n") + f"\n{key}: {val}\n"
+    m = re.search(rf"^{re.escape(section)}:[ \t]*\n((?:[ \t]+.*\n|[ \t]*\n)*)", text, re.M)
+    if not m:
+        return text.rstrip("\n") + f"\n{section}:\n  {key}: {val}\n"
+    block = m.group(1)
+    pat = re.compile(rf"^([ \t]+{re.escape(key)}:[ \t]*)([^#\n]*?)([ \t]*#.*)?$", re.M)
+    if pat.search(block):
+        block2 = pat.sub(lambda x: x.group(1) + val + (x.group(3) or ""), block, count=1)
+    else:
+        block2 = f"  {key}: {val}\n" + block
+    return text[:m.start(1)] + block2 + text[m.end(1):]
+
+
+def publish_folder(cfg: dict) -> Path:
+    v = Path(os.path.expandvars(os.path.expanduser((cfg.get("publish") or {}).get("folder") or "output/na-publikovanie")))
+    return v if v.is_absolute() else (ROOT / v).resolve()
+
+
+def songs() -> list[dict]:
+    out = []
+    for d in sorted((ROOT / "songs").glob("*/")):
+        if not (d / "lyrics.txt").exists():
+            continue
+        title = d.name
+        y = d / "song.yaml"
+        if y.exists():
+            m = re.search(r"^title:\s*(.+)$", y.read_text(encoding="utf-8"), re.M)
+            if m:
+                title = m.group(1).split("#")[0].strip().strip('"')
+        audio = any((d / f"audio{e}").exists() for e in AUDIO_EXT)
+        out.append({"id": d.name, "nazov": title, "audio": audio})
+    return out
+
+
+def has_module(name: str) -> bool:
+    return importlib.util.find_spec(name) is not None
+
+
+def inside(path: Path, roots: list[Path]) -> bool:
+    try:
+        rp = path.resolve()
+    except OSError:
+        return False
+    for r in roots:
+        try:
+            rp.relative_to(r.resolve())
+            return True
+        except ValueError:
+            continue
+    return False
+
+
+def safe_name(name: str, default: str = "subor") -> str:
+    name = Path(name or "").name
+    stem, ext = os.path.splitext(name)
+    stem = re.sub(r"[^A-Za-z0-9_.-]+", "-", norm(stem)).strip("-.") or default
+    return stem[:60] + ext.lower()[:6]
+
+
+# ------------------------------------------------------------------ metriky: vložený text z TikTok Studia
+
+METRIC_LABELS = [
+    ("views", ("zhliadnut", "prehrat", "prehrani", "videnia", "zobrazen", "views", "plays")),
+    ("likes", ("paci sa", "lajk", "likes", "like")),
+    ("comments", ("koment", "comment")),
+    ("shares", ("zdiela", "share")),
+    ("saves", ("ulozen", "ulozil", "oblubene", "zalozk", "save", "favorit", "bookmark")),
+]
+NUM = re.compile(r"(\d{1,3}(?:[ \u00a0\u202f]\d{3})+|\d+(?:[.,]\d+)?)\s*(tis\.?|mil\.?|[kKmM])?(?![\w%:])")
+
+
+def _num(m: re.Match) -> float:
+    raw, suf = m.group(1), (m.group(2) or "").lower().rstrip(".")
+    if re.search(r"[ \u00a0\u202f]", raw):
+        val = float(re.sub(r"\s", "", raw.replace("\u00a0", "").replace("\u202f", "")))
+    else:
+        val = float(raw.replace(",", "."))
+    return val * {"tis": 1e3, "k": 1e3, "mil": 1e6, "m": 1e6}.get(suf, 1)
+
+
+def _label(line: str) -> str | None:
+    n = norm(line)
+    for key, words in METRIC_LABELS:
+        if any(w in n for w in words):
+            return key
+    return None
+
+
+def rozober_metriky(text: str) -> dict[str, float]:
+    """Text skopírovaný z TikTok Studia (alebo len čísla) -> {views, likes, comments, shares, saves}.
+    S popiskami (Zhliadnutia 1,2 tis.) sa číslo priradí k popisku na tom istom alebo nasledujúcom riadku.
+    Bez popiskov sa čísla berú v poradí: zhliadnutia, lajky, komentáre, zdieľania, uloženia."""
+    lines = [ln.strip() for ln in (text or "").splitlines() if ln.strip()]
+    out: dict[str, float] = {}
+    if any(_label(ln) for ln in lines):
+        for i, ln in enumerate(lines):
+            key = _label(ln)
+            if not key or key in out:
+                continue
+            m = NUM.search(ln)
+            if m:
+                out[key] = _num(m)
+            elif i + 1 < len(lines) and not _label(lines[i + 1]):
+                m = NUM.search(lines[i + 1])
+                if m:
+                    out[key] = _num(m)
+        return out
+    nums = [_num(m) for m in NUM.finditer(" ".join(lines))]
+    return {k: v for (k, _), v in zip(METRIC_LABELS, nums)}
+
+
+def fmt_num(v: float) -> str:
+    return str(int(v)) if float(v).is_integer() else str(round(v, 1))
+
+
+# ------------------------------------------------------------------ stav modelu v pár vetách
+
+
+def stav_modelu() -> dict:
+    log, metrics, state = read_csv(S / "videa-log.csv"), read_csv(S / "metriky.csv"), read_csv(S / "fazy.csv")
+    try:
+        import fazy
+        rates = fazy.video_rates(metrics)
+        faza, explore, nxt = fazy.phase(len(rates))
+    except Exception:  # noqa: BLE001 – prehľad nesmie spadnúť kvôli modelu
+        fazy, rates, faza, explore, nxt = None, {}, 1, 0.0, 15
+    made = len({r.get("video_id") for r in log if r.get("video_id")})
+    posted = len({r.get("video_id") for r in log if r.get("stav") == "publikovane"})
+    vety = []
+    if not made:
+        vety.append("Zatiaľ nebolo vyrobené ani naplánované žiadne video, model ešte nemá z čoho učiť.")
+    else:
+        vety.append(f"Vyrobených a naplánovaných videí: {made}, z toho spárovaných so zverejneným príspevkom: {posted}.")
+    vety.append(f"Zmeraných videí (aspoň 100 zhliadnutí a čísla zo zdieľaní a uložení): {len(rates)}.")
+    names = {"hacik": "háčiky", "nika": "niky", "styl_videa": "štýly videa", "caption_styl": "štýly popisu",
+             "tag_set": "sady hashtagov", "zaber": "zdroje záberov"}
+    act = {}
+    for r in state:
+        if r.get("stav") == "aktivne":
+            act.setdefault(r.get("dim"), []).append(r.get("id"))
+    if act:
+        parts = [f"{len(v)} {names.get(k, k)}" for k, v in act.items() if k in names]
+        vety.append("Teraz sa porovnáva: " + ", ".join(parts) + ".")
+    if nxt:
+        vety.append(f"Model je vo fáze {faza}: skúša málo možností naraz, aby sa z mála videí niečo dozvedel. "
+                    f"Ďalšie možnosti pridá od {nxt} zmeraných videí (chýba {max(nxt - len(rates), 0)}).")
+    else:
+        vety.append(f"Model je v poslednej fáze {faza}: na nové nápady ide {explore:.0%} videí.")
+    leader = ""
+    if fazy and len(rates) >= 5:
+        st = fazy.arm_stats(log, rates, "hook_id")
+        arms = [a for a in act.get("hacik", []) if a in st] or list(st)
+        pb = fazy.p_best(arms, st, seed="gui")
+        if pb:
+            best = max(pb, key=pb.get)
+            hook_text = next((h.get("text") or h.get("uryvok") or "" for h in read_csv(S / "hooky.csv")
+                              if h.get("lyric_ref") == best), "")
+            leader = f"Zatiaľ najlepšie vyzerá háčik {best}" + (f" („{hook_text[:40]}“)" if hook_text else "") + \
+                     f", šanca že je naozaj najlepší: {pb[best]:.0%}."
+            if pb[best] < 0.6:
+                leader += " To je ešte neisté, rozhodne až viac videí."
+    vety.append(leader or "Na víťaza je zatiaľ málo dát, preto sa všetko strieda rovnomerne. To je v poriadku.")
+    return {"vety": vety, "faza": faza, "zmerane": len(rates), "vyrobene": made, "zverejnene": posted}
+
+
+# ------------------------------------------------------------------ videá na schválenie
+
+
+def latest_variants(cfg: dict, song: str) -> list[dict]:
+    f = ROOT / (cfg.get("paths") or {}).get("output", "output") / song / "variants.json"
+    try:
+        return json.loads(f.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+
+
+def approval_file(cfg: dict, song: str) -> Path:
+    return ROOT / (cfg.get("paths") or {}).get("output", "output") / song / "schvalenie.json"
+
+
+def read_approval(cfg: dict, song: str) -> dict:
+    try:
+        d = json.loads(approval_file(cfg, song).read_text(encoding="utf-8"))
+        return d if isinstance(d.get("hlasy"), dict) else {"hlasy": {}}
+    except (OSError, ValueError, AttributeError):
+        return {"hlasy": {}}
+
+
+def set_approval(cfg: dict, song: str, video_id: str, hlas: int | None) -> dict:
+    d = read_approval(cfg, song)
+    if hlas is None:
+        d["hlasy"].pop(video_id, None)
+    else:
+        d["hlasy"][video_id] = int(hlas)
+    f = approval_file(cfg, song)
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(json.dumps(d, ensure_ascii=False, indent=1), encoding="utf-8")
+    return d
+
+
+def published_ids() -> set[str]:
+    return {r.get("video_id") for r in read_csv(S / "videa-log.csv") if r.get("video_id")}
+
+
+def videos_for_review(cfg: dict, song: str) -> list[dict]:
+    try:
+        import lavide
+        cap = lambda v, i: lavide.caption(cfg | {"_dir": ROOT}, v, i)  # noqa: E731
+    except Exception:  # noqa: BLE001
+        cap = lambda v, i: (v.get("caption_row") or {}).get("caption", "")  # noqa: E731
+    ap = read_approval(cfg, song)["hlasy"]
+    done = published_ids()
+    out = []
+    for i, v in enumerate(latest_variants(cfg, song)):
+        f = Path(v.get("file", ""))
+        try:
+            text = cap(v, i)
+        except Exception:  # noqa: BLE001
+            text = ""
+        out.append({"video_id": v["video_id"], "batch": v.get("batch", ""), "subor": rel_url(f) if f.exists() else "",
+                    "text": v.get("overlay", ""), "popis": text, "styl": (v.get("style") or {}).get("name", ""),
+                    "nika": (v.get("caption_row") or {}).get("niche", ""), "hlas": ap.get(v["video_id"]),
+                    "naplanovane": v["video_id"] in done})
+    return out
+
+
+def rel_url(f: Path) -> str:
+    return "/subor?p=" + str(f.resolve())
+
+
+# ------------------------------------------------------------------ zložka na mobil
+
+
+def mobile_items(cfg: dict, today: dt.date | None = None) -> dict:
+    folder = publish_folder(cfg)
+    today = today or dt.date.today()
+    done = {}
+    hf = folder / ".hotovo.json"
+    if hf.exists():
+        try:
+            done = json.loads(hf.read_text(encoding="utf-8"))
+        except ValueError:
+            done = {}
+    items = []
+    if folder.exists():
+        for day in sorted(folder.iterdir()):
+            try:
+                d = dt.date.fromisoformat(day.name)
+            except ValueError:
+                continue
+            if not day.is_dir() or d < today - dt.timedelta(days=1):
+                continue
+            for mp4 in sorted(day.glob("*.mp4")):
+                txt = mp4.with_suffix(".txt")
+                parts = {}
+                if txt.exists():
+                    cur = None
+                    for line in txt.read_text(encoding="utf-8").splitlines():
+                        m = re.match(r"=== (.+?) ===", line)
+                        if m:
+                            cur = m.group(1)
+                            parts[cur] = []
+                        elif cur:
+                            parts[cur].append(line)
+                key = f"{day.name}/{mp4.name}"
+                hhmm = mp4.name[:4]
+                items.append({"kluc": key, "den": day.name, "cas": f"{hhmm[:2]}:{hhmm[2:]}" if hhmm.isdigit() else "",
+                              "subor": rel_url(mp4), "texty": {k: "\n".join(v).strip() for k, v in parts.items()},
+                              "hotovo": bool(done.get(key))})
+    default = (cfg.get("publish") or {}).get("folder") in (None, "", "output/na-publikovanie")
+    return {"zlozka": str(folder), "predvolena": default, "polozky": items}
+
+
+def set_mobile_done(cfg: dict, key: str, val: bool) -> None:
+    folder = publish_folder(cfg)
+    folder.mkdir(parents=True, exist_ok=True)
+    hf = folder / ".hotovo.json"
+    d = {}
+    if hf.exists():
+        try:
+            d = json.loads(hf.read_text(encoding="utf-8"))
+        except ValueError:
+            d = {}
+    if val:
+        d[key] = dt.datetime.now().isoformat(timespec="minutes")
+    else:
+        d.pop(key, None)
+    hf.write_text(json.dumps(d, indent=1), encoding="utf-8")
+
+
+def open_folder(path: Path) -> None:
+    path.mkdir(parents=True, exist_ok=True)
+    if sys.platform.startswith("win"):
+        os.startfile(str(path))  # type: ignore[attr-defined]
+    elif sys.platform == "darwin":
+        subprocess.Popen(["open", str(path)])
+    else:
+        subprocess.Popen(["xdg-open", str(path)])
+
+
+# ------------------------------------------------------------------ metriky (riadky na doplnenie)
+
+
+def metric_rows(cfg: dict) -> list[dict]:
+    """Riadky strategy/metriky-rucne.csv; najprv doplní riadky pre už zverejnené videá (ako týždenný beh)."""
+    import publikovanie as pub
+
+    mf = S / "metriky-rucne.csv"
+    log = [r for r in read_csv(S / "videa-log.csv") if r.get("stav") in ("rucne", "publikovane") or r.get("postiz_post_id")]
+    platforms = ["tiktok"]
+    env = read_env() | dict(os.environ)
+    pc = cfg.get("publish") or {}
+    enabled = pc.get("platforms") or ["tiktok", "instagram", "youtube"]
+    if "youtube" in enabled and not (env.get("YOUTUBE_API_KEY") and str(pc.get("youtube_channel_id", "")).startswith("UC")):
+        platforms.append("youtube")
+    if "instagram" in enabled and not env.get("IG_ACCESS_TOKEN"):
+        platforms.append("instagram")
+    if log:
+        rows = pub.sync_manual(mf, log, [p for p in platforms if p in enabled])
+    else:
+        rows = pub.read_manual(mf)
+    return rows
+
+
+def save_metric_rows(updates: list[dict]) -> int:
+    import publikovanie as pub
+
+    mf = S / "metriky-rucne.csv"
+    rows = pub.read_manual(mf)
+    idx = {(r.get("platforma"), r.get("video_id")): r for r in rows}
+    n = 0
+    for u in updates:
+        r = idx.get((u.get("platforma"), u.get("video_id")))
+        if not r:
+            continue
+        for k in ("url", "views", "likes", "comments", "shares", "saves", "poznamka"):
+            if k in u and str(u[k]).strip() != str(r.get(k) or "").strip():
+                r[k] = str(u[k]).strip()
+                n += 1
+    with open(mf, "w", newline="", encoding="utf-8") as fh:
+        w = csv.DictWriter(fh, fieldnames=pub.MANUAL_FIELDS, extrasaction="ignore")
+        w.writeheader()
+        w.writerows(rows)
+    return n
+
+
+# ------------------------------------------------------------------ čo potrebujem od teba
+
+
+def computed_asks(cfg: dict) -> list[dict]:
+    """Otázky, ktoré panel vie zistiť sám (chýbajúce nastavenie, čakajúce hlasy, nevyplnené čísla)."""
+    asks = []
+    env = read_env() | {k: v for k, v in os.environ.items() if v}
+    if not shutil.which("ffmpeg"):
+        asks.append({"id": "_ffmpeg", "otazka": "Nainštalovať FFmpeg (program na skladanie videí)",
+                     "preco": "Bez neho sa nedajú vyrobiť videá ani narezať tvoje zábery.",
+                     "typ": "akcia", "akcia": "ffmpeg" if sys.platform.startswith("win") else "",
+                     "navod": "" if sys.platform.startswith("win") else "Mac: v Termináli brew install ffmpeg. Potom panel zavri a otvor znova."})
+    missing = [m for m in ("yaml", "requests") if not has_module(m)]
+    if missing or not has_module("faster_whisper"):
+        asks.append({"id": "_kniznice", "otazka": "Doinštalovať knižnice Pythonu",
+                     "preco": "Panel ich potrebuje na výrobu videí a sťahovanie metrík. Stačí kliknúť, trvá pár minút.",
+                     "typ": "akcia", "akcia": "kniznice"})
+    if not (env.get("PEXELS_API_KEY") or env.get("PIXABAY_API_KEY")):
+        asks.append({"id": "_pexels", "otazka": "Vlož kľúč Pexels (zadarmo na pexels.com/api)",
+                     "preco": "Bez neho panel nevie hľadať nové zábery na internete. Tvoje vlastné zábery fungujú aj bez neho.",
+                     "typ": "text", "ciel": "pexels", "nepovinne": True})
+    ws = cfg.get("weekly_song") or ""
+    for s in songs():
+        if s["id"] == ws and not s["audio"]:
+            asks.append({"id": "_audio", "otazka": f"Nahraj nahrávku piesne {s['nazov']} (MP3 alebo WAV)",
+                         "preco": "Týždenná dávka z nej strihá úryvky. Bez nej sa videá nevyrobia.",
+                         "typ": "subor", "ciel": "audio", "piesen": s["id"], "prijima": ",".join(AUDIO_EXT)})
+    try:
+        import zabery
+        con = zabery.connect()
+        c = zabery.counts(con)
+        con.close()
+    except Exception:  # noqa: BLE001
+        c = {"zostava": 0, "vlastne": 0}
+    if c.get("zostava"):
+        asks.append({"id": "_zabery", "otazka": f"Odhlasuj zábery ÁNO/NIE ({c['zostava']} čaká)",
+                     "preco": "Do videí idú len zábery, ktoré schváliš. Model sa z hlasov učí, aké zábery chceš.",
+                     "typ": "karta", "karta": "zabery"})
+    if c.get("vlastne", 0) < 10:
+        asks.append({"id": "_vlastne", "otazka": "Nahraj pár vlastných videí z mobilu (izba, ulica, bubny, skúška)",
+                     "preco": "Vlastné zábery pôsobia najmenej ako reklama. Stačia aj dlhé videá, panel si ich nareže sám.",
+                     "typ": "subor", "ciel": "vlastne", "prijima": ",".join(VIDEO_EXT), "nepovinne": True})
+    if ws:
+        rev = videos_for_review(cfg, ws)
+        todo = [v for v in rev if v["hlas"] is None and not v["naplanovane"]]
+        if todo:
+            asks.append({"id": "_videa", "otazka": f"Pozri {len(todo)} nových videí a daj ÁNO/NIE",
+                         "preco": "Na mobil idú len videá, ktoré schváliš.", "typ": "karta", "karta": "videa"})
+    now = dt.datetime.now()
+    empty = []
+    for r in read_csv(S / "metriky-rucne.csv"):
+        if any((r.get(k) or "").strip() for k in ("views", "likes", "comments", "shares", "saves")):
+            continue
+        try:
+            t = dt.datetime.fromisoformat((r.get("planovane") or "").replace(" ", "T"))
+        except ValueError:
+            continue
+        if now - t.replace(tzinfo=None) > dt.timedelta(days=2):
+            empty.append(r)
+    if empty:
+        asks.append({"id": "_metriky", "otazka": f"Doplň čísla pre {len(empty)} zverejnených videí (TikTok Studio)",
+                     "preco": "Model sa učí len z čísel. Stačí vložiť text zo štatistík alebo screenshot.",
+                     "typ": "karta", "karta": "metriky"})
+    if (cfg.get("publish") or {}).get("folder") in (None, "", "output/na-publikovanie"):
+        asks.append({"id": "_zlozka", "otazka": "Kam dávať videá na mobil? Vlož cestu k zložke Google Drive / OneDrive",
+                     "preco": "Keď je zložka synchronizovaná, videá máš hneď v mobile. Napr. C:/Users/ty/Google Drive/LaVide",
+                     "typ": "text", "ciel": "folder", "nepovinne": True})
+    return asks
+
+
+def all_asks(cfg: dict) -> list[dict]:
+    stored = [{**r, "zdroj": r.get("zdroj") or "projekt"} for r in dotazy.otvorene()]
+    return computed_asks(cfg) + stored
+
+
+# ------------------------------------------------------------------ úlohy na pozadí (jedna naraz)
+
+JOB_LOCK = threading.Lock()
+JOB: dict = {"id": 0, "nazov": "", "bezi": False, "krok": "", "pokrok": None, "riadky": [], "vysledok": "", "sprava": ""}
+FRIENDLY_ERRORS = [
+    (r"ffmpeg|ffprobe", "Chýba FFmpeg. V okne „Čo potrebujem od teba“ ho nainštaluješ jedným klikom."),
+    (r"No module named|ModuleNotFoundError", "Chýbajú knižnice. V okne „Čo potrebujem od teba“ klikni na Doinštalovať."),
+    (r"audio\.(wav|mp3)|Chýba audio|nenašiel som audio|audio\*", "Chýba nahrávka piesne. Nahraj ju v okne „Čo potrebujem od teba“."),
+    (r"Najprv spusti render", "Najprv vyrob dávku (karta Týždenná dávka)."),
+    (r"ConnectionError|Max retries|getaddrinfo|timed out", "Nepodarilo sa pripojiť na internet. Skús znova o chvíľu."),
+]
+
+
+def git_ready() -> bool:
+    return bool(shutil.which("git")) and (ROOT / ".git").exists()
+
+
+def git_pull_steps() -> list[tuple]:
+    return [("Sťahujem novinky z projektu", ["git", "pull", "--rebase", "--autostash"], True)] if git_ready() else []
+
+
+def git_push_steps(msg: str) -> list[tuple]:
+    if not git_ready():
+        return []
+    return [("Ukladám do projektu", ["git", "add", "strategy/"], True),
+            ("Ukladám do projektu", ["git", "commit", "-m", msg], True),
+            ("Ukladám do projektu", ["git", "push", "origin", "HEAD"], True)]
+
+
+def py(*args: str) -> list[str]:
+    return [sys.executable, *args]
+
+
+def job_steps(akcia: str, piesen: str = "") -> tuple[str, list[tuple]]:
+    if akcia == "zabery":
+        return "Hľadám nové zábery", [("Pripravujem zábery", py("zabery.py", "priprav"), False)]
+    if akcia == "tyzden":
+        return "Týždenná dávka", git_pull_steps() + [
+            ("Vyrábam týždennú dávku", py("lavide.py", "tyzden", "--bez-zverejnenia", *(["--piesen", piesen] if piesen else [])), False),
+            ("Prepočítavam štatistiku", py("tools/analyza.py"), True),
+        ] + git_push_steps("Ovládací panel: týždenná dávka, metriky, váhy")
+    if akcia == "zverejni":
+        return "Príprava na mobil", [
+            ("Kopírujem schválené videá do zložky na mobil", py("lavide.py", "publish", piesen, "--confirm", "--len-schvalene"), False),
+        ] + git_push_steps("Ovládací panel: plán zverejnenia")
+    if akcia == "metriky":
+        return "Spracovanie metrík", git_pull_steps() + [
+            ("Načítavam čísla", py("lavide.py", "metrics"), False),
+            ("Učím model", py("lavide.py", "weights"), True),
+            ("Prepočítavam štatistiku", py("tools/analyza.py"), True),
+        ] + git_push_steps("Ovládací panel: metriky")
+    if akcia == "ffmpeg":
+        return "Inštalácia FFmpeg", [("Inštalujem FFmpeg", ["winget", "install", "-e", "--id", "Gyan.FFmpeg",
+                                                            "--accept-source-agreements", "--accept-package-agreements"], False)]
+    if akcia == "kniznice":
+        return "Inštalácia knižníc", [("Inštalujem knižnice", py("-m", "pip", "install", "-r", "requirements.txt"), False)]
+    if akcia == "git":
+        return "Synchronizácia s projektom", git_pull_steps() + git_push_steps("Ovládací panel: odpovede a nastavenia")
+    raise ValueError(akcia)
+
+
+def friendly(lines: list[str]) -> str:
+    tail = "\n".join(lines[-40:])
+    for pat, msg in FRIENDLY_ERRORS:
+        if re.search(pat, tail, re.I):
+            return msg
+    return "Niečo sa nepodarilo. Podrobnosti sú nižšie, pošli ich Claude v projekte."
+
+
+JOB_TYP = {"zabery": "zabery", "tyzden": "davka", "zverejni": "zverejnenie", "metriky": "metriky",
+           "ffmpeg": "nastavenie", "kniznice": "nastavenie", "git": "projekt"}
+KEY_LINE = re.compile(r"->|dávka|fáza|spárovaných|ručné metriky|schválenie|Katalóg|katalóg záberov|^\s*!|zlyhal|Error|chyba", re.I)
+
+
+def key_lines(lines: list[str], k: int = 6) -> str:
+    """Pár riadkov, ktoré hovoria, čo sa stalo (do denníka)."""
+    hits = [ln.strip() for ln in lines if ln.strip() and not ln.startswith("──") and KEY_LINE.search(ln)]
+    return " · ".join(dict.fromkeys(hits[-k:]))
+
+
+def _run(nazov: str, steps: list[tuple], akcia: str = "") -> None:
+    env = {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUNBUFFERED": "1", "LAVIDE_GUI": "1"}
+    ok = True
+    for label, cmd, optional in steps:
+        JOB.update(krok=label, pokrok=None)
+        JOB["riadky"].append(f"── {label}")
+        try:
+            pr = subprocess.Popen(cmd, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env,
+                                  text=True, encoding="utf-8", errors="replace")
+        except OSError as e:
+            JOB["riadky"].append(f"! {e}")
+            if optional:
+                continue
+            ok = False
+            break
+        for line in pr.stdout:  # type: ignore[union-attr]
+            line = line.rstrip()
+            JOB["riadky"].append(line)
+            del JOB["riadky"][:-400]
+            m = re.match(r"\s*(\d+)/(\d+) (.+)", line)
+            if m and not line.lstrip().startswith("["):
+                JOB["krok"] = f"{label}: {m.group(3)}"
+            m = re.search(r"\[(\d+)/(\d+)\]", line)
+            if m:
+                JOB["pokrok"] = [int(m.group(1)), int(m.group(2))]
+        pr.wait()
+        if pr.returncode and not optional:
+            ok = False
+            break
+    JOB.update(bezi=False, vysledok="ok" if ok else "chyba", pokrok=None,
+               sprava="Hotovo." if ok else friendly(JOB["riadky"]))
+    try:
+        detail = key_lines(JOB["riadky"])
+        if not ok:
+            detail = f"{JOB['sprava']} {detail}"
+        dennik.zapis(JOB_TYP.get(akcia, "projekt"), nazov, detail, "ok" if ok else "chyba")
+    except OSError:
+        pass
+
+
+def start_job(akcia: str, piesen: str = "") -> tuple[bool, str]:
+    with JOB_LOCK:
+        if JOB["bezi"]:
+            return False, f"Práve beží: {JOB['nazov']}. Počkaj, kým dobehne."
+        nazov, steps = job_steps(akcia, piesen)
+        JOB.update(id=JOB["id"] + 1, nazov=nazov, bezi=True, krok="Spúšťam …", pokrok=None, riadky=[], vysledok="", sprava="")
+    threading.Thread(target=_run, args=(nazov, steps, akcia), daemon=True).start()
+    return True, nazov
+
+
+# ------------------------------------------------------------------ prehľad
+
+
+def overview(cfg: dict) -> dict:
+    sl = songs()
+    try:
+        import zabery
+        con = zabery.connect()
+        c = zabery.counts(con)
+        con.close()
+    except Exception:  # noqa: BLE001
+        c = {"spolu": 0, "ano": 0, "nie": 0, "zostava": 0, "vlastne": 0}
+    env = read_env()
+    return {"model": stav_modelu(), "zabery": c, "piesne": sl, "tyzdenna": cfg.get("weekly_song") or "",
+            "nastavenia": {"pexels": bool(env.get("PEXELS_API_KEY")), "pixabay": bool(env.get("PIXABAY_API_KEY")),
+                           "zlozka": str(publish_folder(cfg))},
+            "dotazy": len(all_asks(cfg)), "git": git_ready()}
+
+
+# ------------------------------------------------------------------ denník
+
+
+def git_changes(n: int = 15) -> list[dict]:
+    """Posledné zmeny v projekte (commity), aj tie, ktoré urobil projekt v Claude."""
+    if not git_ready():
+        return []
+    try:
+        out = subprocess.run(["git", "log", f"-{n}", "--date=format:%Y-%m-%d %H:%M", "--pretty=%ad\t%s"], cwd=ROOT,
+                             capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=10).stdout
+    except (OSError, subprocess.SubprocessError):
+        return []
+    return [{"cas": a, "text": b} for a, _, b in (ln.partition("\t") for ln in out.splitlines()) if b]
+
+
+def diary(cfg: dict | None = None) -> dict:
+    rows = dennik.citaj()
+    zdr = dennik.zdravie(rows)
+    asks = [a for a in computed_asks(cfg if cfg is not None else load_cfg()) if not a.get("nepovinne")]
+    if JOB["bezi"]:
+        zdr.insert(0, {"stav": "ok", "text": f"Práve beží: {JOB['nazov']} ({JOB['krok']})."})
+    if asks:
+        zdr.append({"stav": "pozor", "text": f"V okne „Čo potrebujem od teba“ je niečo pre teba (počet: {len(asks)}, nič naliehavé)."})
+    return {"zdravie": zdr, "suhrn": dennik.suhrn(rows), "zaznamy": list(reversed(rows[-200:])), "zmeny": git_changes()}
+
+
+# ------------------------------------------------------------------ server
+
+
+def make_server(port: int = PORT):
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    import zabery
+
+    class H(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def _html(self, b: bytes):
+            self.send_response(200); self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
+
+        def _json(self, obj, code=200):
+            zabery.send_json(self, obj, code)
+
+        def do_GET(self):
+            u = urlparse(self.path)
+            q = {k: v[0] for k, v in parse_qs(u.query).items()}
+            cfg = load_cfg()
+            try:
+                if u.path in ("/", "/index.html"):
+                    self._html(APP.encode())
+                elif u.path == "/zabery":
+                    self._html(zabery.page_html())
+                elif zabery.handle_get(self, self.path):
+                    pass
+                elif u.path == "/api/prehlad":
+                    self._json(overview(cfg))
+                elif u.path == "/api/uloha":
+                    self._json({k: (v[-200:] if k == "riadky" else v) for k, v in JOB.items()})
+                elif u.path == "/api/videa":
+                    s = q.get("piesen") or cfg.get("weekly_song") or ""
+                    self._json({"piesen": s, "videa": videos_for_review(cfg, s)})
+                elif u.path == "/api/mobil":
+                    self._json(mobile_items(cfg))
+                elif u.path == "/api/metriky":
+                    self._json({"riadky": metric_rows(cfg)})
+                elif u.path == "/api/dennik":
+                    self._json(diary())
+                elif u.path == "/api/dotazy":
+                    self._json({"dotazy": all_asks(cfg)})
+                elif u.path == "/subor":
+                    f = Path(q.get("p", ""))
+                    roots = [ROOT / "output", publish_folder(cfg)]
+                    if not f.is_file() or not inside(f, roots) or f.suffix.lower() not in VIDEO_EXT:
+                        self.send_error(404)
+                    else:
+                        zabery.send_file(self, f)
+                else:
+                    self.send_error(404)
+            except Exception as e:  # noqa: BLE001
+                self._json({"chyba": str(e)}, 500)
+
+        def do_POST(self):
+            u = urlparse(self.path)
+            q = {k: v[0] for k, v in parse_qs(u.query).items()}
+            n = int(self.headers.get("Content-Length", 0) or 0)
+            if u.path == "/api/nahraj":
+                return self._upload(q, n)
+            if n > 5 << 20:
+                return self._json({"chyba": "príliš veľké"}, 413)
+            try:
+                body = json.loads(self.rfile.read(n) or b"{}")
+            except ValueError:
+                return self._json({"chyba": "zlé dáta"}, 400)
+            if zabery.handle_post(self, u.path, body):
+                return
+            cfg = load_cfg()
+            try:
+                self._post(u.path, body, cfg)
+            except Exception as e:  # noqa: BLE001
+                self._json({"chyba": str(e)}, 500)
+
+        def _post(self, path: str, body: dict, cfg: dict):
+            if path == "/api/spusti":
+                if body.get("akcia") == "zverejni":
+                    h = read_approval(cfg, body.get("piesen", ""))["hlasy"]
+                    dennik.zapis("zverejnenie", "Schválenie videí",
+                                 f"{sum(v == 1 for v in h.values())} ÁNO, {sum(v == 0 for v in h.values())} NIE", "info")
+                ok, msg = start_job(body.get("akcia", ""), body.get("piesen", ""))
+                self._json({"ok": ok, "sprava": msg}, 200 if ok else 409)
+            elif path == "/api/schval":
+                s, vid = body.get("piesen", ""), body.get("video_id", "")
+                if not re.fullmatch(r"[\w-]+", s or "") or not vid:
+                    return self._json({"chyba": "zlé dáta"}, 400)
+                set_approval(cfg, s, vid, body.get("hlas"))
+                self._json({"ok": True})
+            elif path == "/api/mobil/hotovo":
+                set_mobile_done(cfg, body.get("kluc", ""), bool(body.get("hotovo")))
+                self._json({"ok": True})
+            elif path == "/api/otvor":
+                which = body.get("co")
+                open_folder(publish_folder(cfg) if which == "mobil" else ROOT / "footage" / "vlastne")
+                self._json({"ok": True})
+            elif path == "/api/rozober":
+                self._json({k: fmt_num(v) for k, v in rozober_metriky(body.get("text", "")).items()})
+            elif path == "/api/metriky":
+                n = save_metric_rows(body.get("riadky") or [])
+                started = start_job("metriky")[0] if body.get("spracuj") else False
+                self._json({"ulozene": n, "spustene": started})
+            elif path == "/api/dotaz":
+                self._answer(body, cfg)
+            elif path == "/api/vypni":
+                self._json({"ok": True})
+                threading.Thread(target=self.server.shutdown, daemon=True).start()
+            else:
+                self.send_error(404)
+
+        def _answer(self, body: dict, cfg: dict):
+            id_, odp = body.get("id", ""), str(body.get("odpoved", "")).strip()
+            if id_ == "_pexels":
+                set_env("PEXELS_API_KEY", odp)
+            elif id_ == "_folder" or id_ == "_zlozka":
+                CONFIG.write_text(set_config_value(CONFIG.read_text(encoding="utf-8"), "publish", "folder", odp.replace("\\", "/")),
+                                  encoding="utf-8")
+            elif id_ == "_tyzdenna":
+                if odp not in {s["id"] for s in songs()}:
+                    return self._json({"chyba": "neznáma pieseň"}, 400)
+                CONFIG.write_text(set_config_value(CONFIG.read_text(encoding="utf-8"), None, "weekly_song", odp), encoding="utf-8")
+            elif id_ == "_pixabay":
+                set_env("PIXABAY_API_KEY", odp)
+            elif body.get("zrus"):
+                dotazy.zrus(id_)
+            elif not dotazy.odpovedz(id_, odp):
+                return self._json({"chyba": "otázka sa nenašla"}, 404)
+            if id_.startswith("_"):
+                dennik.zapis("nastavenie", {"_pexels": "Kľúč Pexels uložený", "_pixabay": "Kľúč Pixabay uložený",
+                                            "_zlozka": "Zložka na mobil nastavená", "_folder": "Zložka na mobil nastavená",
+                                            "_tyzdenna": f"Pieseň na týždennú dávku: {odp}"}.get(id_, id_), "", "info")
+            else:
+                dennik.zapis("projekt", f"Odpoveď na otázku {id_}", "nechcem odpovedať" if body.get("zrus") else odp[:200], "info")
+            self._json({"ok": True})
+
+        def _upload(self, q: dict, n: int):
+            """Nahratie súboru (telo = súbor, názov v ?nazov=). ciel: audio | vlastne | screenshot | dotaz."""
+            ciel, name = q.get("ciel", ""), safe_name(q.get("nazov", ""))
+            ext = os.path.splitext(name)[1]
+            if n <= 0 or n > MAX_UPLOAD:
+                return self._json({"chyba": "súbor je prázdny alebo príliš veľký"}, 413)
+            if ciel == "audio":
+                song = q.get("piesen", "")
+                if song not in {s["id"] for s in songs()} or ext not in AUDIO_EXT:
+                    return self._json({"chyba": "pošli MP3 alebo WAV"}, 400)
+                for old in (ROOT / "songs" / song).glob("audio.*"):
+                    old.unlink()
+                dst = ROOT / "songs" / song / f"audio{ext}"
+            elif ciel == "vlastne":
+                if ext not in VIDEO_EXT:
+                    return self._json({"chyba": "pošli video (MP4 alebo MOV)"}, 400)
+                nika = re.sub(r"[^a-z_]", "", q.get("nika", ""))
+                d = ROOT / "footage" / "vlastne" / nika if nika else ROOT / "footage" / "vlastne"
+                dst = d / name
+            elif ciel == "screenshot":
+                if ext not in IMG_EXT:
+                    return self._json({"chyba": "pošli obrázok (PNG alebo JPG)"}, 400)
+                vid = re.sub(r"[^\w-]", "", q.get("video_id", ""))[:40] or "bez-videa"
+                dst = SCREENS / f"{dt.date.today()}_{vid}_{int(time.time())}{ext}"
+            elif ciel == "dotaz":
+                id_ = dotazy.bezpecne_id(q.get("id", ""))
+                if ext not in IMG_EXT + VIDEO_EXT + AUDIO_EXT + (".csv", ".txt", ".pdf", ".xlsx"):
+                    return self._json({"chyba": "tento typ súboru neberiem"}, 400)
+                dst = dotazy.ODPOVEDE / f"{id_}_{name}"
+            else:
+                return self._json({"chyba": "neznámy cieľ"}, 400)
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            tmp = dst.with_name(dst.name + ".part")
+            left = n
+            with open(tmp, "wb") as fh:
+                while left > 0:
+                    chunk = self.rfile.read(min(1 << 20, left))
+                    if not chunk:
+                        break
+                    fh.write(chunk)
+                    left -= len(chunk)
+            if left:
+                tmp.unlink(missing_ok=True)
+                return self._json({"chyba": "nahrávanie sa prerušilo"}, 400)
+            tmp.replace(dst)
+            dennik.zapis({"audio": "nastavenie", "vlastne": "zabery", "screenshot": "metriky", "dotaz": "projekt"}[ciel],
+                         {"audio": "Nahraná nahrávka piesne", "vlastne": "Nahrané vlastné video", "screenshot": "Nahraný screenshot metrík",
+                          "dotaz": "Nahraný súbor k otázke"}[ciel], dst.name, "info")
+            if ciel == "dotaz":
+                dotazy.odpovedz(q.get("id", ""), f"súbor: {dst.relative_to(ROOT).as_posix()}")
+            self._json({"ok": True, "subor": dst.name})
+
+    return ThreadingHTTPServer(("127.0.0.1", port), H)
+
+
+def main() -> None:
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError):
+            pass
+    os.chdir(ROOT)
+    for k, v in read_env().items():
+        os.environ.setdefault(k, v)
+    url = f"http://127.0.0.1:{PORT}/"
+    try:
+        srv = make_server(PORT)
+    except OSError:  # panel už beží (druhý dvojklik): len otvor prehliadač
+        import webbrowser
+        webbrowser.open(url)
+        return
+    print(f"LaVide ovládací panel beží na {url}")
+    print("Toto okno nechaj otvorené (môžeš ho minimalizovať). Zavrieš ho tlačidlom Vypnúť v paneli.")
+    if "--bez-prehliadaca" not in sys.argv:
+        import webbrowser
+        threading.Timer(0.8, lambda: webbrowser.open(url)).start()
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        pass
+
+
+APP = r"""<!doctype html><html lang="sk"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>LaVide – ovládací panel</title><style>
+:root{--bg:#111;--card:#1c1c1e;--line:#2c2c2e;--fg:#eee;--mut:#999;--ok:#27ae60;--no:#c0392b;--ac:#2980b9}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:15px system-ui,sans-serif}
+nav{display:flex;flex-wrap:wrap;gap:4px;padding:10px 14px;border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--bg);z-index:5;align-items:center}
+nav b{margin-right:12px;font-size:17px}nav button{background:none;border:0;color:var(--mut);font-size:15px;padding:8px 12px;border-radius:8px;cursor:pointer}
+nav button.on{background:var(--card);color:var(--fg)}.badge{background:var(--no);color:#fff;border-radius:10px;padding:1px 7px;font-size:12px;margin-left:4px}
+main{max-width:1100px;margin:0 auto;padding:18px}section{display:none}section.on{display:block}
+.card{background:var(--card);border-radius:12px;padding:16px;margin-bottom:12px}.mut{color:var(--mut);font-size:13px}
+.big{font-size:18px;padding:14px 26px;border:0;border-radius:10px;cursor:pointer;background:var(--ac);color:#fff}
+.btn{padding:8px 14px;border:0;border-radius:8px;cursor:pointer;background:#333;color:var(--fg);font-size:14px}
+.yes{background:var(--ok);color:#fff}.no{background:var(--no);color:#fff}button:disabled{opacity:.4;cursor:default}
+input[type=text],textarea,select{background:#000;color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:8px;font:inherit}
+textarea{width:100%}.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:12px}
+.vid{background:var(--card);border-radius:12px;padding:10px;border:2px solid transparent}.vid.y{border-color:var(--ok)}.vid.n{border-color:var(--no);opacity:.55}
+.vid video{width:100%;aspect-ratio:9/16;background:#000;border-radius:8px;object-fit:cover}
+.pop{white-space:pre-wrap;font-size:13px;max-height:120px;overflow:auto;background:#000;padding:8px;border-radius:6px;margin:6px 0}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.bar{height:10px;background:#333;border-radius:5px;overflow:hidden;margin:10px 0}
+.bar i{display:block;height:100%;background:var(--ac);width:0;transition:width .4s}pre{white-space:pre-wrap;font-size:12px;max-height:300px;overflow:auto;background:#000;padding:10px;border-radius:8px}
+iframe{width:100%;height:88vh;border:0;border-radius:12px;background:#111}table{width:100%;border-collapse:collapse;font-size:13px}
+td,th{padding:6px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}td input{width:70px}
+#job{position:fixed;right:14px;bottom:14px;width:340px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px;display:none;z-index:9}
+.ask{border-left:4px solid var(--ac)}.ask.opt{border-left-color:#555}h2{margin:4px 0 12px;font-size:20px}ul{margin:6px 0;padding-left:20px}
+</style>
+<nav><b>LaVide</b>
+<button data-t="dotazy">Čo potrebujem od teba<span id="nd" class="badge" hidden></span></button>
+<button data-t="zabery">Zábery</button><button data-t="tyzden">Týždenná dávka</button>
+<button data-t="videa">Videá</button><button data-t="mobil">Na mobil</button>
+<button data-t="metriky">Metriky</button><button data-t="model">Model</button><button data-t="dennik">Denník a postup</button>
+<span style="flex:1"></span><button class="btn" id="off">Vypnúť panel</button></nav>
+<main>
+<section id="dotazy"><h2>Čo potrebujem od teba</h2>
+<p class="mut">Sem píše model, skripty aj projekt v Claude, keď niečo potrebujú. Nič nie je naliehavé, vráť sa, keď budeš chcieť. Sivé sú nepovinné.</p>
+<div id="asks"></div></section>
+
+<section id="zabery"><div class="row" style="margin-bottom:10px"><h2 style="margin:0">Zábery ÁNO / NIE</h2>
+<button class="btn" onclick="run('zabery')">Nájsť nové zábery</button>
+<button class="btn" onclick="post('/api/otvor',{co:'vlastne'})">Otvoriť zložku s mojimi videami</button></div>
+<p class="mut">Platí pre všetky zábery: tvoje z mobilu, stock aj z internetu. „Nájsť nové zábery“ nareže tvoje videá a stiahne nových kandidátov. Šípky: → ÁNO, ← NIE.</p>
+<iframe id="zf" src="about:blank"></iframe></section>
+
+<section id="tyzden"><h2>Týždenná dávka</h2><div class="card">
+<p>Jedno tlačidlo: stiahne čísla, naučí model, vyrobí nové videá. Na mobil idú až po tvojom ÁNO v karte Videá.</p>
+<div class="row">Pieseň: <select id="song"></select>
+<button class="big" id="go" onclick="run('tyzden',{piesen:$('song').value})">Vyrobiť týždennú dávku</button></div>
+<p class="mut">Trvá to 10–40 minút podľa počítača. Panel môžeš nechať tak, stav vidíš vpravo dole.</p></div></section>
+
+<section id="videa"><div class="row" style="margin-bottom:10px"><h2 style="margin:0">Videá na schválenie</h2>
+<span class="mut" id="vsum"></span><span style="flex:1"></span>
+<button class="big" id="pub" onclick="run('zverejni',{piesen:VS})">Pripraviť schválené na mobil</button></div>
+<p class="mut">Pozri video aj popis. ÁNO = pôjde na mobil, NIE = nikdy sa nezverejní.</p><div class="grid" id="vids"></div></section>
+
+<section id="mobil"><div class="row" style="margin-bottom:10px"><h2 style="margin:0">Na mobil</h2><span style="flex:1"></span>
+<button class="btn" onclick="post('/api/otvor',{co:'mobil'})">Otvoriť zložku</button></div>
+<p class="mut" id="mfold"></p><div id="mitems"></div></section>
+
+<section id="metriky"><h2>Metriky</h2>
+<div class="card"><b>Rýchlo:</b> v TikTok Studiu otvor štatistiky videa, označ a skopíruj text (alebo len napíš 5 čísel: zhliadnutia, lajky, komentáre, zdieľania, uloženia), vyber video a vlož sem.
+<div class="row" style="margin-top:8px"><select id="mrow"></select></div>
+<textarea id="mpaste" rows="4" placeholder="napr. Zhliadnutia 1,2 tis.  Páči sa mi to 85 ... alebo: 1200 85 4 12 30"></textarea>
+<div class="row"><button class="btn" onclick="paste()">Vložiť do riadku</button>
+<span class="mut">alebo screenshot:</span><input type="file" id="mshot" accept="image/*" multiple onchange="shots()"><span id="mshotok" class="mut"></span></div>
+<p class="mut">Screenshoty sa uložia do projektu a Claude ich pri ďalšej analýze prepíše do čísel.</p></div>
+<div class="card"><table><thead><tr><th>Kedy</th><th>Kde</th><th>Video</th><th>Zhliad.</th><th>Lajky</th><th>Koment.</th><th>Zdieľ.</th><th>Ulož.</th><th>Odkaz</th></tr></thead><tbody id="mtab"></tbody></table>
+<div class="row" style="margin-top:10px"><button class="big" onclick="saveM()">Uložiť a naučiť model</button><span id="msaved" class="mut"></span></div></div></section>
+
+<section id="model"><h2>Stav modelu</h2><div class="card" id="mvety"></div>
+<div class="card"><b>Zábery</b><div id="zstat" class="mut"></div></div>
+<div class="card"><b>Nastavenia</b><div class="mut" id="nast"></div>
+<div class="row" style="margin-top:8px">Pieseň na týždennú dávku: <select id="wsong"></select><button class="btn" onclick="setW()">Uložiť</button></div>
+<div class="row" style="margin-top:8px"><input type="text" id="pix" placeholder="kľúč Pixabay (nepovinné)"><button class="btn" onclick="setPix()">Uložiť</button></div></div></section>
+<section id="dennik"><h2>Denník a postup</h2><p class="mut">Len na kontrolu. Čo systém robil a zlepšil, nič od teba nečaká.</p>
+<div class="card"><b>Zdravie</b><div id="dzdr"></div></div>
+<div class="card"><b>Posledných 7 dní</b><div id="dsum"></div></div>
+<div class="card"><div class="row"><b>Záznamy</b><select id="dfil" onchange="loadDen()"><option value="">všetko</option><option value="chyba">len chyby</option>
+<option value="davka">dávky</option><option value="zverejnenie">na mobil</option><option value="metriky">metriky</option><option value="model">model</option>
+<option value="zabery">zábery</option><option value="nastavenie">nastavenia</option><option value="projekt">projekt</option></select></div>
+<table><tbody id="dtab"></tbody></table></div>
+<div class="card"><b>Zmeny v projekte</b> <span class="mut">(aj tie, čo urobil Claude v projekte)</span><table><tbody id="dgit"></tbody></table></div></section>
+</main>
+<div id="job"><b id="jn"></b><div id="jk" class="mut"></div><div class="bar"><i id="jb"></i></div><div id="jm"></div>
+<details><summary class="mut">podrobnosti</summary><pre id="jl"></pre></details><button class="btn" onclick="$('job').style.display='none'">Skryť</button></div>
+<script>
+const $=id=>document.getElementById(id);let VS='',lastJob=0,curTab='dotazy',MROWS=[];
+async function get(u){const r=await fetch(u);return r.json()}
+async function post(u,b){const r=await fetch(u,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b||{})});return r.json()}
+function esc(s){return (s??'').toString().replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
+document.querySelectorAll('nav button[data-t]').forEach(b=>b.onclick=()=>tab(b.dataset.t));
+function tab(t){curTab=t;document.querySelectorAll('nav button[data-t]').forEach(b=>b.classList.toggle('on',b.dataset.t===t));
+ document.querySelectorAll('section').forEach(s=>s.classList.toggle('on',s.id===t));
+ if(t==='zabery'&&$('zf').src.endsWith('blank'))$('zf').src='/zabery';if(t==='zabery')$('zf').contentWindow.focus();
+ ({dotazy:loadAsks,videa:loadVids,mobil:loadMob,metriky:loadMet,model:loadOv,tyzden:loadOv,dennik:loadDen})[t]?.()}
+$('off').onclick=async()=>{if(!confirm('Vypnúť panel?'))return;await post('/api/vypni');document.body.innerHTML='<p style="padding:40px">Panel je vypnutý. Znova ho spustíš dvojklikom na gui.bat.</p>'};
+async function run(a,extra){const j=await post('/api/spusti',Object.assign({akcia:a},extra||{}));if(!j.ok)alert(j.sprava);poll()}
+async function poll(){const j=await get('/api/uloha');if(!j.id)return;$('job').style.display='block';$('jn').textContent=j.nazov+(j.bezi?' …':'');
+ $('jk').textContent=j.krok||'';$('jm').textContent=j.sprava||'';$('jm').style.color=j.vysledok==='chyba'?'#e74c3c':'#2ecc71';
+ $('jb').style.width=j.bezi?(j.pokrok?(100*j.pokrok[0]/j.pokrok[1])+'%':'15%'):'100%';$('jl').textContent=(j.riadky||[]).join('\n');
+ document.querySelectorAll('.big').forEach(b=>b.disabled=j.bezi);
+ if(j.bezi)setTimeout(poll,1500);else if(lastJob!==j.id){lastJob=j.id;tab(curTab);refreshBadge()}}
+async function loadOv(){const o=await get('/api/prehlad');
+ $('mvety').innerHTML=o.model.vety.map(v=>'<p>'+esc(v)+'</p>').join('');
+ const z=o.zabery;$('zstat').textContent=`${z.spolu} záberov v katalógu: ${z.ano} schválených, ${z.nie} zamietnutých, ${z.zostava} čaká na hlas, ${z.vlastne} tvojich.`;
+ const opts=o.piesne.map(s=>`<option value="${esc(s.id)}" ${s.id===o.tyzdenna?'selected':''}>${esc(s.nazov)}${s.audio?'':' (chýba nahrávka)'}</option>`).join('');
+ $('song').innerHTML=opts;$('wsong').innerHTML=opts;
+ $('nast').innerHTML=`Kľúč Pexels: ${o.nastavenia.pexels?'✓':'chýba'} · Pixabay: ${o.nastavenia.pixabay?'✓':'nie'}<br>Zložka na mobil: ${esc(o.nastavenia.zlozka)}<br>Synchronizácia s projektom: ${o.git?'zapnutá':'vypnutá (nevadí)'}`;
+ badge(o.dotazy)}
+function badge(n){$('nd').hidden=!n;$('nd').textContent=n}
+async function refreshBadge(){const j=await get('/api/dotazy');badge(j.dotazy.length)}
+async function setW(){await post('/api/dotaz',{id:'_tyzdenna',odpoved:$('wsong').value});loadOv()}
+async function setPix(){/* Pixabay: rovnaký mechanizmus ako Pexels */await post('/api/dotaz',{id:'_pixabay',odpoved:$('pix').value});$('pix').value='';loadOv()}
+async function loadAsks(){const j=await get('/api/dotazy');badge(j.dotazy.length);
+ if(!j.dotazy.length){$('asks').innerHTML='<div class="card">Nič nepotrebujem. Všetko beží. 🙂</div>';return}
+ $('asks').innerHTML=j.dotazy.map((d,i)=>{let a='';
+  if(d.typ==='text')a=`<div class="row"><input type="text" id="a${i}" style="flex:1"><button class="btn yes" onclick="ans(${i})">Uložiť</button></div>`;
+  else if(d.typ==='ano_nie')a=`<div class="row"><button class="btn yes" onclick="ans(${i},'ÁNO')">ÁNO</button><button class="btn no" onclick="ans(${i},'NIE')">NIE</button></div>`;
+  else if(d.typ==='subor')a=`<div class="row">${d.ciel==='vlastne'?'<select id="n'+i+'"><option value="">nika: neviem</option>'+NIKY.map(n=>'<option>'+n+'</option>').join('')+'</select>':''}<input type="file" id="a${i}" ${d.ciel==='vlastne'?'multiple':''} accept="${esc(d.prijima||'')}"><button class="btn yes" onclick="up(${i})">Nahrať</button><span id="u${i}" class="mut"></span></div>`;
+  else if(d.typ==='akcia')a=d.akcia?`<button class="btn yes" onclick="run('${d.akcia}')">Urobiť</button>`:`<p class="mut">${esc(d.navod)}</p>`;
+  else if(d.typ==='karta')a=`<button class="btn yes" onclick="tab('${d.karta}')">Otvoriť</button>`;
+  const z=d.id.startsWith('_')?'':`<button class="btn" style="float:right" onclick="ans(${i},'',true)">Nechcem odpovedať</button>`;
+  return `<div class="card ask ${d.nepovinne?'opt':''}">${z}<b>${esc(d.otazka)}</b><p class="mut">${esc(d.preco)}${d.zdroj?' · od: '+esc(d.zdroj):''}</p>${a}</div>`}).join('');window.ASKS=j.dotazy}
+const NIKY=['introvert','rano_po','piatok_vecer','situationship','red_flags','zly_den','skuskove','silvester','muzikanti','sk_cz_hudba'];
+async function ans(i,val,zrus){const d=ASKS[i];const v=val!==undefined?val:$('a'+i).value;
+ const j=await post('/api/dotaz',{id:d.ciel==='folder'?'_zlozka':d.id,odpoved:v,zrus:!!zrus});if(j.chyba)alert(j.chyba);loadAsks()}
+async function upload(file,params){const u='/api/nahraj?'+new URLSearchParams(Object.assign({nazov:file.name},params));
+ const r=await fetch(u,{method:'POST',body:file});return r.json()}
+async function up(i){const d=ASKS[i];const files=[...$('a'+i).files];if(!files.length)return;
+ for(const [k,f] of files.entries()){$('u'+i).textContent=`nahrávam ${k+1}/${files.length} …`;
+  const p=d.ciel==='audio'?{ciel:'audio',piesen:d.piesen}:d.ciel==='vlastne'?{ciel:'vlastne',nika:$('n'+i).value}:{ciel:'dotaz',id:d.id};
+  const j=await upload(f,p);if(j.chyba){alert(j.chyba);return}}
+ $('u'+i).textContent='hotovo';if(d.ciel==='vlastne'&&confirm('Nahraté. Narezať ich hneď na klipy na hlasovanie?'))run('zabery');setTimeout(loadAsks,800)}
+async function loadVids(){const j=await get('/api/videa');VS=j.piesen;const v=j.videa;
+ const y=v.filter(x=>x.hlas===1&&!x.naplanovane).length,c=v.filter(x=>x.hlas==null&&!x.naplanovane).length;
+ $('vsum').textContent=v.length?`${v.length} videí · ${y} schválených · ${c} čaká`:'';$('pub').disabled=!y;$('pub').textContent=`Pripraviť schválené na mobil (${y})`;
+ if(!v.length){$('vids').innerHTML='<div class="card">Zatiaľ tu nie sú žiadne videá. Vyrob ich v karte Týždenná dávka.</div>';return}
+ $('vids').innerHTML=v.map(x=>`<div class="vid ${x.hlas===1?'y':x.hlas===0?'n':''}">${x.subor?`<video src="${esc(x.subor)}" controls preload="metadata" playsinline></video>`:'<p class="mut">video chýba</p>'}
+  <div class="mut">${esc(x.styl)} · ${esc(x.nika)} ${x.naplanovane?' · už v pláne':''}</div><div><b>${esc(x.text)}</b></div><div class="pop">${esc(x.popis)}</div>
+  <div class="row"><button class="btn no" onclick="sch('${esc(x.video_id)}',0)">✗ NIE</button><button class="btn yes" onclick="sch('${esc(x.video_id)}',1)">✓ ÁNO</button>${x.hlas!=null?`<button class="btn" onclick="sch('${esc(x.video_id)}',null)">↶</button>`:''}</div></div>`).join('')}
+async function sch(id,h){await post('/api/schval',{piesen:VS,video_id:id,hlas:h});loadVids();refreshBadge()}
+async function loadMob(){const j=await get('/api/mobil');
+ $('mfold').innerHTML=`Zložka: ${esc(j.zlozka)}`+(j.predvolena?' · <b>Tip:</b> nastav zložku Google Drive/OneDrive v okne „Čo potrebujem od teba“, potom máš videá rovno v mobile.':'');
+ if(!j.polozky.length){$('mitems').innerHTML='<div class="card">Nič na zverejnenie. Schváľ videá v karte Videá a klikni „Pripraviť na mobil“.</div>';return}
+ let last='';$('mitems').innerHTML=j.polozky.map((x,i)=>{const h=x.den!==last?`<h3>${new Date(x.den).toLocaleDateString('sk',{weekday:'long',day:'numeric',month:'numeric'})}</h3>`:'';last=x.den;
+  const t=Object.entries(x.texty).map(([k,v],m)=>`<div class="mut">${esc(k)} <button class="btn" onclick="cp(this,${i},${m})">Kopírovať</button></div><div class="pop">${esc(v)}</div>`).join('');
+  return h+`<div class="card row" style="align-items:flex-start;${x.hotovo?'opacity:.5':''}"><video src="${esc(x.subor)}" controls preload="metadata" style="width:150px;aspect-ratio:9/16;background:#000;border-radius:8px"></video>
+  <div style="flex:1"><b>${esc(x.cas)}</b> <label><input type="checkbox" ${x.hotovo?'checked':''} onchange="post('/api/mobil/hotovo',{kluc:'${esc(x.kluc)}',hotovo:this.checked}).then(loadMob)"> zverejnené</label>${t}</div></div>`}).join('');window.MOB=j.polozky}
+function cp(b,i,m){navigator.clipboard.writeText(Object.values(MOB[i].texty)[m]);b.textContent='Skopírované ✓'}
+async function loadMet(){const j=await get('/api/metriky');MROWS=j.riadky;
+ $('mrow').innerHTML=MROWS.map((r,i)=>`<option value="${i}">${esc(r.planovane)} · ${esc(r.platforma)} · ${esc((r.text_na_obrazovke||'').slice(0,40))}</option>`).join('')||'<option>zatiaľ nie sú zverejnené videá</option>';
+ $('mtab').innerHTML=MROWS.map((r,i)=>`<tr><td>${esc(r.planovane)}</td><td>${esc(r.platforma)}</td><td>${esc((r.text_na_obrazovke||'').slice(0,40))}</td>`+
+  ['views','likes','comments','shares','saves'].map(k=>`<td><input type="text" data-i="${i}" data-k="${k}" value="${esc(r[k])}"></td>`).join('')+
+  `<td><input type="text" data-i="${i}" data-k="url" value="${esc(r.url)}" style="width:120px" placeholder="nepovinné"></td></tr>`).join('')}
+async function paste(){const i=+$('mrow').value;if(isNaN(i))return;const v=await post('/api/rozober',{text:$('mpaste').value});
+ if(!Object.keys(v).length){alert('V texte som nenašiel čísla.');return}
+ for(const [k,x] of Object.entries(v)){const e=document.querySelector(`#mtab input[data-i="${i}"][data-k="${k}"]`);if(e)e.value=x}$('mpaste').value='';$('msaved').textContent='Vložené, nezabudni Uložiť.'}
+async function shots(){const files=[...$('mshot').files];const r=MROWS[+$('mrow').value]||{};
+ for(const f of files){const j=await upload(f,{ciel:'screenshot',video_id:r.video_id||''});if(j.chyba){alert(j.chyba);return}}$('mshotok').textContent=`${files.length} uložené ✓`}
+async function saveM(){const rows=MROWS.map(r=>({platforma:r.platforma,video_id:r.video_id}));
+ document.querySelectorAll('#mtab input').forEach(e=>rows[+e.dataset.i][e.dataset.k]=e.value);
+ const j=await post('/api/metriky',{riadky:rows,spracuj:true});$('msaved').textContent=j.spustene?'Uložené, model sa učí (vpravo dole).':'Uložené. Model sa naučí, keď dobehne aktuálna úloha.';poll()}
+async function loadDen(){const j=await get('/api/dennik');const ic={ok:'✅',pozor:'⚠️',chyba:'❌',info:'·'};
+ $('dzdr').innerHTML=j.zdravie.map(z=>`<p>${ic[z.stav]} ${esc(z.text)}</p>`).join('');$('dsum').innerHTML=j.suhrn.map(x=>`<p>${esc(x)}</p>`).join('');
+ const f=$('dfil').value;const rows=j.zaznamy.filter(r=>!f||(f==='chyba'?r.vysledok==='chyba':r.typ===f));
+ $('dtab').innerHTML=rows.map(r=>`<tr><td style="white-space:nowrap">${esc(r.cas.replace('T',' '))}</td><td>${ic[r.vysledok]||''}</td><td><b>${esc(r.udalost)}</b><div class="mut">${esc(r.detail)}</div></td></tr>`).join('')||'<tr><td class="mut">Zatiaľ prázdne.</td></tr>';
+ $('dgit').innerHTML=j.zmeny.map(c=>`<tr><td style="white-space:nowrap">${esc(c.cas)}</td><td>${esc(c.text)}</td></tr>`).join('')||'<tr><td class="mut">Synchronizácia s projektom nie je zapnutá.</td></tr>'}
+tab('dotazy');loadOv();poll();
+</script></html>"""
+
+
+if __name__ == "__main__":
+    main()

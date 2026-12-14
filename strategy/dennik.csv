@@ -1,0 +1,3 @@
+cas,typ,udalost,detail,vysledok
+2026-12-14T07:42,projekt,Pridaný ovládací panel (gui.bat),"Karty: Čo potrebujem od teba, Zábery, Týždenná dávka, Videá, Na mobil, Metriky, Model, Denník a postup.",info
+2026-12-14T07:42,projekt,Rozhodnutie: týždenný beh nezverejňuje bez schválenia,tyzden.bat aj tlačidlo v paneli len vyrobia dávku; na mobil idú iba videá s ÁNO v karte Videá. Dôvod: zadanie chce ÁNO/NIE pred zverejnením.,info

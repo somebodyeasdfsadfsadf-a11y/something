@@ -1112,12 +1112,27 @@ def publish_folder(cfg: dict) -> Path:
     return v if v.is_absolute() else (cfg["_dir"] / v).resolve()
 
 
-def cmd_publish(cfg: dict, song: str, start: str | None, confirm: bool) -> None:
+def load_approval(cfg: dict, song: str) -> dict[str, int]:
+    """Schválenie videí z ovládacieho panela (gui.py): output/<pieseň>/schvalenie.json -> {video_id: 1 ÁNO | 0 NIE}."""
+    f = p(cfg, "output") / song / "schvalenie.json"
+    try:
+        return {k: int(v) for k, v in (json.loads(f.read_text(encoding="utf-8")).get("hlasy") or {}).items()}
+    except (OSError, ValueError, AttributeError):
+        return {}
+
+
+def cmd_publish(cfg: dict, song: str, start: str | None, confirm: bool, only_approved: bool = False) -> None:
     outdir = p(cfg, "output") / song
     vf = outdir / "variants.json"
     if not vf.exists():
         sys.exit("Najprv spusti render.")
     variants = json.loads(vf.read_text(encoding="utf-8"))
+    ap = load_approval(cfg, song)
+    if ap or only_approved:  # NIE z panela sa nikdy nezverejní; --len-schvalene = len videá s ÁNO
+        before = len(variants)
+        variants = [v for v in variants if ap.get(v["video_id"]) == 1 or (not only_approved and v["video_id"] not in ap)]
+        if before != len(variants):
+            print(f"  schválenie: {len(variants)} z {before} videí ide na zverejnenie")
     log = read_log(cfg)
     done = {(r["video_id"], r["platforma"]) for r in log if is_planned(r)}
     manual = publish_mode(cfg) == "manual"
@@ -1712,10 +1727,15 @@ def main() -> None:
         if c in ("publish", "release"):
             s.add_argument("--start", help="prvý deň YYYY-MM-DD")
             s.add_argument("--confirm", action="store_true", help="naozaj pripraviť zložku na zverejnenie (alebo nahrať do Postizu)")
+        if c == "publish":
+            s.add_argument("--len-schvalene", action="store_true", help="len videá schválené v ovládacom paneli (ÁNO)")
     st = sub.add_parser("stock", help="stiahne stock zábery (Pexels/Pixabay API)")
     st.add_argument("song")
     st.add_argument("--per-query", type=int, default=4)
     w = sub.add_parser("tyzden", help="týždenná údržba: metriky (a render ďalšej dávky, ak je pieseň v config weekly_song)")
+    w.add_argument("--piesen", help="pieseň namiesto config weekly_song")
+    w.add_argument("--bez-zverejnenia", action="store_true",
+                   help="len vyrobí dávku; na zverejnenie ide až po schválení v ovládacom paneli (gui.py)")
     m = sub.add_parser("metrics")
     m.add_argument("--days", type=int, default=30)
     sub.add_parser("weights", help="prepočíta váhy háčikov v hooky.csv (Thompson sampling)")
@@ -1735,7 +1755,7 @@ def main() -> None:
     elif a.cmd == "render":
         cmd_render(cfg, a.song, a.n, typ="release" if a.release else "test", preview=a.preview)
     elif a.cmd == "publish":
-        cmd_publish(cfg, a.song, a.start, a.confirm)
+        cmd_publish(cfg, a.song, a.start, a.confirm, a.len_schvalene)
     elif a.cmd == "release":
         print("1/4 zarovnanie textu"); ensure_aligned(cfg, a.song, a.realign)
         print("2/4 háčiky"); cmd_hooks(cfg, a.song)
@@ -1744,15 +1764,25 @@ def main() -> None:
     elif a.cmd == "stock":
         cmd_stock(cfg, a.song, a.per_query)
     elif a.cmd == "tyzden":
-        cmd_metrics(cfg, 30)
-        cmd_weights(cfg)
-        ws = cfg.get("weekly_song")
+        ws = a.piesen or cfg.get("weekly_song")
+        print("1/4 metriky"); cmd_metrics(cfg, 30)
+        print("2/4 váhy modelu"); cmd_weights(cfg)
         if ws:
-            print(f"ďalšia dávka pre {ws}")
+            print(f"3/4 popisy a háčiky pre {ws}")
             captions_batch(cfg, ws)
             cmd_hooks(cfg, ws)
+            print(f"4/4 videá pre {ws}")
             cmd_render(cfg, ws, None, typ="release")
-            cmd_publish(cfg, ws, None, confirm=True)
+            if a.bez_zverejnenia:
+                print("  -> dávka čaká na schválenie v ovládacom paneli")
+            else:
+                cmd_publish(cfg, ws, None, confirm=True)
+        if not os.environ.get("LAVIDE_GUI"):  # panel si zapisuje sám
+            try:
+                import dennik
+                dennik.zapis("davka", "Týždenný beh (tyzden.bat)", f"pieseň {ws or '-'}", "ok")
+            except OSError:
+                pass
     elif a.cmd == "metrics":
         cmd_metrics(cfg, a.days)
     elif a.cmd == "weights":

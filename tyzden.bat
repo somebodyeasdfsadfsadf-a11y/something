@@ -13,7 +13,7 @@ if "%GIT%"=="1" (
 ) else (
   echo ! git nie je nastaveny, preskakujem pull a push
 )
-python lavide.py tyzden >> tyzden.log 2>&1
+python lavide.py tyzden --bez-zverejnenia >> tyzden.log 2>&1
 set RC=%errorlevel%
 python tools\analyza.py >> tyzden.log 2>&1
 if "%GIT%"=="1" (

@@ -824,7 +824,7 @@ video{width:100%;height:100%;object-fit:cover}#info{max-width:560px;text-align:c
 <div id="wrap"><video id="v" autoplay muted loop playsinline></video></div>
 <div id="info"></div><div id="chips"></div>
 <div id="btns"><button id="no">✗ NIE</button><button id="undo">↶</button><button id="yes">✓ ÁNO</button></div>
-<div id="done">Front je prázdny. Spusti <code>python zabery.py stiahni</code> pre ďalších kandidátov.</div>
+<div id="done">Všetko odhlasované. Nové zábery nájdeš tlačidlom „Nájsť nové zábery“ v ovládacom paneli (alebo <code>zabery.bat</code>).</div>
 <script>
 const NIKY=__NIKY__;let q=[],cur=null,hist=[],sel=new Set();
 const $=id=>document.getElementById(id);
@@ -848,6 +848,81 @@ load();
 </script></html>"""
 
 
+def send_file(h, f: Path, ctype: str = "video/mp4") -> None:
+    """Pošle súbor s podporou Range (prehliadač tak vie v klipe pretáčať). Spoločné pre hlasovanie a ovládací panel."""
+    size = f.stat().st_size
+    a, b = 0, max(size - 1, 0)
+    m = re.match(r"bytes=(\d*)-(\d*)", h.headers.get("Range", ""))
+    if m and size:
+        a = int(m.group(1) or 0)
+        b = min(int(m.group(2)) if m.group(2) else size - 1, size - 1)
+        h.send_response(206); h.send_header("Content-Range", f"bytes {a}-{b}/{size}")
+    else:
+        h.send_response(200)
+    h.send_header("Content-Type", ctype); h.send_header("Accept-Ranges", "bytes")
+    h.send_header("Content-Length", str(b - a + 1 if size else 0)); h.end_headers()
+    with open(f, "rb") as fh:
+        fh.seek(a)
+        left = b - a + 1 if size else 0
+        try:
+            while left > 0:
+                chunk = fh.read(min(1 << 16, left))
+                if not chunk:
+                    break
+                h.wfile.write(chunk); left -= len(chunk)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
+
+def send_json(h, obj, code: int = 200) -> None:
+    b = json.dumps(obj, ensure_ascii=False).encode()
+    h.send_response(code); h.send_header("Content-Type", "application/json; charset=utf-8")
+    h.send_header("Content-Length", str(len(b))); h.end_headers(); h.wfile.write(b)
+
+
+def page_html() -> bytes:
+    return PAGE.replace("__NIKY__", json.dumps(list(NICHE_RULES))).encode()
+
+
+def handle_get(h, path: str, db: Path | None = None) -> bool:
+    """Cesty hlasovania (/api/front, /video/<id>). Vráti False, ak cesta nie je jeho. Volá ho aj gui.py."""
+    if not (path.startswith("/api/front") or path.startswith("/video/")):
+        return False
+    con = connect(db or DB_PATH)
+    try:
+        if path.startswith("/api/front"):
+            send_json(h, {"front": queue(con), "stav": counts(con)})
+        else:
+            from urllib.parse import unquote
+            r = con.execute("SELECT subor FROM klipy WHERE id=?", (unquote(path[7:]),)).fetchone()
+            f = absf(r["subor"]) if r else None
+            if not f or not f.exists():
+                h.send_error(404)
+            else:
+                send_file(h, f)
+    finally:
+        con.close()
+    return True
+
+
+def handle_post(h, path: str, body: dict, db: Path | None = None) -> bool:
+    """POST /api/hlas {id, hlas: 1|0|null, niky}. Vráti False, ak cesta nie je jeho."""
+    if path != "/api/hlas":
+        return False
+    hl = body.get("hlas")
+    if hl not in (0, 1, None) or not body.get("id"):
+        send_json(h, {"chyba": "zlý hlas"}, 400)
+        return True
+    niky = [n for n in body.get("niky") or [] if n in NICHE_RULES] if "niky" in body and hl is not None else None
+    con = connect(db or DB_PATH)
+    try:
+        vote(con, body["id"], hl, niky)
+        send_json(h, counts(con))
+    finally:
+        con.close()
+    return True
+
+
 def make_server(db: Path | None = None, port: int = 8765):
     db = db or DB_PATH
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -856,70 +931,18 @@ def make_server(db: Path | None = None, port: int = 8765):
         def log_message(self, *a):
             pass
 
-        def _json(self, obj, code=200):
-            b = json.dumps(obj, ensure_ascii=False).encode()
-            self.send_response(code); self.send_header("Content-Type", "application/json; charset=utf-8")
-            self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
-
         def do_GET(self):
-            con = connect(db)
-            try:
-                if self.path in ("/", "/index.html"):
-                    b = PAGE.replace("__NIKY__", json.dumps(list(NICHE_RULES))).encode()
-                    self.send_response(200); self.send_header("Content-Type", "text/html; charset=utf-8")
-                    self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
-                elif self.path.startswith("/api/front"):
-                    self._json({"front": queue(con), "stav": counts(con)})
-                elif self.path.startswith("/video/"):
-                    from urllib.parse import unquote
-                    r = con.execute("SELECT subor FROM klipy WHERE id=?", (unquote(self.path[7:]),)).fetchone()
-                    f = absf(r["subor"]) if r else None
-                    if not f or not f.exists():
-                        self.send_error(404); return
-                    self._file(f)
-                else:
-                    self.send_error(404)
-            finally:
-                con.close()
-
-        def _file(self, f: Path):
-            size = f.stat().st_size
-            a, b = 0, size - 1
-            m = re.match(r"bytes=(\d*)-(\d*)", self.headers.get("Range", ""))
-            if m:
-                a = int(m.group(1) or 0)
-                b = min(int(m.group(2)) if m.group(2) else size - 1, size - 1)
-                self.send_response(206); self.send_header("Content-Range", f"bytes {a}-{b}/{size}")
-            else:
-                self.send_response(200)
-            self.send_header("Content-Type", "video/mp4"); self.send_header("Accept-Ranges", "bytes")
-            self.send_header("Content-Length", str(b - a + 1)); self.end_headers()
-            with open(f, "rb") as fh:
-                fh.seek(a)
-                left = b - a + 1
-                try:
-                    while left > 0:
-                        chunk = fh.read(min(1 << 16, left))
-                        if not chunk:
-                            break
-                        self.wfile.write(chunk); left -= len(chunk)
-                except (BrokenPipeError, ConnectionResetError):
-                    pass
+            if self.path in ("/", "/index.html"):
+                b = page_html()
+                self.send_response(200); self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
+            elif not handle_get(self, self.path, db):
+                self.send_error(404)
 
         def do_POST(self):
-            if self.path != "/api/hlas":
-                self.send_error(404); return
             body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0)) or 0) or b"{}")
-            h = body.get("hlas")
-            if h not in (0, 1, None) or not body.get("id"):
-                self._json({"chyba": "zlý hlas"}, 400); return
-            niky = [n for n in body.get("niky") or [] if n in NICHE_RULES] if "niky" in body and h is not None else None
-            con = connect(db)
-            try:
-                vote(con, body["id"], h, niky)
-                self._json(counts(con))
-            finally:
-                con.close()
+            if not handle_post(self, self.path, body, db):
+                self.send_error(404)
 
     return ThreadingHTTPServer(("127.0.0.1", port), H)
 
@@ -1068,6 +1091,7 @@ def main() -> None:
     s = sub.add_parser("stiahni"); s.add_argument("-n", type=int, default=30); s.add_argument("--niky", nargs="*")
     s.add_argument("--pauza", type=float, default=2.0)
     sub.add_parser("sync"); sub.add_parser("stav")
+    sub.add_parser("priprav", help="kroky 1–3 bez otvorenia hlasovania (volá ovládací panel gui.py)")
     sn = sub.add_parser("snimky", help="kontaktné listy na vizuálne hodnotenie"); sn.add_argument("--vsetky", action="store_true")
     ho = sub.add_parser("hodnotenie", help="načíta CSV s hodnotením zo snímok"); ho.add_argument("subor")
     h = sub.add_parser("hlasuj"); h.add_argument("--port", type=int, default=8765)
@@ -1095,6 +1119,11 @@ def main() -> None:
             if not r:
                 print("  katalóg je prázdny"); break
             print(f"  {k + 1}. {r['id']:22s} {r['zdroj']:8s} hlas={r['hlas']} stock={r['stock_skore']} niky={r['niky']}")
+    elif a.cmd == "priprav":
+        print("1/3 vlastné videá"); cmd_import(con)
+        print("2/3 už stiahnuté zábery"); cmd_sync(con)
+        print("3/3 noví kandidáti z internetu"); cmd_stiahni(con)
+        print(cmd_stav(con))
     else:  # jeden príkaz na všetko
         print("1/4 vlastné videá"); cmd_import(con)
         print("2/4 už stiahnuté zábery"); cmd_sync(con)

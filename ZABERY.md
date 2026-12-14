@@ -5,6 +5,8 @@ ty na ne len klikáš ÁNO/NIE a generovanie videí berie len to, čo prešlo.
 
 ## Jeden príkaz
 
+Najjednoduchšie: v ovládacom paneli (`gui.bat`) karta **Zábery**, tam je hlasovanie aj tlačidlo **Nájsť nové zábery**.
+
     zabery.bat          (Windows, dvojklik)
     ./zabery.sh         (Mac/Linux)
 
