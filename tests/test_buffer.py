@@ -312,12 +312,16 @@ class BufferMetricsTest(unittest.TestCase):
             os.environ["BUFFER_API_KEY"] = "k"
             os.environ.pop("TIKTOK_CLIENT_KEY", None)
             os.environ.pop("TIKTOK_CLIENT_SECRET", None)
+            import historia  # bez siete a bez zápisu do skutočného strategy/historia-tiktok.csv
+            orig_hist = historia.fetch
+            historia.fetch = lambda *a, **k: []
             pub.bf_metrics = lambda rq, key, folder, now: [{"video_id": "v1", "platforma": "tiktok", "ucet": "tt-noc", "post_id": "p1",
                                                           "metrics": {"views": 900.0, "shares": 7.0}}]
             try:
                 lavide.cmd_metrics_free(cfg)
             finally:
                 pub.bf_metrics = orig
+                historia.fetch = orig_hist
                 for k, v in old.items():
                     if v is None:
                         os.environ.pop(k, None)
