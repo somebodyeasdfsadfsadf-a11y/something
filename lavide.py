@@ -659,7 +659,7 @@ def pick_clip(clips: list[Path], prefer: list[str], uses: dict[str, int]) -> Pat
     return best
 
 
-def plan_variants(cfg: dict, song: str, hooks: list[dict], n: int, seed: str) -> list[dict]:
+def plan_variants(cfg: dict, song: str, hooks: list[dict], n: int, seed: str, quiet: bool = False) -> list[dict]:
     """Balanced design: hooks get shares by weight, clips and overlay texts rotate without repeats."""
     rng = random.Random(seed)
     groups = list_clips(cfg, song)
@@ -730,7 +730,7 @@ def plan_variants(cfg: dict, song: str, hooks: list[dict], n: int, seed: str) ->
         variants.append(v)
     ids = [v["video_id"] for v in variants]
     dup = {i for i in ids if ids.count(i) > 1}
-    if dup:
+    if dup and not quiet:
         print(f"  ! {len(dup)} variant(y) by boli rovnaké (málo záberov alebo textov). Pridaj zábery do footage/.")
         seen, uniq = set(), []
         for v in variants:
@@ -848,6 +848,112 @@ def register_batch(cfg: dict, batch: str, typ: str, song: str, n: int) -> None:
         w.writerow({"batch": batch, "typ": typ, "piesen": song, "datum": dt.date.today().isoformat(), "videi": n})
 
 
+def phase_cfg(cfg: dict) -> dict:
+    """Štýly a zdroje záberov obmedzené na aktívne fázy modelu (tools/fazy.py)."""
+    rc = cfg.get("render", {})
+    sty, mix = fazy_aktivne(cfg, "styl_videa"), fazy_aktivne(cfg, "zaber")
+    if sty and any(s.get("name") in sty for s in rc.get("styles") or []):
+        rc = {**rc, "styles": [s for s in rc["styles"] if s.get("name") in sty]}
+    if mix and any(k in mix for k in rc.get("footage_mix") or {}):
+        rc = {**rc, "footage_mix": {k: w for k, w in rc["footage_mix"].items() if k in mix}}
+    return {**cfg, "render": rc}
+
+
+def pick_replacement(rejected: dict, candidates: list[dict], taken_ids: set[str], bad_clips: set[str],
+                     bad_texts: set[tuple[str, str]], batch_clips: set[str]) -> dict | None:
+    """Náhrada za zamietnuté video: nové video_id, iný záber, iná kombinácia háčik + text.
+    Prednosť má rovnaký háčik (úryvok) a záber, ktorý ešte nie je v dávke."""
+    ok = [c for c in candidates if c["video_id"] not in taken_ids and c["clip"] not in bad_clips
+          and (c["hook_id"], c["overlay"]) not in bad_texts]
+    if not ok:
+        return None
+    # 1. text z captions.csv (osobná veta aj popis), 2. rovnaký háčik, 3. záber, ktorý ešte nie je v dávke
+    return min(ok, key=lambda c: (not (c.get("caption_row") and (c.get("overlay") or "").strip()),
+                                  c["hook_id"] != rejected.get("hook_id"), c["clip"] in batch_clips))
+
+
+def cmd_nahrad(cfg: dict, song: str) -> list[dict]:
+    """Za každé video z poslednej dávky s NIE v paneli vyrobí jedno náhradné (iný záber alebo variant).
+    Zamietnutý záber a kombinácia háčik + text sa v náhradách už nepoužijú. Náhrada sa pridá do variants.json."""
+    outdir = p(cfg, "output") / song
+    vf = outdir / "variants.json"
+    if not vf.exists():
+        sys.exit("Najprv vyrob dávku.")
+    variants = json.loads(vf.read_text(encoding="utf-8"))
+    ap = load_approval(cfg, song)
+    rejected = [v for v in variants if ap.get(v["video_id"]) == 0]
+    done = {v.get("nahrada_za") for v in variants}
+    pending = [v for v in rejected if v["video_id"] not in done]
+    if not pending:
+        print("Žiadne zamietnuté video nečaká na náhradu.")
+        return []
+    d = song_dir(cfg, song)
+    al = load_aligned(cfg, song)
+    hf = d / "build" / "hooks.json"
+    hooks = json.loads(hf.read_text(encoding="utf-8")) if hf.exists() else cmd_hooks(cfg, song)
+    live = [h for h in hooks if h.get("vaha", 1) > 0] or hooks
+    rcfg = phase_cfg(cfg)
+    taken = {v["video_id"] for v in variants} | {r.get("video_id") for r in read_log(cfg)}
+    for f in outdir.glob("variants-*.json"):
+        try:
+            taken |= {v["video_id"] for v in json.loads(f.read_text(encoding="utf-8"))}
+        except (OSError, ValueError, KeyError):
+            pass
+    bad_clips = {v["clip"] for v in rejected}
+    bad_texts = {(v["hook_id"], v["overlay"]) for v in rejected}
+    audio = find_audio(d)
+    new = []
+    print(f"=== náhrady za {len(pending)} zamietnuté video(á) · {song} ===")
+    for i, rv in enumerate(pending, 1):
+        batch_clips = {v["clip"] for v in variants if ap.get(v["video_id"]) != 0}
+        cands, seen_ids = [], set()  # viac osív = viac rôznych záberov pre ten istý text
+        for k in range(8):
+            for c in plan_variants(rcfg, song, live, 3 * len(live), seed=f"{song}-nahrada-{rv['video_id']}-{k}", quiet=True):
+                if c["video_id"] not in seen_ids:
+                    seen_ids.add(c["video_id"])
+                    cands.append(c)
+        zab = None
+        try:
+            import zabery as zab
+            raw = cands
+            cands = zab.apply_to_variants(rcfg, raw, record=False, build=False)
+        except ImportError:
+            pass
+        bad_ids = {k for x in rejected for k in (x.get("klipy") or "").split(",") if k}
+        if bad_ids:
+            cands = [c for c in cands if not bad_ids & set((c.get("klipy") or "").split(","))]
+        v = pick_replacement(rv, cands, taken, bad_clips, bad_texts, batch_clips)
+        if not v:
+            print(f"  ! {rv['video_id']}: nie je iný záber ani text. Pridaj zábery (karta Zábery) a skús znova.")
+            continue
+        if zab and not Path(v["clip"]).exists():  # montáž z katalógu sa vyrobí až pre vybranú náhradu
+            built = zab.apply_to_variants(rcfg, raw, record=False, build=True)
+            v = next((b for b in built if b["video_id"] == v["video_id"]), v)
+            if not Path(v["clip"]).exists():
+                print(f"  ! {rv['video_id']}: záber sa nepodarilo pripraviť, skús znova.")
+                continue
+        v["batch"], v["typ"], v["nahrada_za"] = rv.get("batch", "T00"), rv.get("typ", "test"), rv["video_id"]
+        out = outdir / f"{v['batch']}_{v['video_id']}.mp4"
+        v["file"] = str(out)
+        print(f"  [{i}/{len(pending)}] {out.name}  za {rv['video_id']} · {Path(v['clip']).name} · {v['overlay'][:40]}")
+        if not out.exists():
+            render_one(rcfg, al, v, audio, out)
+        taken.add(v["video_id"])
+        variants.append(v)
+        new.append(v)
+        txt = json.dumps(variants, ensure_ascii=False, indent=1)  # po každom videu, nech sa pri chybe nič nestratí
+        vf.write_text(txt, encoding="utf-8")
+        bf = outdir / f"variants-{v['batch']}.json"
+        if bf.exists():
+            try:
+                bv = json.loads(bf.read_text(encoding="utf-8"))
+                bf.write_text(json.dumps(bv + [v], ensure_ascii=False, indent=1), encoding="utf-8")
+            except (OSError, ValueError):
+                pass
+    print(f"  -> {len(new)} náhradných videí, čakajú na ÁNO/NIE v karte Videá")
+    return new
+
+
 def cmd_render(cfg: dict, song: str, n: int | None = None, typ: str = "test", preview: bool = False) -> list[dict]:
     d = song_dir(cfg, song)
     al = load_aligned(cfg, song)
@@ -857,13 +963,7 @@ def cmd_render(cfg: dict, song: str, n: int | None = None, typ: str = "test", pr
         sys.exit("Žiadne háčiky na render.")
     n = n or (3 if preview else song_meta(cfg, song).get("videos", cfg.get("render", {}).get("videos_per_song", 15)))
     batch = "P" if preview else next_batch_id(cfg, typ)
-    rc = cfg.get("render", {})
-    sty, mix = fazy_aktivne(cfg, "styl_videa"), fazy_aktivne(cfg, "zaber")  # fázy modelu (tools/fazy.py)
-    if sty and any(s.get("name") in sty for s in rc.get("styles") or []):
-        rc = {**rc, "styles": [s for s in rc["styles"] if s.get("name") in sty]}
-    if mix and any(k in mix for k in rc.get("footage_mix") or {}):
-        rc = {**rc, "footage_mix": {k: w for k, w in rc["footage_mix"].items() if k in mix}}
-    cfg = {**cfg, "render": rc}
+    cfg = phase_cfg(cfg)
     variants = plan_variants(cfg, song, hooks, n, seed=f"{song}-{batch}")
     try:  # katalóg záberov (zabery.py): schválené a vlastné zábery majú prednosť, zamietnuté sa nepoužijú
         import zabery
@@ -1817,7 +1917,7 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--config", default=str(ROOT / "config.yaml"))
     sub = ap.add_subparsers(dest="cmd", required=True)
-    for c in ("align", "hooks", "render", "publish", "release"):
+    for c in ("align", "hooks", "render", "publish", "release", "nahrad"):
         s = sub.add_parser(c)
         s.add_argument("song")
         if c in ("render", "release"):
@@ -1855,6 +1955,8 @@ def main() -> None:
         cmd_align(cfg, a.song)
     elif a.cmd == "hooks":
         cmd_hooks(cfg, a.song)
+    elif a.cmd == "nahrad":
+        cmd_nahrad(cfg, a.song)
     elif a.cmd == "render":
         cmd_render(cfg, a.song, a.n, typ="release" if a.release else "test", preview=a.preview)
     elif a.cmd == "publish":
