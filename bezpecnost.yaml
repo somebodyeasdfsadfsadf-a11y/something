@@ -52,7 +52,8 @@ kategorie:
             '\blegaln', '\bnelegal', '\bzakon', '\bpokut', '\bzalob', '\bsud(e|u|y)?\b', '\badvokat', '\bprav[nm]\w* rad']
   vymyslene_tvrdenia:
     popis: neoverené tvrdenia o kapele a jej histórii (pravdivé dopíš do pravdive_fakty nižšie)
-    vzory: ['\bnapisal(a|i)? som (to|tuto|tuhle|ju|tento)', '\bnapisali sme', '\bked som (to )?pisal', '\bked sme (to )?pisali',
+    vzory: ['\bnapisal(a|i)? som (to|tuto|tuhle|ju|tento)', '\bnapisali sme', '\bsme (to |ho |ju |tuto |tento )?(na)?pisali',
+            '\bsom (to |ho |ju |tuto |tento )?(na)?pisal', '\b(refren|vers|pies\w*|text|track|song)\w* (sme|som) (na)?pisal', '\bked som (to )?pisal', '\bked sme (to )?pisali',
             '\bta(to|uto) pies[en]\w* je o\b', '\bpies[en]\w* (je )?o mojej', '\bvypredan', '\bture\b', '\bturne', '\bzlat\w* platn',
             '\bplatinov', '\bmilion\w* (streamov|zhliadnuti|vypoct)', '\bcislo 1\b', '\b#1\b', '\btop 1\b', '\bv radiu\b',
             '\bocenen', '\bnominac', '\bpodpisali sme', '\bnas koncert v', '\bhrali sme v', '\bvyhrali sme']
