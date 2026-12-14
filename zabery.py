@@ -39,7 +39,9 @@ NET_DIR = KAT / "internet"
 VIDEO_EXT = {".mp4", ".mov", ".m4v", ".webm", ".mkv", ".3gp"}
 REPO_URL = "https://github.com/somebodyeasdfsadfsadf-a11y/lavide-video"
 # Identifikácia pre servery: len verejný odkaz na projekt (LAVIDE_CONTACT ho môže nahradiť), nikdy nie e-mail automaticky.
-UA = f"LaVideFootage/0.3 ({os.environ.get('LAVIDE_CONTACT') or REPO_URL}; personal, non-commercial)"
+_CONTACT = os.environ.get("LAVIDE_CONTACT", "").strip()
+_CONTACT = _CONTACT if _CONTACT.startswith("https://") and "@" not in _CONTACT else REPO_URL  # len URL, nikdy e-mail
+UA = f"LaVideFootage/0.3 ({_CONTACT}; personal, non-commercial)"
 
 AFPS = 4            # snímky za sekundu pri analýze
 AW, AH = 48, 32     # veľkosť analyzovaných snímok (stačí na jas, farby, pohyb)

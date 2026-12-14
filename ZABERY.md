@@ -105,7 +105,7 @@ Polovica je zdroj (vlastné 0,05, Wikimedia 0,4, Pexels/Pixabay 0,7–0,75), pol
 | Mixkit | Free License dovoľuje sociálne siete aj hudobné videá bez uvedenia autora, ale podmienky (bod 9.10) zakazujú skripty/boty na hromadné sťahovanie | len ručne: pár klipov do `footage/stock/mixkit/` + riadok do `zdroje.csv`, potom `zabery.py sync` | ručne |
 | Internet Archive | licenciu si určuje nahrávajúci, často nespoľahlivá, väčšinou 4:3 480p | len doplnok, ručná kontrola | `archive_fetch.py --ia` |
 
-Sťahovanie je zdvorilé: oficiálne API, po jednom, pauza 2 s medzi požiadavkami (`--pauza`), rešpektuje `Retry-After`, identifikácia je len odkaz na projekt (`LAVIDE_CONTACT` ho môže nahradiť verejnou stránkou kapely). E-mail sa neposiela.
+Sťahovanie je zdvorilé: oficiálne API, po jednom, pauza 2 s medzi požiadavkami (`--pauza`), rešpektuje `Retry-After`, identifikácia je len odkaz na projekt (`LAVIDE_CONTACT` ho môže nahradiť verejným https odkazom, napr. stránkou kapely). E-mail sa neposiela nikdy, skript ho ignoruje.
 
 **Prečo Wikimedia doteraz padala na limite**: od 2026 dáva klientom bez kontaktu v User-Agent ~10 dotazov/min, s kontaktom (URL alebo e-mail) ~200/min. `tools/archive_fetch.py` teraz posiela odkaz na repo.
 
