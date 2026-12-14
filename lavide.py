@@ -1486,6 +1486,31 @@ def cmd_metrics_free(cfg: dict) -> None:
     manual_pl = ["tiktok"]
     from_api: dict[tuple[str, str], set] = {}
 
+    # 1) Buffer: čísla príspevkov, ktoré sme naplánovali (všetky účty, netreba TikTok aplikáciu)
+    sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
+    import buffer_fronta
+    bkey = buffer_fronta.api_key()
+    from_buffer: set[tuple[str, str]] = set()
+    if bkey and buffer_fronta.buffer_cfg(cfg)["enabled"]:
+        try:
+            bm = pub.bf_metrics(requests, bkey, publish_folder(cfg), now)
+        except (RuntimeError, requests.RequestException) as e:
+            print(f"  ! Buffer metriky: {e}")
+            bm = []
+        idx0 = {(r["platforma"], r["video_id"]): r for r in rows}
+        for m in bm:
+            r = idx0.get((m["platforma"], m["video_id"]))
+            if r is None:
+                continue
+            if r.get("stav") == "rucne":
+                r["stav"] = "publikovane"
+            from_buffer.add((m["platforma"], m["video_id"]))
+            for k, val in m["metrics"].items():
+                from_api.setdefault((m["platforma"], m["video_id"]), set()).add(k)
+                out.append({"stiahnute": stamp, "batch": r.get("batch", ""), "video_id": m["video_id"], "platforma": m["platforma"],
+                            "postiz_post_id": r.get("postiz_post_id", ""), "metrika": k, "hodnota": val, "sucet_za_obdobie": val})
+        print(f"  Buffer: čísla pre {len(from_buffer)} príspevkov")
+
     def apply(pl: str, posts: list[dict]) -> None:
         mine = [r for r in rows if r["platforma"] == pl]
         by_id = {po["id"]: po for po in posts}
@@ -1497,6 +1522,8 @@ def cmd_metrics_free(cfg: dict) -> None:
             if not po:
                 continue
             r.update({"postiz_post_id": po["id"], "video_url": po["url"], "stav": "publikovane"})
+            if (pl, r["video_id"]) in from_buffer:
+                continue  # čísla už prišli z Buffera, nezdvojovať
             for k, val in po["metrics"].items():
                 if val not in (None, ""):
                     from_api.setdefault((pl, r["video_id"]), set()).add(k)
@@ -1520,8 +1547,8 @@ def cmd_metrics_free(cfg: dict) -> None:
                 print(f"  ! TikTok {nazov}: {e} (ak token vypršal, pripoj účet znova v paneli: Nastavenie)")
         if posts:
             apply("tiktok", posts)
-        elif not accs:
-            print("  TikTok: API nepripojené (panel → Nastavenie), čísla zapíš do metriky-rucne.csv")
+        elif not accs and not from_buffer:
+            print("  TikTok: čísla idú z Buffera (kľúč v paneli → Nastavenie), inak ich vlož v karte Metriky")
     if "youtube" in enabled_platforms(cfg):
         key, ch = os.environ.get("YOUTUBE_API_KEY"), pc.get("youtube_channel_id") or os.environ.get("YOUTUBE_CHANNEL_ID")
         if key and ch and not str(ch).upper().startswith("DOPLN"):

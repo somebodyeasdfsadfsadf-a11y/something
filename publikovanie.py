@@ -729,3 +729,45 @@ def bf_fill(rq, key: str, folder: Path, platforms: list[str], tz, limit: int = B
 def bf_done_keys(folder: Path) -> set[tuple[str, str]]:
     """{(kľúč videa, platforma)} naplánované v Bufferi, aby ich PLAN.md a panel neponúkali na ručné zverejnenie."""
     return {(k, x.get("siet", u)) for k, e in bf_record(folder).items() for u, x in (e.get("kanaly") or {}).items()}
+
+
+# ------------------------------------------------------------------ metriky z Buffera (bez TikTok aplikácie)
+
+BF_METRIC_MAP = {"views": "views", "reactions": "likes", "likes": "likes", "comments": "comments",
+                 "shares": "shares", "saves": "saves", "reach": "reach"}
+
+
+def bf_post_metrics(rq, key: str, post_id: str) -> dict[str, float]:
+    """Čísla jedného príspevku z Buffera (osobný kľúč, scope insights). Buffer ich obnovuje 30 dní po zverejnení."""
+    q = "query($i: PostId!) { post(input: {id: $i}) { id metrics { type name value unit } metricsUpdatedAt } }"
+    post = bf_gql(rq, key, q, {"i": post_id}).get("post") or {}
+    out: dict[str, float] = {}
+    for m in post.get("metrics") or []:
+        k = BF_METRIC_MAP.get(str(m.get("type", "")).lower())
+        if k and m.get("unit", "count") == "count" and m.get("value") is not None:
+            out[k] = float(m["value"])
+    return out
+
+
+def bf_metrics(rq, key: str, folder: Path, now: dt.datetime | None = None, max_age_days: int = 45) -> list[dict]:
+    """Metriky všetkých našich príspevkov v Bufferi, ktoré sú už zverejnené (do max_age_days):
+    [{video_id, platforma, ucet, post_id, metrics}]. Chyba jedného príspevku sa preskočí."""
+    now = now or dt.datetime.now(dt.timezone.utc)
+    out = []
+    for k, e in bf_record(folder).items():
+        vid = Path(k).stem.split("_", 1)[-1]
+        for ucet, x in (e.get("kanaly") or {}).items():
+            try:
+                due = dt.datetime.fromisoformat(x["due"])
+            except (KeyError, ValueError):
+                continue
+            if due > now or now - due > dt.timedelta(days=max_age_days) or not x.get("post_id"):
+                continue
+            try:
+                met = bf_post_metrics(rq, key, x["post_id"])
+            except Exception as ex:  # noqa: BLE001
+                print(f"  ! Buffer metriky {ucet} {k}: {ex}")
+                continue
+            if met:
+                out.append({"video_id": vid, "platforma": x.get("siet", ucet), "ucet": ucet, "post_id": x["post_id"], "metrics": met})
+    return out

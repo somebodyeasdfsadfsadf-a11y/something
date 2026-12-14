@@ -3,7 +3,7 @@
     python tools/skuska.py
 
 Skontroluje knižnice, FFmpeg, pieseň a nahrávku, zábery, kľúč Pixabay (Pexels voliteľne), Buffer (kľúč, kanály, čo by sa
-naplánovalo – nič nenahrá), TikTok metriky pre každý účet a zložku na zverejnenie. Nič nezverejní ani nezapíše.
+naplánovalo – nič nenahrá), metriky (Buffer, TikTok voliteľne) a zložku na zverejnenie. Nič nezverejní ani nezapíše.
 Na konci vypíše, čo ešte chýba. Návratový kód 1, ak niečo chýba.
 """
 from __future__ import annotations
@@ -108,10 +108,15 @@ def main() -> int:
             print(f"  i naplánovalo by sa: {sum(res['odoslane'].values())} príspevkov "
                   f"({', '.join(f'{k} {v}' for k, v in res['odoslane'].items())})")
 
-    print("6/7 TikTok metriky")
+    print("6/7 metriky")
+    if bc["enabled"] and env.get("BUFFER_API_KEY"):
+        print("  i TikTok čísla idú z Buffera (pre zverejnené príspevky, 30 dní)")
     names = [str(u.get("nazov")) for u in bc["ucty"] if u.get("siet") == "tiktok"] or [""]
-    for n, o, t in overenie.tiktok(requests, env, names):
-        (ok(f"{n or 'tiktok'}: {t}") if o else nie(f"TikTok {n or 'účet'}: {t}"))
+    if env.get("TIKTOK_CLIENT_KEY"):
+        for n, o, t in overenie.tiktok(requests, env, names):
+            print(f"  {'✓' if o else 'i'} TikTok {n or 'účet'} priamo: {t} (nepovinné)")
+    elif not (bc["enabled"] and env.get("BUFFER_API_KEY")):
+        nie("metriky nepôjdu samé: chýba Buffer kľúč (alebo TikTok aplikácia)")
 
     print("7/7 týždenná dávka (bez výroby)")
     fz = ROOT / "strategy" / "fazy.csv"

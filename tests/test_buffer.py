@@ -276,3 +276,54 @@ class SetupTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BufferMetricsTest(unittest.TestCase):
+    def test_metrics_from_record(self):
+        class Fake:
+            def post(self, url, json=None, **kw):
+                pid = json["variables"]["i"]
+                return Resp(200, {"data": {"post": {"id": pid, "metrics": [
+                    {"type": "views", "name": "Views", "value": 1200 if pid == "p1" else 50, "unit": "count"},
+                    {"type": "reactions", "name": "Likes", "value": 80, "unit": "count"},
+                    {"type": "engagementRate", "name": "ER", "value": 4.2, "unit": "percentage"}]}}})
+        now = dt.datetime(2027, 1, 20, 8, 0, tzinfo=TZ)
+        with tempfile.TemporaryDirectory() as t:
+            f = Path(t)
+            pub.bf_save(f, {"2027-01-10/2130_v1.mp4": {"kanaly": {"tt-noc": {"siet": "tiktok", "post_id": "p1", "due": "2027-01-10T21:30:00+01:00"}}},
+                            "2027-01-25/2130_v2.mp4": {"kanaly": {"tt-hudba": {"siet": "tiktok", "post_id": "p2", "due": "2027-01-25T21:30:00+01:00"}}}})
+            got = pub.bf_metrics(Fake(), "k", f, now)
+        self.assertEqual(got, [{"video_id": "v1", "platforma": "tiktok", "ucet": "tt-noc", "post_id": "p1",
+                                "metrics": {"views": 1200.0, "likes": 80.0}}])
+
+    def test_metrics_free_uses_buffer(self):
+        import csv
+        import os
+        import lavide
+        with tempfile.TemporaryDirectory() as t:
+            t = Path(t)
+            cfg = {"_dir": t, "paths": {"log_csv": "strategy/videa-log.csv", "metrics_csv": "strategy/metriky.csv"},
+                   "publish": {"mode": "manual", "platforms": ["tiktok"], "folder": str(t / "out"), "buffer": {"enabled": True}}}
+            (t / "strategy").mkdir()
+            (t / "out").mkdir()
+            lavide.write_log(cfg, [{"video_id": "v1", "platforma": "tiktok", "datum": "2026-01-10T21:30:00+01:00", "popis": "x", "stav": "rucne"}])
+            orig = pub.bf_metrics
+            old = {k: os.environ.get(k) for k in ("BUFFER_API_KEY", "TIKTOK_CLIENT_KEY", "TIKTOK_CLIENT_SECRET")}
+            os.environ["BUFFER_API_KEY"] = "k"
+            os.environ.pop("TIKTOK_CLIENT_KEY", None)
+            os.environ.pop("TIKTOK_CLIENT_SECRET", None)
+            pub.bf_metrics = lambda rq, key, folder, now: [{"video_id": "v1", "platforma": "tiktok", "ucet": "tt-noc", "post_id": "p1",
+                                                          "metrics": {"views": 900.0, "shares": 7.0}}]
+            try:
+                lavide.cmd_metrics_free(cfg)
+            finally:
+                pub.bf_metrics = orig
+                for k, v in old.items():
+                    if v is None:
+                        os.environ.pop(k, None)
+                    else:
+                        os.environ[k] = v
+            with open(t / "strategy" / "metriky.csv", encoding="utf-8") as fh:
+                got = {r["metrika"]: r["hodnota"] for r in csv.DictReader(fh)}
+            self.assertEqual(got, {"views": "900.0", "shares": "7.0"})
+            self.assertEqual(lavide.read_log(cfg)[0]["stav"], "publikovane")
