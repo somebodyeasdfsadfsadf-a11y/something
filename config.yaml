@@ -54,16 +54,22 @@ render:
     margin_left: 130       # ~75 % šírky, vpravo väčšia rezerva kvôli tlačidlám
     margin_right: 190
     chars_per_line: 30
-  # A/B varianty textu (striedajú sa): veta + verš, len veta, len verš
+  # Vizuálne presety (striedajú sa; ak existuje strategy/fazy.csv, berú sa len aktívne z dimenzie styl_videa).
+  # A-dennik a B-vers = štýly vybrané 2026-12-14 (styly/README.md, nastavenie textu v styly/<name>.yaml).
+  # veta-vers = pôvodný štýl ako kontrola, aby sa dalo zmerať, či A/B sú lepšie.
   styles:
-    - name: veta-vers
-    - name: len-veta
-      verse: false
-    - name: len-vers
-      top: false
-      dim: 0.35
-    - name: karaoke-jemne  # biely text, slová sa rozsvecujú z 55 % na 100 %, bez farby
-      karaoke: true
+    - name: A-dennik       # čas ako v Poznámkach + 1 veta v 1. osobe, vľavo hore, mobilný vzhľad, bez verša
+      layout: dennik
+      look: phone
+      dim: 0.20
+      saturation: 0.85
+    - name: B-vers         # len verš v strede, riadky pomaly nabiehajú, tmavší pokojný obraz bez chvenia
+      layout: vers
+      look: none
+      dim: 0.45
+      saturation: 0.70
+    - name: veta-vers      # kontrola: veta hore + verš dole
+  # Vypnuté (po výbere štýlov): len-veta, len-vers (verse: false / top: false, dim: 0.35), karaoke-jemne (karaoke: true)
 
 stock:
   # Hľadania sa automaticky odvodia z textu piesne (vlak, dážď, auto ...). Vlastné: song.yaml -> stock_queries
