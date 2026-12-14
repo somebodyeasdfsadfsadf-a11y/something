@@ -34,6 +34,7 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tools"))
 
 import audit  # noqa: E402
+import automat  # noqa: E402
 import dennik  # noqa: E402
 import dotazy  # noqa: E402
 
@@ -853,6 +854,13 @@ def job_steps(akcia: str, piesen: str = "") -> tuple[str, list[tuple]]:
         return "Skúšobný beh", [("Kontrolujem celý reťazec (nič sa nezverejní)", py("tools/skuska.py"), False)]
     if akcia == "buffer":
         return "Buffer", [("Dopĺňam frontu Buffera", py("tools/buffer_fronta.py"), False)]
+    if akcia == "model":
+        return "Týždenný model", git_pull_steps() + [
+            ("Krok modelu (fázy, dosah)", py("tools/fazy.py", "krok"), False),
+            ("Prepočítavam štatistiku", py("tools/analyza.py"), True),
+        ] + git_push_steps("Automatika: týždenný model")
+    if akcia.startswith("auto_") and akcia[5:] in automat.ULOHY:  # úloha automatiky spustená ručne z panela
+        return automat.kroky(akcia[5:], sys.modules[__name__])
     if akcia == "ffmpeg":
         return "Inštalácia FFmpeg", [("Inštalujem FFmpeg", ["winget", "install", "-e", "--id", "Gyan.FFmpeg",
                                                             "--accept-source-agreements", "--accept-package-agreements"], False)]
@@ -871,7 +879,7 @@ def friendly(lines: list[str]) -> str:
     return "Niečo sa nepodarilo. Podrobnosti sú nižšie, pošli ich Claude v projekte."
 
 
-JOB_TYP = {"zabery": "zabery", "tyzden": "davka", "zverejni": "zverejnenie", "metriky": "metriky", "tiktok": "nastavenie", "schranka": "zverejnenie", "buffer": "zverejnenie", "skuska": "nastavenie", "nahrad": "davka",
+JOB_TYP = {"zabery": "zabery", "model": "model", "tyzden": "davka", "zverejni": "zverejnenie", "metriky": "metriky", "tiktok": "nastavenie", "schranka": "zverejnenie", "buffer": "zverejnenie", "skuska": "nastavenie", "nahrad": "davka",
            "ffmpeg": "nastavenie", "kniznice": "nastavenie", "git": "projekt"}
 KEY_LINE = re.compile(r"TikTok|->|dávka|fáza|spárovaných|ručné metriky|schválenie|Katalóg|katalóg záberov|^\s*!|zlyhal|Error|chyba", re.I)
 
@@ -920,9 +928,18 @@ def _run(nazov: str, steps: list[tuple], akcia: str = "") -> None:
         detail = key_lines(JOB["riadky"])
         if not ok:
             detail = f"{JOB['sprava']} {detail}"
-        dennik.zapis(JOB_TYP.get(akcia, "projekt"), nazov, detail, "ok" if ok else "chyba")
+        dennik.zapis(JOB_TYP.get(akcia.removeprefix("auto_"), "projekt"), nazov, detail, "ok" if ok else "chyba")
     except OSError:
         pass
+    if akcia.startswith("auto_"):
+        automat.zaznamenaj(akcia[5:], "ok" if ok else "chyba", "" if ok else JOB["sprava"])
+
+
+def _run_locked(nazov: str, steps: list[tuple], akcia: str) -> None:
+    try:
+        _run(nazov, steps, akcia)
+    finally:
+        automat.odomkni()
 
 
 def start_job(akcia: str, piesen: str = "") -> tuple[bool, str]:
@@ -930,8 +947,10 @@ def start_job(akcia: str, piesen: str = "") -> tuple[bool, str]:
         if JOB["bezi"]:
             return False, f"Práve beží: {JOB['nazov']}. Počkaj, kým dobehne."
         nazov, steps = job_steps(akcia, piesen)
+        if not automat.zamkni(nazov):  # automatika na pozadí (Plánovač úloh) práve niečo robí
+            return False, f"Na pozadí práve beží: {automat.zamok_drzi()}. Počkaj, kým dobehne."
         JOB.update(id=JOB["id"] + 1, nazov=nazov, bezi=True, krok="Spúšťam …", pokrok=None, riadky=[], vysledok="", sprava="")
-    threading.Thread(target=_run, args=(nazov, steps, akcia), daemon=True).start()
+    threading.Thread(target=_run_locked, args=(nazov, steps, akcia), daemon=True).start()
     return True, nazov
 
 
@@ -1035,6 +1054,8 @@ def make_server(port: int = PORT):
                     self._json({"dotazy": all_asks(cfg)})
                 elif u.path == "/api/audit":
                     self._json(audit.stav() | {"ciel": ciel_stav()})
+                elif u.path == "/api/automat":
+                    self._json(automat.prehlad())
                 elif u.path == "/subor":
                     f = Path(q.get("p", ""))
                     roots = [ROOT / "output", publish_folder(cfg)]
@@ -1142,6 +1163,20 @@ def make_server(port: int = PORT):
                     return self._json({"ok": False, "sprava": "Najprv vlož kľúč Buffer API (okno „Čo potrebujem od teba“)."})
                 ok, msg = start_job("buffer")
                 self._json({"ok": ok, "sprava": msg})
+            elif path == "/api/automat":
+                uloha, akcia = str(body.get("uloha") or ""), str(body.get("akcia") or "")
+                if uloha and uloha not in automat.ULOHY:
+                    return self._json({"chyba": "neznáma úloha"}, 400)
+                if akcia == "spusti" and uloha:
+                    ok, msg = start_job("auto_" + uloha)
+                    return self._json({"ok": ok, "sprava": msg})
+                if akcia not in ("zapni", "vypni"):
+                    return self._json({"chyba": "neznáma akcia"}, 400)
+                chyby = (automat.zapni if akcia == "zapni" else automat.vypni)([uloha] if uloha else None)
+                dennik.zapis("nastavenie", f"Automatika: {'zapnutá' if akcia == 'zapni' else 'vypnutá'} "
+                             f"{automat.ULOHY[uloha]['nazov'] if uloha else 'všetky úlohy'}", " · ".join(chyby),
+                             "chyba" if chyby else "info")
+                self._json({"ok": not chyby, "chyby": chyby} | automat.prehlad())
             elif path == "/api/audit":
                 try:
                     r = audit.rozhodni(str(body.get("id", "")), bool(body.get("prijat")))
@@ -1371,7 +1406,7 @@ td,th{padding:6px;border-bottom:1px solid var(--line);text-align:left;vertical-a
 <button data-t="dotazy">Čo potrebujem od teba<span id="nd" class="badge" hidden></span></button>
 <button data-t="zabery">Zábery</button><button data-t="tyzden">Týždenná dávka</button>
 <button data-t="videa">Videá</button><button data-t="mobil">Na mobil</button><button data-t="buffer">Buffer</button>
-<button data-t="metriky">Metriky</button><button data-t="model">Model</button><button data-t="audit">Audit<span id="na" class="badge" hidden></span></button><button data-t="dennik">Denník a postup</button>
+<button data-t="metriky">Metriky</button><button data-t="model">Model</button><button data-t="audit">Audit<span id="na" class="badge" hidden></span></button><button data-t="automat">Automatika<span id="nau" class="badge" hidden></span></button><button data-t="dennik">Denník a postup</button>
 <span style="flex:1"></span><button class="btn" id="off">Vypnúť panel</button></nav>
 <main>
 <section id="nastavenie"><h2>Prvé nastavenie</h2>
@@ -1467,6 +1502,10 @@ Ak je TikTok pripojený (Model → Nastavenia), čísla sa stiahnu samy a nemus�
 <div class="card"><div class="row"><b id="adat">Najnovší audit</b><span style="flex:1"></span><button class="btn" onclick="run('git')">Stiahnuť novinky</button></div><div id="atext" class="pop" style="max-height:none;font-size:14px"></div></div>
 <details class="card"><summary><b>Rozhodnuté návrhy</b></summary><table><tbody id="aold"></tbody></table></details>
 <details class="card"><summary><b>Staršie audity</b></summary><div id="ahist"></div></details></section>
+<section id="automat"><h2>Automatika na pozadí</h2>
+<p class="mut">Tieto úlohy bežia samé cez Plánovač úloh Windows, aj keď je panel zavretý, bez čierneho okna. Keď bol počítač vypnutý, zameškané sa dobehnú pár minút po prihlásení. Každý beh je v Denníku, chyba sa ukáže tu červeno. Týždenná dávka nič nezverejní sama, čaká na tvoje ÁNO v karte Videá.</p>
+<div class="card"><div class="row"><b id="austav">Načítavam …</b><span style="flex:1"></span><button class="btn yes" onclick="auto('zapni')">Zapnúť všetko</button><button class="btn no" onclick="auto('vypni')">Vypnúť všetko</button></div><div id="auchyby" class="mut"></div></div>
+<div id="aulist"></div></section>
 <section id="dennik"><h2>Denník a postup</h2><p class="mut">Len na kontrolu. Čo systém robil a zlepšil, nič od teba nečaká.</p>
 <div class="card"><b>Zdravie</b><div id="dzdr"></div></div>
 <div class="card"><b>Posledných 7 dní</b><div id="dsum"></div></div>
@@ -1487,7 +1526,7 @@ document.querySelectorAll('nav button[data-t]').forEach(b=>b.onclick=()=>tab(b.d
 function tab(t){curTab=t;document.querySelectorAll('nav button[data-t]').forEach(b=>b.classList.toggle('on',b.dataset.t===t));
  document.querySelectorAll('section').forEach(s=>s.classList.toggle('on',s.id===t));
  if(t==='zabery'){if($('zf').src.endsWith('blank'))$('zf').src='/zabery';else{const w=$('zf').contentWindow;const d=w&&w.document.getElementById('done');if(d&&d.style.display==='block'&&w.load)w.load()}}if(t==='zabery')$('zf').contentWindow.focus();
- ({nastavenie:loadSet,dotazy:loadAsks,videa:loadVids,mobil:loadMob,buffer:loadBuf,metriky:loadMet,model:loadOv,tyzden:loadOv,dennik:loadDen,audit:loadAud})[t]?.()}
+ ({nastavenie:loadSet,dotazy:loadAsks,videa:loadVids,mobil:loadMob,buffer:loadBuf,metriky:loadMet,model:loadOv,tyzden:loadOv,dennik:loadDen,audit:loadAud,automat:loadAuto})[t]?.()}
 $('off').onclick=async()=>{if(!confirm('Vypnúť panel?'))return;await post('/api/vypni');document.body.innerHTML='<p style="padding:40px">Panel je vypnutý. Znova ho spustíš dvojklikom na gui.bat.</p>'};
 async function run(a,extra){const j=await post('/api/spusti',Object.assign({akcia:a},extra||{}));if(!j.ok)alert(j.sprava);poll()}
 async function poll(){const j=await get('/api/uloha');if(!j.id)return;$('job').style.display='block';$('jn').textContent=j.nazov+(j.bezi?' …':'');
@@ -1593,13 +1632,26 @@ async function loadAud(){const j=await audBadge();
  const a=j.audity[0];$('adat').textContent=a?'Audit '+a.datum:'Zatiaľ žiadny audit';$('atext').textContent=a?a.text:'';
  $('ahist').innerHTML=j.audity.slice(1).map(x=>`<details><summary>${esc(x.datum)}</summary><div class="pop" style="max-height:none">${esc(x.text)}</div></details>`).join('')||'<p class="mut">Zatiaľ žiadne.</p>';
  if(a&&j.novy_audit){await post('/api/audit/videne',{datum:a.datum});audBadge()}}
+function auRow(u){const st=u.vysledok==='chyba'?'❌':u.vysledok==='ok'?'✅':'·';
+ return `<div class="card${u.vysledok==='chyba'?' ask':''}"><div class="row"><b>${esc(u.nazov)}</b><span class="mut">${esc(u.kedy)}</span><span style="flex:1"></span>
+ <button class="btn ${u.zapnuta?'no':'yes'}" onclick="auto('${u.zapnuta?'vypni':'zapni'}','${u.id}')">${u.zapnuta?'Vypnúť':'Zapnúť'}</button><button class="btn" onclick="auto('spusti','${u.id}')">Spustiť teraz</button></div>
+ <p class="mut">${esc(u.popis)}</p><p>${u.zapnuta?'Zapnutá'+(u.dalsi?', ďalší beh '+esc(u.dalsi.replace('T',' ')):''):'Vypnutá'} · posledný beh: ${u.posledny?st+' '+esc(u.posledny.replace('T',' ')):'zatiaľ nebežala'}</p>
+ ${u.vysledok==='chyba'?`<p style="color:#e74c3c">${esc(u.sprava)}</p>`:''}</div>`}
+async function auBadge(j){j=j||await get('/api/automat');const b=$('nau');b.hidden=!j.chyby;b.textContent=j.chyby;return j}
+async function loadAuto(j){j=await auBadge(j);const z=j.ulohy.filter(u=>u.zapnuta).length;
+ $('austav').textContent=!j.windows?'Plánovač úloh je len na Windows.':(z?`Zapnuté ${z} z ${j.ulohy.length} úloh`:'Automatika je vypnutá')+(j.bezi?' · práve beží: '+j.bezi:'');
+ $('aulist').innerHTML=j.ulohy.map(auRow).join('')}
+async function auto(akcia,uloha){$('auchyby').textContent=akcia==='spusti'?'':'Nastavujem Plánovač úloh …';
+ const j=await post('/api/automat',{akcia:akcia,uloha:uloha||''});
+ if(akcia==='spusti'){$('auchyby').textContent=j.sprava||'';poll();return loadAuto()}
+ $('auchyby').textContent=j.chyba||(j.chyby&&j.chyby.length?'Nepodarilo sa: '+j.chyby.join(' · '):'Hotovo.');if(j.ulohy)loadAuto(j)}
 async function audR(id,ok){const j=await post('/api/audit',{id:id,prijat:ok});if(j.chyba)alert(j.chyba);loadAud();poll()}
 async function loadDen(){const j=await get('/api/dennik');const ic={ok:'✅',pozor:'⚠️',chyba:'❌',info:'·'};
  $('dzdr').innerHTML=j.zdravie.map(z=>`<p>${ic[z.stav]} ${esc(z.text)}</p>`).join('');$('dsum').innerHTML=j.suhrn.map(x=>`<p>${esc(x)}</p>`).join('');
  const f=$('dfil').value;const rows=j.zaznamy.filter(r=>!f||(f==='chyba'?r.vysledok==='chyba':r.typ===f));
  $('dtab').innerHTML=rows.map(r=>`<tr><td style="white-space:nowrap">${esc(r.cas.replace('T',' '))}</td><td>${ic[r.vysledok]||''}</td><td><b>${esc(r.udalost)}</b><div class="mut">${esc(r.detail)}</div></td></tr>`).join('')||'<tr><td class="mut">Zatiaľ prázdne.</td></tr>';
  $('dgit').innerHTML=j.zmeny.map(c=>`<tr><td style="white-space:nowrap">${esc(c.cas)}</td><td>${esc(c.text)}</td></tr>`).join('')||'<tr><td class="mut">Synchronizácia s projektom nie je zapnutá.</td></tr>'}
-get('/api/nastavenie').then(j=>tab(j.zostava.length?'nastavenie':'dotazy'));loadOv();poll();audBadge();setInterval(audBadge,600000);
+get('/api/nastavenie').then(j=>tab(j.zostava.length?'nastavenie':'dotazy'));loadOv();poll();audBadge();setInterval(audBadge,600000);auBadge();setInterval(()=>auBadge(),300000);
 const zije=()=>fetch('/api/zije').catch(()=>{});zije();setInterval(zije,4000);
 addEventListener('pagehide',()=>navigator.sendBeacon('/api/zatvorene'));addEventListener('pageshow',zije);
 </script></html>"""

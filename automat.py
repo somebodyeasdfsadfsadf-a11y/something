@@ -1,0 +1,332 @@
+"""LaVide – automatika na pozadí cez Plánovač úloh Windows (bez okna panela, bez cmd okna).
+
+    pythonw automat.py spusti <uloha>   # beh jednej úlohy (volá ho Plánovač); --hned = aj keď nie je na rade
+    pythonw automat.py dobehni          # po prihlásení: spustí, čo sa zameškalo, keď bol PC vypnutý
+    python  automat.py zapni [uloha]    # zaregistruje úlohy v Plánovači (priečinok \\LaVide\\)
+    python  automat.py vypni [uloha]    # vypne úlohy (ostanú zaregistrované, dajú sa znova zapnúť)
+    python  automat.py stav             # čo je zapnuté, kedy bežalo, s akým výsledkom
+
+Úlohy robia presne to isté ako tlačidlá v paneli (gui.job_steps), každý beh sa zapíše do denníka
+(strategy/dennik.csv), chyba sa ukáže v paneli (karta Automatika aj kontrola zdravia v Denníku).
+Panel a automatika nikdy nebežia naraz: zdieľajú zámok automat.lock.
+Úlohy bežia len keď si prihlásený (bez hesla); zameškané sa dobehnú po zapnutí PC (StartWhenAvailable + dobehni).
+Týždenná dávka nič nezverejní: videá idú do Buffera až po tvojom ÁNO v karte Videá.
+"""
+from __future__ import annotations
+
+import datetime as dt
+import json
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+STAV = ROOT / "automat-stav.json"
+ZAMOK = ROOT / "automat.lock"
+LOG = ROOT / "automat.log"
+PRIECINOK = "\\LaVide\\"
+ZAMOK_MAX_H = 8  # starší zámok = spadnutý beh, ignoruje sa
+
+# kedy: časy (HH:MM), den = deň v týždni pre týždenné úlohy; interval_h = ako často má úloha bežať (pre dobehnutie)
+ULOHY: dict[str, dict] = {
+    "buffer": {"nazov": "Doplnenie Buffera", "kedy": "denne 6:00, 12:00, 16:00, 22:00",
+               "casy": ["06:00", "12:00", "16:00", "22:00"], "interval_h": 6,
+               "popis": "Schválené videá pripraví na zverejnenie a doplní frontu Buffera (Free drží 10 na účet)."},
+    "metriky": {"nazov": "Metriky", "kedy": "denne 5:30", "casy": ["05:30"], "interval_h": 24,
+                "popis": "Stiahne čísla z Bufferu, prepočíta váhy a štatistiku."},
+    "model": {"nazov": "Týždenný model", "kedy": "nedeľa 8:00", "den": "Sunday", "casy": ["08:00"], "interval_h": 168,
+              "popis": "Krok modelu (fázy, bandit, dosah) a report."},
+    "tyzden": {"nazov": "Týždenná dávka", "kedy": "nedeľa 9:00", "den": "Sunday", "casy": ["09:00"], "interval_h": 168,
+               "popis": "Vyrobí dávku na ďalší týždeň. Čaká na tvoje ÁNO v karte Videá, nič nezverejní sama."},
+}
+DOBEHNI = "dobehni"
+
+
+# ------------------------------------------------------------------ stav a zámok
+
+
+def citaj_stav(f: Path | None = None) -> dict:
+    f = f or STAV
+    try:
+        return json.loads(f.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def zapis_stav(stav: dict, f: Path | None = None) -> None:
+    f = f or STAV
+    tmp = f.with_suffix(".tmp")
+    tmp.write_text(json.dumps(stav, ensure_ascii=False, indent=1), encoding="utf-8")
+    tmp.replace(f)
+
+
+def zaznamenaj(uloha: str, vysledok: str, sprava: str = "", now: dt.datetime | None = None, f: Path | None = None) -> dict:
+    stav = citaj_stav(f)
+    t = (now or dt.datetime.now()).isoformat(timespec="minutes")
+    s = stav.setdefault(uloha, {})
+    s.update(posledny=t, vysledok=vysledok, sprava=sprava[:400])
+    if vysledok == "ok":
+        s["posledny_ok"] = t
+    zapis_stav(stav, f)
+    return stav
+
+
+def na_rade(uloha: str, stav: dict, now: dt.datetime | None = None, cast: float = 1.0) -> bool:
+    """Je úloha na rade? Áno, ak od posledného úspechu (alebo od zapnutia) prešlo aspoň cast × interval."""
+    now = now or dt.datetime.now()
+    s = stav.get(uloha) or {}
+    od = s.get("posledny_ok") or s.get("zapnute")
+    if not od:
+        return False  # ešte nezapnutá: dobehnutie nesmie hneď vyrobiť dávku
+    try:
+        last = dt.datetime.fromisoformat(od)
+    except ValueError:
+        return True
+    return now - last >= dt.timedelta(hours=ULOHY[uloha]["interval_h"] * cast)
+
+
+def zamok_drzi(f: Path | None = None) -> str:
+    """Názov behu, ktorý drží zámok, alebo ''."""
+    f = f or ZAMOK
+    try:
+        if time.time() - f.stat().st_mtime > ZAMOK_MAX_H * 3600:
+            return ""
+        return f.read_text(encoding="utf-8").strip() or "iná úloha"
+    except OSError:
+        return ""
+
+
+def zamkni(nazov: str, f: Path | None = None) -> bool:
+    f = f or ZAMOK
+    if zamok_drzi(f):
+        return False
+    try:
+        f.unlink()  # starý (spadnutý) zámok
+    except OSError:
+        pass
+    try:
+        fd = os.open(f, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+    except FileExistsError:
+        return False
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        fh.write(nazov)
+    return True
+
+
+def odomkni(f: Path | None = None) -> None:
+    try:
+        (f or ZAMOK).unlink()
+    except OSError:
+        pass
+
+
+# ------------------------------------------------------------------ beh
+
+
+def tichy_beh() -> None:
+    """pythonw: výpisy do automat.log, podprocesy (python, ffmpeg, git) bez blikajúcich okien."""
+    if LOG.exists() and LOG.stat().st_size > 2_000_000:
+        LOG.replace(LOG.with_suffix(".log.old"))
+    if sys.stdout is None or "pythonw" in Path(sys.executable).name.lower():
+        fh = open(LOG, "a", encoding="utf-8", buffering=1)
+        sys.stdout = sys.stderr = fh
+    if sys.platform.startswith("win"):
+        no_window = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+        orig = subprocess.Popen.__init__
+
+        def init(self, *a, **kw):
+            if not kw.get("creationflags"):
+                kw["creationflags"] = no_window
+            orig(self, *a, **kw)
+
+        subprocess.Popen.__init__ = init  # type: ignore[method-assign]
+
+
+def kroky(uloha: str, gui) -> tuple[str, list[tuple]]:
+    """Kroky úlohy z tých istých definícií ako tlačidlá panela."""
+    cfg = gui.load_cfg()
+    ws = cfg.get("weekly_song") or ""
+    nazov = "Automatika: " + ULOHY[uloha]["nazov"]
+    if uloha == "buffer":
+        steps = []
+        if ws:  # schválené videá do zložky na zverejnenie; keď nič nové nie je, nevadí
+            steps += [(l, c, True) for l, c, _ in gui.job_steps("zverejni", ws)[1]]
+        return nazov, steps + gui.job_steps("buffer")[1]
+    if uloha == "tyzden":
+        return nazov, gui.job_steps("tyzden", ws)[1]
+    return nazov, gui.job_steps(uloha)[1]
+
+
+def spusti(uloha: str, hned: bool = False, cakaj_min: int = 45) -> str:
+    """Spustí úlohu, keď je na rade (alebo hned). Vráti ok | chyba | preskocene."""
+    import gui
+    for k, v in gui.read_env().items():
+        os.environ.setdefault(k, v)
+    if not hned and not na_rade(uloha, citaj_stav(), cast=0.5):
+        print(f"{dt.datetime.now():%Y-%m-%d %H:%M} {uloha}: nedávno bežala, preskakujem")
+        return "preskocene"
+    nazov, steps = kroky(uloha, gui)
+    koniec = time.time() + cakaj_min * 60
+    while not zamkni(nazov):
+        if time.time() > koniec:
+            msg = f"Nespustila sa, {cakaj_min} min bežalo: {zamok_drzi()}. Skúsi sa nabudúce."
+            zaznamenaj(uloha, "chyba", msg)
+            gui.dennik.zapis("chyba", nazov, msg, "chyba")
+            return "chyba"
+        time.sleep(30)
+    try:
+        if not hned and not na_rade(uloha, citaj_stav(), cast=0.5):  # medzitým ju dobehol iný beh
+            return "preskocene"
+        print(f"{dt.datetime.now():%Y-%m-%d %H:%M} {nazov}")
+        gui.JOB.update(nazov=nazov, bezi=True, krok="", pokrok=None, riadky=[], vysledok="", sprava="")
+        gui._run(nazov, steps, uloha)  # zapíše denník (ok/chyba s vysvetlením)
+        ok = gui.JOB.get("vysledok") == "ok"
+        tail = [ln for ln in gui.JOB.get("riadky", []) if ln.strip()][-15:]
+        print("\n".join(tail))
+        zaznamenaj(uloha, "ok" if ok else "chyba", "" if ok else gui.JOB.get("sprava", ""))
+        return "ok" if ok else "chyba"
+    except Exception as e:  # noqa: BLE001 – chyba musí skončiť v denníku, nie potichu
+        zaznamenaj(uloha, "chyba", str(e))
+        gui.dennik.zapis("chyba", nazov, str(e), "chyba")
+        return "chyba"
+    finally:
+        odomkni()
+
+
+def dobehni() -> list[str]:
+    """Po prihlásení: zapnuté úlohy, ktoré sú po termíne (PC bol vypnutý), v poradí metriky, model, dávka, Buffer."""
+    zap = {u for u, s in planovac_stav().items() if s.get("zapnuta")}
+    out = []
+    for u in ("metriky", "model", "tyzden", "buffer"):
+        if u in zap and na_rade(u, citaj_stav()):
+            out.append(f"{u}: {spusti(u)}")
+    return out
+
+
+# ------------------------------------------------------------------ Plánovač úloh Windows
+
+
+def ps(script: str, timeout: int = 60) -> subprocess.CompletedProcess:
+    kw = {"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0)} if sys.platform.startswith("win") else {}
+    return subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script],
+                          capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout, **kw)
+
+
+def _q(s: str) -> str:
+    return "'" + str(s).replace("'", "''") + "'"
+
+
+def pythonw() -> Path:
+    for p in (ROOT / ".venv" / "Scripts" / "pythonw.exe", Path(sys.executable).with_name("pythonw.exe")):
+        if p.exists():
+            return p
+    return Path(sys.executable)
+
+
+def registruj_skript(uloha: str, exe: Path | None = None) -> str:
+    """PowerShell, ktorý zaregistruje jednu úlohu (aktuálny používateľ, bez hesla, dobehne zameškané)."""
+    exe = exe or pythonw()
+    if uloha == DOBEHNI:
+        trig = "$t = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME; $t.Delay = 'PT3M'"
+        args, popis = f'"{ROOT / "automat.py"}" dobehni', "LaVide: po prihlásení dobehne zameškané úlohy"
+    else:
+        u = ULOHY[uloha]
+        if u.get("den"):
+            trig = "$t = @(" + ",".join(f"(New-ScheduledTaskTrigger -Weekly -DaysOfWeek {u['den']} -At {_q(c)})" for c in u["casy"]) + ")"
+        else:
+            trig = "$t = @(" + ",".join(f"(New-ScheduledTaskTrigger -Daily -At {_q(c)})" for c in u["casy"]) + ")"
+        args, popis = f'"{ROOT / "automat.py"}" spusti {uloha}', f"LaVide: {u['nazov']} ({u['kedy']})"
+    return "; ".join([
+        "$ErrorActionPreference = 'Stop'",
+        trig,
+        f"$a = New-ScheduledTaskAction -Execute {_q(exe)} -Argument {_q(args)} -WorkingDirectory {_q(ROOT)}",
+        "$s = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries "
+        "-ExecutionTimeLimit (New-TimeSpan -Hours 6) -MultipleInstances IgnoreNew",
+        "$p = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType Interactive -RunLevel Limited",
+        f"Register-ScheduledTask -TaskPath {_q(PRIECINOK)} -TaskName {_q(uloha)} -Action $a -Trigger $t -Settings $s "
+        f"-Principal $p -Description {_q(popis)} -Force | Out-Null",
+    ])
+
+
+def zapni(ulohy: list[str] | None = None) -> list[str]:
+    ulohy = ulohy or list(ULOHY)
+    chyby = []
+    stav = citaj_stav()
+    teraz = dt.datetime.now().isoformat(timespec="minutes")
+    for u in ulohy + [DOBEHNI]:
+        r = ps(registruj_skript(u))
+        if r.returncode:
+            chyby.append(f"{u}: {(r.stderr or r.stdout).strip()[:300]}")
+        elif u in ULOHY:
+            stav.setdefault(u, {}).setdefault("zapnute", teraz)
+    zapis_stav(stav)
+    return chyby
+
+
+def vypni(ulohy: list[str] | None = None) -> list[str]:
+    ulohy = ulohy or list(ULOHY) + [DOBEHNI]
+    chyby = []
+    for u in ulohy:
+        r = ps(f"Disable-ScheduledTask -TaskPath {_q(PRIECINOK)} -TaskName {_q(u)} | Out-Null")
+        if r.returncode and "No MSFT_ScheduledTask" not in r.stderr:
+            chyby.append(f"{u}: {r.stderr.strip()[:300]}")
+    return chyby
+
+
+def planovac_stav() -> dict[str, dict]:
+    """{uloha: {zapnuta, dalsi}} z Plánovača úloh. Mimo Windows prázdne."""
+    if not sys.platform.startswith("win"):
+        return {}
+    r = ps(f"Get-ScheduledTask -TaskPath {_q(PRIECINOK)} -ErrorAction SilentlyContinue | ForEach-Object {{ "
+           "$i = $_ | Get-ScheduledTaskInfo; [pscustomobject]@{n=$_.TaskName; s=[string]$_.State; "
+           "d=if($i.NextRunTime){$i.NextRunTime.ToString('yyyy-MM-ddTHH:mm')}else{''}} } | ConvertTo-Json -Compress")
+    try:
+        data = json.loads(r.stdout or "[]")
+    except ValueError:
+        return {}
+    if isinstance(data, dict):
+        data = [data]
+    return {x["n"]: {"zapnuta": x["s"] != "Disabled", "dalsi": x["d"]} for x in data}
+
+
+def prehlad() -> dict:
+    """Pre panel: úlohy, ich stav v Plánovači a posledný beh."""
+    pl, st = planovac_stav(), citaj_stav()
+    ulohy = []
+    for k, u in ULOHY.items():
+        s = st.get(k) or {}
+        ulohy.append({"id": k, "nazov": u["nazov"], "kedy": u["kedy"], "popis": u["popis"],
+                      "zapnuta": bool((pl.get(k) or {}).get("zapnuta")), "dalsi": (pl.get(k) or {}).get("dalsi", ""),
+                      "posledny": s.get("posledny", ""), "vysledok": s.get("vysledok", ""), "sprava": s.get("sprava", "")})
+    return {"windows": sys.platform.startswith("win"), "ulohy": ulohy, "bezi": zamok_drzi(),
+            "chyby": sum(1 for u in ulohy if u["vysledok"] == "chyba")}
+
+
+def main(argv: list[str]) -> None:
+    if not argv:
+        sys.exit(__doc__)
+    cmd, rest = argv[0], [a for a in argv[1:] if not a.startswith("--")]
+    if cmd == "spusti" and rest and rest[0] in ULOHY:
+        tichy_beh()
+        os.chdir(ROOT)
+        print(spusti(rest[0], hned="--hned" in argv))
+    elif cmd == "dobehni":
+        tichy_beh()
+        os.chdir(ROOT)
+        print(f"{dt.datetime.now():%Y-%m-%d %H:%M} dobehni: {dobehni() or 'nič nezameškané'}")
+    elif cmd in ("zapni", "vypni"):
+        chyby = (zapni if cmd == "zapni" else vypni)(rest or None)
+        print("\n".join(chyby) or "hotovo")
+        sys.exit(1 if chyby else 0)
+    elif cmd == "stav":
+        for u in prehlad()["ulohy"]:
+            print(f"{u['nazov']:18} {'ZAP' if u['zapnuta'] else 'vyp'}  ďalší {u['dalsi'] or '-':16} "
+                  f"posledný {u['posledny'] or '-'} {u['vysledok']}")
+    else:
+        sys.exit(__doc__)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

@@ -31,3 +31,8 @@ buffer.log
 app.log
 app.log.old
 .audit-videne
+automat.log
+automat.log.old
+automat.lock
+automat-stav.json
+automat-stav.tmp
