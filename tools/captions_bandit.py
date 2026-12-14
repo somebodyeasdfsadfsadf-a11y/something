@@ -32,6 +32,7 @@ TPL, STYLY, SADY, NTAGY, HNIKY = (S / "caption-sablony.csv", S / "caption-styly.
                                   S / "niky-tagy.csv", S / "hook-niky.csv")
 FIELDS = ["song", "hook_id", "niche", "format", "on_screen_text", "caption", "hashtags", "slot", "lyric_ref",
           "cta_type", "screen_tpl", "caption_tpl", "caption_styl", "tag_set"]
+FAZY = S / "fazy.csv"
 ARM_FILES = {"caption_styl": STYLY, "tag_set": SADY}
 FORMAT = {"share": "share_prompt", "save": "mood", "comment": "lyric_overlay", "follow": "discovery"}
 ALIASES = {"views": ("views", "impressions", "plays", "video views", "zhliadnutia"),
@@ -161,6 +162,12 @@ def in_season(niche: str, d: dt.date) -> bool:
     return a <= md or md <= b if a > b else a <= md <= b
 
 
+def niche_filter() -> set[str] | None:
+    """Aktívne niky zo strategy/fazy.csv (tools/fazy.py); None = bez obmedzenia."""
+    import fazy
+    return fazy.active("nika", read(FAZY)) if FAZY.exists() else None
+
+
 def generate(song: str, n: int, seed: str = "", today: dt.date | None = None) -> list[dict]:
     hooks = [h for h in read(HOOKS) if h.get("piesen") == song and (h.get("uryvok_text") or "").strip()
              and float(h.get("vaha") or 1) > 0]
@@ -168,6 +175,7 @@ def generate(song: str, n: int, seed: str = "", today: dt.date | None = None) ->
         sys.exit(f"V hooky.csv nie sú aktívne úryvky pre '{song}'.")
     hn = {r["lyric_ref"]: [x.strip() for x in r["niches"].split(";") if x.strip()] for r in read(HNIKY)}
     tpl, styly, sady = read(TPL), read(STYLY), read(SADY)
+    act_niche = niche_filter()
     ntag = {r["niche"]: r for r in read(NTAGY)}
     caps = read(CAPS)
     used = {(c.get("on_screen_text"), c.get("caption")) for c in caps}
@@ -186,6 +194,8 @@ def generate(song: str, n: int, seed: str = "", today: dt.date | None = None) ->
         tries += 1
         h = rnd.choice(hooks)
         niches = [x for x in (hn.get(h["lyric_ref"]) or ["sk_cz_hudba"]) if in_season(x, today)] or ["sk_cz_hudba"]
+        if act_niche is not None:
+            niches = [x for x in niches if x in act_niche] or niches[:1]
         niche = min(niches, key=lambda x: (niche_use[x], rnd.random()))
         styl = pick_balanced(styly, arm_use, rnd)["id"]  # optimalizované rameno
         sada = pick_balanced(sady, arm_use, rnd)         # optimalizované rameno
@@ -240,6 +250,9 @@ def main(argv: list[str]) -> None:
         for col, ns in recompute(read(LOG), read(METRICS), dt.date.today(), explore_share()).items():
             for x in ns:
                 print("  " + x)
+        import fazy  # štartová množina a postupné rozširovanie: zapne/vypne ramená a prepíše váhy
+        for x in fazy.run():
+            print("  " + x)
         return
     if args[0] in ("gen", "ensure") and len(args) == 3:
         song, n = args[1], int(args[2])
