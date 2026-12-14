@@ -843,14 +843,20 @@ video{width:100%;height:100%;object-fit:cover}#info{max-width:560px;text-align:c
 <div id="wrap"><video id="v" autoplay muted loop playsinline></video></div>
 <div id="info"></div><div id="chips"></div>
 <div id="btns"><button id="no">✗ NIE</button><button id="undo">↶</button><button id="yes">✓ ÁNO</button></div>
-<div id="done">Všetko odhlasované. Nové zábery nájdeš tlačidlom „Nájsť nové zábery“ v ovládacom paneli (alebo <code>zabery.bat</code>).</div>
+<div id="done"><p id="dmsg" style="font-size:18px">Zatiaľ nič na hlasovanie.</p>
+<button id="najdi" style="font-size:18px;padding:14px 26px;border:0;border-radius:10px;cursor:pointer;background:#2980b9;color:#fff">Nájsť nové zábery</button>
+<p class="sub" style="color:#999">Stiahne nových kandidátov (Pixabay, Wikimedia Commons) a nareže tvoje videá. Trvá pár minút, potom sa tu objavia samé.</p></div>
 <script>
 const NIKY=__NIKY__;let q=[],cur=null,hist=[],sel=new Set();
 const $=id=>document.getElementById(id);
 NIKY.forEach((n,i)=>{const c=document.createElement('span');c.className='chip';c.textContent=(i<9?(i+1)+' ':'')+n;c.onclick=()=>tog(n,c);c.dataset.n=n;$('chips').appendChild(c)});
 function tog(n,c){sel.has(n)?sel.delete(n):sel.add(n);c.classList.toggle('on')}
-async function load(){const r=await fetch('/api/front');const j=await r.json();q=j.front;$('cnt').textContent=`${j.stav.ano} áno · ${j.stav.nie} nie · ${j.stav.zostava} čaká`;next()}
-function next(){cur=q.shift();if(!cur){$('wrap').style.display='none';$('btns').style.display='none';$('done').style.display='block';return}
+async function load(){const r=await fetch('/api/front');const j=await r.json();q=j.front;stav=j.stav;$('cnt').textContent=`${j.stav.ano} áno · ${j.stav.nie} nie · ${j.stav.zostava} čaká`;next()}
+let stav={ano:0,nie:0};
+$('najdi').onclick=()=>{if(parent!==window&&parent.run){parent.run('zabery');$('dmsg').textContent='Hľadám nové zábery … (priebeh vpravo dole)'}else alert('Spusti zabery.bat alebo tlačidlo v ovládacom paneli.')};
+function next(){cur=q.shift();if(!cur){$('wrap').style.display='none';$('btns').style.display='none';$('done').style.display='block';
+ $('dmsg').textContent=(stav.ano+stav.nie)?`Všetko odhlasované (${stav.ano} áno, ${stav.nie} nie). Ďalšie nájdeš tlačidlom nižšie.`:'Zatiaľ nič na hlasovanie.';return}
+ $('wrap').style.display='';$('btns').style.display='';$('done').style.display='none';
  $('v').src='/video/'+encodeURIComponent(cur.id);sel=new Set((cur.niky||'').split(',').filter(Boolean));
  document.querySelectorAll('.chip').forEach(c=>c.classList.toggle('on',sel.has(c.dataset.n)));
  $('info').textContent=`${cur.id} · ${cur.zdroj}/${cur.poskytovatel||''} · hľadanie: ${cur.hladanie||'-'} · model P(áno) ${Math.round(cur.p*100)} % · stock ${cur.stock} · ${cur.licencia||''} ${cur.autor||''}`}
