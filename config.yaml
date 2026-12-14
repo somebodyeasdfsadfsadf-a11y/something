@@ -127,6 +127,9 @@ publish:
   buffer:
     enabled: true
     limit_na_kanal: 10
+    # Podiel videí niky, ktoré idú na iný TikTok účet než jej domovský (0 = vypnuté). Bez neho sa efekt niky
+    # nedá oddeliť od efektu účtu (followeri, vek, potlačený dosah). Zapína sa v paneli, karta Audit.
+    krizovy_podiel: 0.0
     # Účty (rozhodnutie 2026-12-14: zatiaľ 3 TikTok účty, Instagram a Shorts neskôr). Každé video ide na sieti
     # len na JEDEN účet, podľa niky; nika, ktorá nie je pri žiadnom účte, sa na tej sieti nezverejní.
     # kanal = meno účtu v Bufferi (napr. lavide.noc) alebo ID z `python tools/buffer_fronta.py --kanaly`;
@@ -169,6 +172,15 @@ postiz:   # používa sa len pri publish.mode: postiz
       type: youtube
       integration_id: "DOPLN"
       visibility: public
+
+# Meranie TikTok -> Spotify (tools/odkazy.py). Smart link, ktorý ukazuje kliky podľa utm (Feature.fm, Linkfire,
+# DistroKid HyperFollow ...). Panel z neho urobí odkaz pre každý účet do bio a raz týždenne sa spýta na kliky.
+odkazy:
+  smart_link: ""
+
+# Ďalšie vydanie: panel pripomenie pitch v Spotify for Artists (najneskôr 7 dní pred vydaním).
+dalsie_vydanie: "2027-01-29"
+dalsie_vydanie_nazov: "nový singel"
 
 # Pieseň, pre ktorú týždenný beh (tyzden.bat / tyzden.sh) vyrobí ďalšiu dávku. Prázdne = len metriky.
 weekly_song: spaky

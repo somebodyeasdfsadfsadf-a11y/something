@@ -12,6 +12,7 @@ fi
 python lavide.py tyzden --bez-zverejnenia >> tyzden.log 2>&1
 RC=$?
 python tools/analyza.py >> tyzden.log 2>&1 || echo "! analýza zlyhala, pozri tyzden.log"
+python tools/odkazy.py >> tyzden.log 2>&1 || true
 if [ "$GIT" = 1 ]; then
   git add strategy/ >> tyzden.log 2>&1
   if ! git diff --cached --quiet; then
