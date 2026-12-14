@@ -1597,6 +1597,16 @@ def cmd_metrics_free(cfg: dict) -> None:
         except (RuntimeError, requests.RequestException) as e:
             print(f"  ! Buffer metriky: {e}")
             bm = []
+        try:  # história účtov (všetky zverejnené TikToky) pre štartovací prah modelu, len čítanie
+            import historia
+            from zoneinfo import ZoneInfo
+            hrows = historia.fetch(requests, bkey, cfg, ZoneInfo(cfg.get("schedule", {}).get("timezone", "Europe/Bratislava")))
+            if hrows:
+                historia.write(hrows)
+                historia.write_report(hrows)
+                print(f"  história účtov: {len(hrows)} TikTokov -> strategy/historia-prehlad.md")
+        except Exception as e:  # noqa: BLE001 – história je len doplnok
+            print(f"  ! história účtov: {e}")
         idx0 = {(r["platforma"], r["video_id"]): r for r in rows}
         for m in bm:
             r = idx0.get((m["platforma"], m["video_id"]))

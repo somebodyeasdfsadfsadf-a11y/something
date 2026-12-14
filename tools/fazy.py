@@ -138,11 +138,19 @@ def video_rates(metrics: list[dict]) -> dict[str, float]:
     return {v: (t["shares"] + t["saves"]) / t["views"] * 1000 for v, t in tot.items() if t["views"] >= MIN_VIEWS}
 
 
-def arm_stats(log: list[dict], rates: dict[str, float], col: str) -> dict[str, list[int]]:
+def threshold(rates: dict[str, float], prior: tuple[float, float] | None = None) -> float:
+    """Prah úspechu = priemer zmeraných videí; história účtov (tools/historia.py) vstupuje ako `prior` =
+    (priemer, váha v počte videí), takže s pribúdajúcimi vlastnými videami jej vplyv mizne."""
+    m, k = prior if prior else (0.0, 0.0)
+    return (sum(rates.values()) + k * m) / (len(rates) + k)
+
+
+def arm_stats(log: list[dict], rates: dict[str, float], col: str,
+              prior: tuple[float, float] | None = None) -> dict[str, list[int]]:
     """{rameno: [úspechy, neúspechy]}; úspech = video nad priemerom všetkých zmeraných videí; video sa počíta raz."""
     if not rates:
         return {}
-    mean = sum(rates.values()) / len(rates)
+    mean = threshold(rates, prior)
     seen, st = set(), {}
     for r in log:
         vid, arm = r.get("video_id"), (r.get(col) or "").strip()
@@ -153,11 +161,12 @@ def arm_stats(log: list[dict], rates: dict[str, float], col: str) -> dict[str, l
     return st
 
 
-def arm_stats3(log: list[dict], rates: dict[str, float], col: str) -> dict[str, list[int]]:
+def arm_stats3(log: list[dict], rates: dict[str, float], col: str,
+               prior: tuple[float, float] | None = None) -> dict[str, list[int]]:
     """{rameno: [úspechy, neúspechy, z toho slabé]}. Slabé = pod WEAK_FRAC x medián; dostanú penalizáciu v p_best."""
     if not rates:
         return {}
-    mean = sum(rates.values()) / len(rates)
+    mean = threshold(rates, prior)
     weak = WEAK_FRAC * sorted(rates.values())[len(rates) // 2]
     seen, st = set(), {}
     for r in log:
@@ -251,7 +260,7 @@ def tie_niches(state: list[dict], hook_niches: dict[str, list[str]], today: dt.d
 def step(state: list[dict], hooks: list[dict], log: list[dict], metrics: list[dict], today: dt.date,
          hook_niches: dict[str, list[str]], song: str = "",
          available: dict[str, set[str]] | None = None, noisy: set[str] | None = None,
-         suspects: list[dict] | None = None) -> tuple[list[str], dict]:
+         suspects: list[dict] | None = None, prior: tuple[float, float] | None = None) -> tuple[list[str], dict]:
     """Upraví `state` na mieste. Vráti (poznámky, report pre fazy-prehlad.md).
     noisy = videá s podozrením na potlačený dosah (tools/dosah.py): neučia sa. suspects = ramená s veľa ~0 videami."""
     notes = init_song(state, hooks, song, today)
@@ -260,12 +269,13 @@ def step(state: list[dict], hooks: list[dict], log: list[dict], metrics: list[di
     n_all = len(rates)
     num, explore, nxt = phase(n_all)
     report = {"n": n_all, "faza": num, "explore": explore, "next": nxt, "dims": [],
-              "vynechane": len(all_rates) - len(rates)}
+              "vynechane": len(all_rates) - len(rates), "prah": threshold(rates, prior) if rates else None,
+              "historia": prior}
     sus = {(LOG_TO_DIM.get(c["dim"]), c["rameno"]): c for c in suspects or []}
     hook_w = {h["lyric_ref"]: float(h.get("vaha") or 0) for h in hooks}
     reachable = {n for r in state if r["dim"] == "hacik" and r["stav"] == "aktivne" for n in hook_niches.get(r["id"], [])}
     for dim, spec in DIMS.items():
-        st = arm_stats3(log, rates, spec["log"])
+        st = arm_stats3(log, rates, spec["log"], prior)
         for grp in dict.fromkeys(r["skupina"] for r in state if r["dim"] == dim):
             rows = [r for r in state if r["dim"] == dim and r["skupina"] == grp]
             if dim == "hacik":  # háčik, ktorý lavide.py vyradil (0 úspechov po 6 videách) alebo ručne vypnutý
@@ -431,7 +441,10 @@ def write_report(f: Path, notes: list[str], rep: dict, today: dt.date) -> None:
          f"Slabé video = pod {WEAK_FRAC:.0%} mediánu; v P(najlepšie) sa počíta ako {1 + PENALTY} neúspechy (penalizácia). "
          f"Rameno s ≥ {RETIRE_N} videami, ktorého podiel slabých má dolnú hranicu 95 % intervalu nad {WEAK_SHARE:.0%}, vypadne. "
          "Nové ramená sú len mutácie ramien s aspoň mediánovým skóre."
-         + (f" Vynechaných {rep['vynechane']} videí s podozrením na potlačený dosah (`dosah-prehlad.md`)." if rep.get("vynechane") else ""),
+         + (f" Vynechaných {rep['vynechane']} videí s podozrením na potlačený dosah (`dosah-prehlad.md`)." if rep.get("vynechane") else "")
+         + (f" História účtov (`historia-prehlad.md`) vstupuje do prahu ako {rep['historia'][1]:.0f} videí s priemerom "
+            f"{rep['historia'][0]:.1f}" + (f"; aktuálny prah {rep['prah']:.1f}." if rep.get("prah") is not None else ".")
+            if rep.get("historia") else ""),
          ""]
     if notes:
         L += ["## Zmeny", ""] + [f"- {n}" for n in notes] + [""]
@@ -502,8 +515,14 @@ def run(today: dt.date | None = None, dry: bool = False, song: str | None = None
     except Exception as e:  # noqa: BLE001 – fázy nesmú spadnúť kvôli dosahu
         noisy, suspects = set(), []
         print(f"  ! dosah: {e}")
+    try:  # história účtov z Bufferu (tools/historia.py) ako štartovací prah úspechu s nízkou váhou
+        import historia
+        prior = historia.prior(today=today)
+    except Exception as e:  # noqa: BLE001
+        prior = None
+        print(f"  ! história: {e}")
     notes, rep = step(state, tables["HOOKS"], log, metrics, today, hn, weekly_song(cfg) if song is None else song,
-                      available_visuals(cfg), noisy, suspects)
+                      available_visuals(cfg), noisy, suspects, prior)
     st_by_dim = {x["dim"]: x["st"] for x in rep["dims"]}
     pb_by = {(x["dim"], x["grp"]): x["pb"] for x in rep["dims"]} if rep["faza"] >= 2 else None
     apply_weights(state, tables, st_by_dim, rep["explore"], pb_by,
