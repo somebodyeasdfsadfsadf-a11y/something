@@ -51,9 +51,14 @@ MIN_VIEWS = 100       # rovnako ako lavide.py a analyza.py
 MIN_N = 5             # videí na rameno, kým sa o ňom niečo tvrdí (model-prehlad.md: minimum ≥ 5 videí na variant)
 RETIRE_N = 8          # vyradiť kvôli miestu sa dá až po toľkých videách
 RETIRE_P = 0.05       # ... a keď P(najlepšie) < 5 %
+WEAK_FRAC = 0.5       # slabé video = (zdieľania + uloženia) / 1000 zhliadnutí pod 50 % mediánu všetkých zmeraných videí
+PENALTY = 1           # slabé video sa v posteriori počíta ako 1 + PENALTY neúspechov (penalizácia)
+WEAK_SHARE = 0.5      # rameno je opakovane slabé, keď dolná hranica 95 % intervalu podielu slabých videí > 50 %
 START_HOOKS = 3       # nová pieseň bez riadkov vo fazy.csv: prvé 3 háčiky z hooky.csv sú štart
 # (od koľkých zmeraných videí, číslo fázy, podiel videí pre vyzývateľov)
 FAZY = [(0, 1, 0.0), (15, 2, 0.15), (45, 3, 0.25), (90, 4, 0.33)]
+LOG_TO_DIM = {"hook_id": "hacik", "nika": "nika", "caption_styl": "caption_styl", "tag_set": "tag_set",
+              "styl": "styl_videa", "zdroj_zaberu": "zaber"}
 DIMS = {  # stĺpec v videa-log.csv, strop aktívnych ramien, súbor s váhami a stĺpec s id
     "hacik": {"log": "hook_id", "cap": 4, "file": "HOOKS", "key": "lyric_ref"},
     "nika": {"log": "nika", "cap": 4},
@@ -148,13 +153,42 @@ def arm_stats(log: list[dict], rates: dict[str, float], col: str) -> dict[str, l
     return st
 
 
+def arm_stats3(log: list[dict], rates: dict[str, float], col: str) -> dict[str, list[int]]:
+    """{rameno: [úspechy, neúspechy, z toho slabé]}. Slabé = pod WEAK_FRAC x medián; dostanú penalizáciu v p_best."""
+    if not rates:
+        return {}
+    mean = sum(rates.values()) / len(rates)
+    weak = WEAK_FRAC * sorted(rates.values())[len(rates) // 2]
+    seen, st = set(), {}
+    for r in log:
+        vid, arm = r.get("video_id"), (r.get(col) or "").strip()
+        if not arm or vid in seen or vid not in rates:
+            continue
+        seen.add(vid)
+        x = st.setdefault(arm, [0, 0, 0])
+        x[0 if rates[vid] > mean else 1] += 1
+        x[2] += rates[vid] < weak
+    return st
+
+
+def _ab(x: list[int]) -> tuple[int, float]:
+    """Beta(1 + úspechy, 1 + neúspechy + PENALTY x slabé)."""
+    return 1 + x[0], 1 + x[1] + (PENALTY * x[2] if len(x) > 2 else 0)
+
+
+def score(x: list[int]) -> float:
+    """Penalizovaný priemer posteriori (na výber lídra a víťazov)."""
+    a, b = _ab(x)
+    return a / (a + b)
+
+
 def p_best(arms: list[str], st: dict[str, list[int]], draws: int = 4000, seed: str = "") -> dict[str, float]:
     if not arms:
         return {}
     rnd = random.Random(seed or "fazy")
     wins = {a: 0 for a in arms}
     for _ in range(draws):
-        d = {a: rnd.betavariate(1 + st.get(a, [0, 0])[0], 1 + st.get(a, [0, 0])[1]) for a in arms}
+        d = {a: rnd.betavariate(*_ab(st.get(a, [0, 0, 0]))) for a in arms}
         wins[max(d, key=d.get)] += 1
     return {a: w / draws for a, w in wins.items()}
 
@@ -216,17 +250,22 @@ def tie_niches(state: list[dict], hook_niches: dict[str, list[str]], today: dt.d
 
 def step(state: list[dict], hooks: list[dict], log: list[dict], metrics: list[dict], today: dt.date,
          hook_niches: dict[str, list[str]], song: str = "",
-         available: dict[str, set[str]] | None = None) -> tuple[list[str], dict]:
-    """Upraví `state` na mieste. Vráti (poznámky, report pre fazy-prehlad.md)."""
+         available: dict[str, set[str]] | None = None, noisy: set[str] | None = None,
+         suspects: list[dict] | None = None) -> tuple[list[str], dict]:
+    """Upraví `state` na mieste. Vráti (poznámky, report pre fazy-prehlad.md).
+    noisy = videá s podozrením na potlačený dosah (tools/dosah.py): neučia sa. suspects = ramená s veľa ~0 videami."""
     notes = init_song(state, hooks, song, today)
-    rates = video_rates(metrics)
+    all_rates = video_rates(metrics)
+    rates = {v: r for v, r in all_rates.items() if v not in (noisy or set())}
     n_all = len(rates)
     num, explore, nxt = phase(n_all)
-    report = {"n": n_all, "faza": num, "explore": explore, "next": nxt, "dims": []}
+    report = {"n": n_all, "faza": num, "explore": explore, "next": nxt, "dims": [],
+              "vynechane": len(all_rates) - len(rates)}
+    sus = {(LOG_TO_DIM.get(c["dim"]), c["rameno"]): c for c in suspects or []}
     hook_w = {h["lyric_ref"]: float(h.get("vaha") or 0) for h in hooks}
     reachable = {n for r in state if r["dim"] == "hacik" and r["stav"] == "aktivne" for n in hook_niches.get(r["id"], [])}
     for dim, spec in DIMS.items():
-        st = arm_stats(log, rates, spec["log"])
+        st = arm_stats3(log, rates, spec["log"])
         for grp in dict.fromkeys(r["skupina"] for r in state if r["dim"] == dim):
             rows = [r for r in state if r["dim"] == dim and r["skupina"] == grp]
             if dim == "hacik":  # háčik, ktorý lavide.py vyradil (0 úspechov po 6 videách) alebo ručne vypnutý
@@ -234,13 +273,29 @@ def step(state: list[dict], hooks: list[dict], log: list[dict], metrics: list[di
                     if r["stav"] == "aktivne" and hook_w.get(r["id"], 1) <= 0:
                         r.update(stav="vyradene", poznamka=f"váha 0 v hooky.csv ({today})")
                         notes.append(f"{grp} {r['id']}: vyradený (váha 0 v hooky.csv)")
+            label = f"{dim}" + (f" ({grp})" if grp else "")
+            # opakovane slabé (penalizácia) alebo opakovane ~0 dosah (obsah) -> von, aj keď dimenzia nie je plná
+            for r in [r for r in rows if r["stav"] == "aktivne"]:
+                x = st.get(r["id"], [0, 0, 0])
+                nn, lo = x[0] + x[1], wilson(x[2], x[0] + x[1])[0]
+                why_out = ""
+                if nn >= RETIRE_N and lo > WEAK_SHARE:
+                    why_out = f"opakovane slabé: {x[2]} z {nn} videí pod {WEAK_FRAC:.0%} mediánu (dolná hranica {lo:.0%})"
+                elif (dim, r["id"]) in sus:
+                    c = sus[(dim, r["id"])]
+                    why_out = f"opakovane ~0 dosah: {c['podozrive']} z {c['videi']} videí (skôr obsah než chyba TikToku)"
+                if why_out and sum(1 for q in rows if q["stav"] == "aktivne") > 1:
+                    r.update(stav="vyradene", poznamka=f"vyradené {today}: {why_out}")
+                    notes.append(f"{label} {r['id']}: vyradené ({why_out})")
             act = [r for r in rows if r["stav"] == "aktivne"]
             ids = [r["id"] for r in act]
-            n = {i: sum(st.get(i, [0, 0])) for i in ids}
+            n = {i: sum(st.get(i, [0, 0, 0])[:2]) for i in ids}
             pb = p_best(ids, st, seed=f"{dim}-{grp}-{today}")
             ch = [r["id"] for r in act if r.get("start") != "1" and n[r["id"]] < MIN_N]
-            leader = max(ids, key=lambda i: ((st.get(i, [0, 0])[0] + 1) / (n[i] + 2), n[i]), default="")
-            label = f"{dim}" + (f" ({grp})" if grp else "")
+            leader = max(ids, key=lambda i: (score(st.get(i, [0, 0, 0])), n[i]), default="")
+            # víťazi = aktívne ramená s penalizovaným skóre aspoň mediánovým; nové ramená sú len ich mutácie
+            sc = sorted(score(st.get(i, [0, 0, 0])) for i in ids)
+            winners = {i for i in ids if sc and score(st.get(i, [0, 0, 0])) >= sc[(len(sc) - 1) // 2]}
             why = ""
             if num < 2:
                 why = f"fáza 1: čaká sa na {FAZY[1][0]} zmeraných videí (teraz {n_all})"
@@ -250,10 +305,12 @@ def step(state: list[dict], hooks: list[dict], log: list[dict], metrics: list[di
                 why = f"nie všetky ramená majú {MIN_N} zmeraných videí"
             else:
                 pool = [r for r in rows if r["stav"] == "caka" and (dim != "nika" or r["id"] in reachable)
+                        and (not r.get("rodic") or r["rodic"] in winners)
                         and (dim != "hacik" or r["id"] in hook_w)
                         and (dim not in (available or {}) or r["id"] in available[dim])]
                 if not pool:
-                    why = "nie je čo pridať"
+                    why = "nie je čo pridať (čakajú len potomkovia slabších ramien)" if any(
+                        r["stav"] == "caka" for r in rows) else "nie je čo pridať"
                 else:
                     out = None
                     if len(act) >= spec["cap"]:
@@ -269,6 +326,7 @@ def step(state: list[dict], hooks: list[dict], log: list[dict], metrics: list[di
                             notes.append(f"{label} {out}: vyradené (P(najlepšie) {pb[out]:.0%}, {n[out]} videí)")
                         live = set(ids) - {out}
                         pool.sort(key=lambda r: (0 if r.get("rodic") == leader else 1 if r.get("rodic") in live else 2))
+                        pool = [r for r in pool if not r.get("rodic") or r["rodic"] in live] or pool
                         new = pool[0]
                         how = ("mutácia lídra " if new.get("rodic") == leader else "potomok ") + new["rodic"] \
                             if new.get("rodic") in live else "ďalšie v poradí"
@@ -300,8 +358,19 @@ def allocate(ids: list[str], base: dict[str, float], challengers: list[str], exp
     return {i: w[i] * len(ids) for i in ids}
 
 
-def apply_weights(state: list[dict], tables: dict[str, list[dict]], st_by_dim: dict[str, dict], explore: float) -> None:
-    """Zapíše vaha do hooky.csv / caption-styly.csv / hashtag-sady.csv (riadky, ktoré fazy.csv pozná)."""
+def bandit_weights(ids: list[str], pb: dict[str, float], explore: float, floor: float = 0.1) -> dict[str, float]:
+    """Thompson s penalizáciou: (1 - explore) x P(najlepšie) + explore rovnomerne (config weights.explore)."""
+    if not ids:
+        return {}
+    raw = {i: max(floor / len(ids), pb.get(i, 0)) for i in ids}
+    tot = sum(raw.values())
+    return {i: ((1 - explore) * raw[i] / tot + explore / len(ids)) * len(ids) for i in ids}
+
+
+def apply_weights(state: list[dict], tables: dict[str, list[dict]], st_by_dim: dict[str, dict], explore: float,
+                  pb_by: dict[tuple, dict] | None = None, bandit_explore: float = 0.2) -> None:
+    """Zapíše vaha do hooky.csv / caption-styly.csv / hashtag-sady.csv (riadky, ktoré fazy.csv pozná).
+    pb_by[(dim, skupina)] = penalizované P(najlepšie); bez neho (fáza 1) sa berú váhy z banditov."""
     for dim, spec in DIMS.items():
         if "file" not in spec:
             continue
@@ -311,9 +380,12 @@ def apply_weights(state: list[dict], tables: dict[str, list[dict]], st_by_dim: d
             srows = [r for r in state if r["dim"] == dim and r["skupina"] == grp]
             ids = [r["id"] for r in srows if r["stav"] == "aktivne"]
             ch = [r["id"] for r in srows if r["stav"] == "aktivne" and r.get("start") != "1"
-                  and sum(st.get(r["id"], [0, 0])) < MIN_N]
+                  and sum(st.get(r["id"], [0, 0, 0])[:2]) < MIN_N]
             target = [t for t in rows if (dim != "hacik" or t.get("piesen") == grp)]
             base = {t[key]: float(t.get("vaha") or 0) for t in target}
+            if pb_by and (dim, grp) in pb_by:  # jadro podľa penalizovaného banditu z fáz (prebije lavide/captions)
+                core = [i for i in ids if i not in ch]
+                base = bandit_weights(core, pb_by[(dim, grp)], bandit_explore)
             w = allocate(ids, base, ch, explore)
             known = {r["id"] for r in srows}
             for t in target:
@@ -355,22 +427,27 @@ def write_report(f: Path, notes: list[str], rep: dict, today: dt.date) -> None:
          f"Fáza {rep['faza']}, nové ramená dostávajú spolu {rep['explore']:.0%} videí."
          + (f" Ďalšia fáza od {rep['next']} zmeraných videí." if rep["next"] else "") + "_", "",
          f"Úspech = video nad priemerom (zdieľania + uloženia na 1000 zhliadnutí). Kým má rameno menej ako {MIN_N} videí, "
-         "interval je taký široký, že sa o ňom nič netvrdí; P(najlepšie) je vtedy skoro náhoda.", ""]
+         "interval je taký široký, že sa o ňom nič netvrdí; P(najlepšie) je vtedy skoro náhoda.",
+         f"Slabé video = pod {WEAK_FRAC:.0%} mediánu; v P(najlepšie) sa počíta ako {1 + PENALTY} neúspechy (penalizácia). "
+         f"Rameno s ≥ {RETIRE_N} videami, ktorého podiel slabých má dolnú hranicu 95 % intervalu nad {WEAK_SHARE:.0%}, vypadne. "
+         "Nové ramená sú len mutácie ramien s aspoň mediánovým skóre."
+         + (f" Vynechaných {rep['vynechane']} videí s podozrením na potlačený dosah (`dosah-prehlad.md`)." if rep.get("vynechane") else ""),
+         ""]
     if notes:
         L += ["## Zmeny", ""] + [f"- {n}" for n in notes] + [""]
     for d in rep["dims"]:
         L += [f"## {d['label']}", "", f"Rozšírenie: {d['why'] or '–'}", "",
-              "| rameno | stav | videí | úspechy | úspešnosť (95 % interval) | P(najlepšie) | poznámka |",
-              "|---|---|---|---|---|---|---|"]
+              "| rameno | stav | videí | úspechy | úspešnosť (95 % interval) | slabé | P(najlepšie) | poznámka |",
+              "|---|---|---|---|---|---|---|---|"]
         for r in d["rows"]:
-            s, fl = d["st"].get(r["id"], [0, 0])
+            s, fl, wk = (d["st"].get(r["id"], [0, 0, 0]) + [0])[:3]
             n = s + fl
             lo, hi = wilson(s, n)
             ci = f"{s / n:.0%} ({lo:.0%} – {hi:.0%})" if n else "–"
             if n and n < MIN_N:
                 ci += " málo dát"
             pb = d["pb"].get(r["id"])
-            L.append(f"| {r['id']} | {r['stav']} | {n} | {s} | {ci} | {'–' if pb is None or n < MIN_N else f'{pb:.0%}'} | {r.get('poznamka', '')} |")
+            L.append(f"| {r['id']} | {r['stav']} | {n} | {s} | {ci} | {wk if n else ''} | {'–' if pb is None or n < MIN_N else f'{pb:.0%}'} | {r.get('poznamka', '')} |")
         L.append("")
     f.write_text("\n".join(L), encoding="utf-8")
 
@@ -418,10 +495,19 @@ def run(today: dt.date | None = None, dry: bool = False, song: str | None = None
     hn = {r["lyric_ref"]: [x.strip() for x in r["niches"].split(";") if x.strip()] for r in read(HNIKY)}
     log, metrics = read(LOG), read(METRICS)
     cfg = load_cfg()
+    try:  # podozrenie na potlačený dosah: tieto videá sa neučia (tools/dosah.py)
+        import dosah
+        dres = dosah.run(today, dry=dry) if (dosah.LOG == LOG) else dosah.analyze(log, metrics, cfg)
+        noisy, suspects = dosah.noisy(dres["videa"]), dres["obsah"]
+    except Exception as e:  # noqa: BLE001 – fázy nesmú spadnúť kvôli dosahu
+        noisy, suspects = set(), []
+        print(f"  ! dosah: {e}")
     notes, rep = step(state, tables["HOOKS"], log, metrics, today, hn, weekly_song(cfg) if song is None else song,
-                      available_visuals(cfg))
+                      available_visuals(cfg), noisy, suspects)
     st_by_dim = {x["dim"]: x["st"] for x in rep["dims"]}
-    apply_weights(state, tables, st_by_dim, rep["explore"])
+    pb_by = {(x["dim"], x["grp"]): x["pb"] for x in rep["dims"]} if rep["faza"] >= 2 else None
+    apply_weights(state, tables, st_by_dim, rep["explore"], pb_by,
+                  float((cfg.get("weights") or {}).get("explore", 0.2)))
     if not dry:
         write(STATE, state, FIELDS)
         for name, p in (("HOOKS", HOOKS), ("STYLY", STYLY), ("SADY", SADY)):

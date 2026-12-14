@@ -32,7 +32,7 @@ TPL, STYLY, SADY, NTAGY, HNIKY = (S / "caption-sablony.csv", S / "caption-styly.
                                   S / "niky-tagy.csv", S / "hook-niky.csv")
 FIELDS = ["song", "hook_id", "niche", "format", "on_screen_text", "caption", "hashtags", "slot", "lyric_ref",
           "cta_type", "screen_tpl", "caption_tpl", "caption_styl", "tag_set"]
-FAZY = S / "fazy.csv"
+FAZY, DOSAH = S / "fazy.csv", S / "dosah.csv"
 ARM_FILES = {"caption_styl": STYLY, "tag_set": SADY}
 FORMAT = {"share": "share_prompt", "save": "mood", "comment": "lyric_overlay", "follow": "discovery"}
 ALIASES = {"views": ("views", "impressions", "plays", "video views", "zhliadnutia"),
@@ -130,7 +130,12 @@ def thompson(arms: list[str], st: dict[str, list[int]], explore: float, floor: f
 
 def recompute(log: list[dict], metrics: list[dict], today: dt.date, explore: float,
               warmup_days: int = 14) -> dict[str, list[str]]:
-    rates = video_rates(log, metrics)
+    try:  # videá s podozrením na potlačený dosah sa neučia (tools/dosah.py)
+        import dosah
+        bad = dosah.noisy(dosah.read(DOSAH))
+    except Exception:  # noqa: BLE001
+        bad = set()
+    rates = {v: r for v, r in video_rates(log, metrics).items() if v not in bad}
     notes: dict[str, list[str]] = {}
     for col, f in ARM_FILES.items():
         rows = read(f)

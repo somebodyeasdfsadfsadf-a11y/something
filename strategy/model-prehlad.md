@@ -81,3 +81,20 @@ A/B/C z PR 13 sa môžu pridať až keď budú v `config.yaml` → `render.style
 **Neistota.** `fazy-prehlad.md` ukazuje pri každom ramene úspechy / videá s 95 % Wilsonovým intervalom a P(najlepšie). Pri n < 5 je označené „málo dát“ a o ramene sa nič netvrdí. Pri 5 videách je interval napr. 40 % úspešnosti = 12 – 77 %, takže rozšírenie po 5 videách neznamená, že víťaz je známy, len že jadro je dosť zmapované na to, aby sa oplatilo skúšať ďalej.
 
 **Ručné zásahy.** V `fazy.csv` sa dá zmeniť `stav` (aktivne / caka / vyradene) alebo poradie čakajúcich. Zmazanie súboru = návrat na štart. Nová pieseň v `weekly_song` dostane automaticky prvé 3 háčiky z `hooky.csv` ako štart.
+
+## Potlačený dosah a penalizácia slabých videí (`tools/dosah.py`, `tools/fazy.py`)
+TikTok niekedy omylom pošle aj originálne video na ~0 zhliadnutí. Model nič neobchádza, len také videá rozpozná a neučí sa z nich, aby nevyradil dobrý háčik kvôli chybe distribúcie.
+
+**Podozrenie na potlačenie** (každý TikTok účet zvlášť, účet podľa niky z `publish.buffer.ucty`):
+- Video sa hodnotí po ≥ 1 dni. Podozrivé = menej ako max(20, 10 % mediánu posledných 10 nepodozrivých videí účtu) zhliadnutí. Účet bez 5 videí má len pevnú hranicu 20.
+- 3 podozrivé po sebe na jednom účte = pravdepodobne potlačený účet. Panel (Čo potrebujem od teba + Model) odporučí 2–3 dni pauzu na tom účte, potom 1 video denne, kontrolu Stavu účtu v appke a odvolanie, ak je porušenie neoprávnené. Videá nemazať a nenahrávať znova tie isté.
+- Podozrivé videá sa vynechajú vo všetkých učeniach: fázy, váhy háčikov (`lavide.py weights`), popisy a hashtagy, týždenná analýza. Zoznam a dôvody sú v `strategy/dosah.csv` a `dosah-prehlad.md`.
+- Ak má jedno rameno výrazne viac ~0 videí ako zvyšok (aspoň 3 a dolná hranica 95 % intervalu nad 2× podielom ostatných), príčina je skôr obsah (napr. fajčenie v zábere). Fázy také rameno vyradia. Toto je jediný prípad, keď ~0 videá rameno trestajú.
+
+**Úroveň účtu zvlášť.** `dosah-prehlad.md` má týždenný medián zhliadnutí každého účtu (bez podozrivých videí) a relatívny dosah videa = zhliadnutia / základ účtu. Ak klesne celý týždeň na účte, je to účet, nie háčik. Úspech v modeli je pomer (zdieľania + uloženia na 1000 zhliadnutí), teda od dosahu účtu už z veľkej časti očistený. Obmedzenie: účty sú rozdelené podľa niky, takže efekt niky a efekt účtu sa na zhliadnutiach oddeliť nedajú, na pomere áno.
+
+**Penalizácia slabých videí** (aby sa model neučil robiť slabé videá; oddelené od potlačenia, lebo potlačené videá sa sem vôbec nedostanú):
+- Slabé video = (zdieľania + uloženia) / 1000 zhliadnutí pod 50 % mediánu. V posteriori Beta sa počíta ako 2 neúspechy namiesto 1, takže slabé ramená rýchlejšie strácajú podiel videí.
+- Rameno s ≥ 8 videami, ktorého podiel slabých má dolnú hranicu 95 % Wilsonovho intervalu nad 50 %, vypadne aj vtedy, keď dimenzia nie je plná. Posledné rameno dimenzie nevypadne nikdy.
+- Nové ramená sú len mutácie víťazov (rodič má aspoň mediánové penalizované skóre) alebo ramená bez rodiča; potomkovia slabých čakajú.
+- Váhy jadra počítajú fázy samé z penalizovaného Thompson samplingu (20 % ostáva rovnomerne, `weights.explore`), a prebijú váhy z `lavide.py` a `captions_bandit.py`.
