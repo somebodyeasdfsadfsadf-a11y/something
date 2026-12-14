@@ -93,7 +93,7 @@ def tiktok_upload_ok(env: dict | None = None) -> bool:
 
 
 def tiktok_connected(env: dict | None = None) -> bool:
-    """TikTok Display API pripojené (tools/tiktok_login.py): views, likes, comments, shares sa sťahujú samy."""
+    """TikTok metriky pripojené (Login Kit, scope video.list; tools/tiktok_login.py): views, likes, comments, shares sa sťahujú samy."""
     env = env if env is not None else read_env() | {k: v for k, v in os.environ.items() if k.startswith("TIKTOK_")}
     return bool(env.get("TIKTOK_CLIENT_KEY") and env.get("TIKTOK_CLIENT_SECRET")
                 and any(v for k, v in env.items() if k.startswith("TIKTOK_REFRESH_TOKEN")))
@@ -1261,7 +1261,9 @@ td,th{padding:6px;border-bottom:1px solid var(--line);text-align:left;vertical-a
 
 <div class="card" id="k-tiktok_app"><h3>3. TikTok aplikácia (metriky) <span class="st"></span></h3>
 <ol><li><a href="https://developers.tiktok.com/" target="_blank">developers.tiktok.com</a> → prihlás sa → <b>Manage apps → Connect an app</b>, typ <b>Desktop</b>. Hore prepni na <b>Sandbox</b> (bez schvaľovania).</li>
-<li><b>Add products</b>: <b>Login Kit</b> (Desktop, Redirect URI <code>http://127.0.0.1:3455/callback/</code>) a <b>Display API</b>. Scopes: <code>user.info.basic</code>, <code>video.list</code>.</li>
+<li><b>Products → Add products</b>: pridaj len <b>Login Kit</b>. Pri ňom zvoľ platformu <b>Desktop</b> a Redirect URI <code>http://127.0.0.1:3455/callback/</code>. (Samostatný produkt Display API už v portáli nie je, jeho oprávnenia patria pod Login Kit.)</li>
+<li>Nižšie v časti <b>Scopes</b>: <code>user.info.basic</code> je už „Included in Login Kit“. Klikni <b>Add scopes</b> a pridaj <code>video.list</code> (zhliadnutia, lajky, komentáre, zdieľania). <code>user.info.stats</code> je nepovinný. Potom <b>Save</b> (ak portál pri ukladaní pýta App review, v Sandboxe stačí krátky popis).</li>
+<li><span class="mut">Nepovinné:</span> <b>Content Posting API</b> (s ním scope <code>video.upload</code>) treba len na tlačidlo „Do TikTok schránky“. Pri plne automatickom zverejňovaní cez Buffer ho <b>nepridávaj</b>.</li>
 <li><b>Sandbox settings → Target users → Add account</b>: pridaj všetky 3 TikTok účty (max. 10, môže to trvať do hodiny).</li>
 <li>Skopíruj <b>Client key</b> a <b>Client secret</b> sem.</li></ol>
 <div class="row"><input type="text" id="v-ttk" placeholder="Client key"><input type="text" id="v-tts" placeholder="Client secret"><button class="btn yes" onclick="setS('tiktok_app',{kluc:$('v-ttk').value,tajne:$('v-tts').value})">Uložiť</button></div><div class="mut ov"></div></div>

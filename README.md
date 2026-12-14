@@ -180,7 +180,7 @@ Nič netreba zapisovať. Metriky si príspevok nájdu samé podľa času (±3 dn
 Buffer má schválený prístup k API TikToku, Instagramu aj YouTube, takže videá sa v naplánovanom čase zverejnia samé, **verejne**, bez mobilu. Zložka na zverejnenie ostáva ako záloha.
 
 **Nastavenie (raz):** v paneli karta **Nastavenie** (otvorí sa sama, kým nie je hotové). Kroky po jednom s odkazmi, každý kľúč sa hneď overí:
-1. Kľúč Pixabay (Pexels je voliteľný, momentálne nevydáva nové kľúče; bez kľúča idú zábery z Wikimedia Commons a tvojich videí). 2. Buffer: účet, pripojiť 3 TikTok účty, API kľúč (účty sa v `config.yaml` priradia samé podľa poradia v Bufferi; zoznam: `python tools/buffer_fronta.py --kanaly`). 3. TikTok aplikácia v Sandboxe (Login Kit + Display API, všetky 3 účty ako Target users, max. 10). 4. Pripojiť každý TikTok účet k metrikám (token sa uloží ako `TIKTOK_REFRESH_TOKEN_TT_NOC` atď.). 5. Zložka na mobil (nepovinné). 6. **Skúšobný beh** (`python tools/skuska.py`): prejde celý reťazec bez zverejnenia a vypíše, čo chýba.
+1. Kľúč Pixabay (Pexels je voliteľný, momentálne nevydáva nové kľúče; bez kľúča idú zábery z Wikimedia Commons a tvojich videí). 2. Buffer: účet, pripojiť 3 TikTok účty, API kľúč (účty sa v `config.yaml` priradia samé podľa poradia v Bufferi; zoznam: `python tools/buffer_fronta.py --kanaly`). 3. TikTok aplikácia v Sandboxe (len produkt Login Kit; v časti Scopes cez Add scopes pridať `video.list`; všetky 3 účty ako Target users, max. 10). 4. Pripojiť každý TikTok účet k metrikám (token sa uloží ako `TIKTOK_REFRESH_TOKEN_TT_NOC` atď.). 5. Zložka na mobil (nepovinné). 6. **Skúšobný beh** (`python tools/skuska.py`): prejde celý reťazec bez zverejnenia a vypíše, čo chýba.
 
 Metriky sa potom sťahujú zo všetkých pripojených TikTok účtov naraz a párujú sa s videami podľa času a popisu; ručne netreba dopĺňať nič (uloženia sú nepovinné).
 
@@ -230,7 +230,7 @@ Token platí 60 dní. Týždenný beh ho sám obnoví a zapíše do `.env`. Ak p
 **TikTok automaticky (raz, cca 15 min)**
 1. developers.tiktok.com → prihlás sa → Manage apps → Connect an app (typ Desktop). Názov napr. „LaVide metriky“; ak pýta web, stačí profil kapely.
 2. Hore prepni na **Sandbox** (Create sandbox). Sandbox nepotrebuje audit ani schválenie, stačí na vlastné účty (max. 10).
-3. Products → pridaj **Login Kit** (Desktop, Redirect URI `http://127.0.0.1:3455/callback/`) a **Display API**. Scopes: `user.info.basic`, `video.list`.
+3. Products → Add products → pridaj **Login Kit** (platforma Desktop, Redirect URI `http://127.0.0.1:3455/callback/`). Samostatný produkt Display API už v portáli nie je (stav dec. 2026): v časti **Scopes** je `user.info.basic` „Included in Login Kit“ a cez **Add scopes** pridaj `video.list` (`user.info.stats` nepovinne). **Save**; ak pýta App review, v Sandboxe stačí krátky popis. **Content Posting API** (scope `video.upload`) pridaj len pre tlačidlo „Do TikTok schránky“, pri Bufferi netreba.
 4. Sandbox settings → Target users → pridaj TikTok účet kapely (môže to trvať do hodiny).
 5. Ovládací panel → Model → Nastavenia → vlož Client key a Client secret → **Pripojiť TikTok** (alebo `python tools/tiktok_login.py`). Otvorí sa prehliadač, prihlás sa účtom kapely a povoľ prístup.
 Do `.env` sa uložia `TIKTOK_CLIENT_KEY`, `TIKTOK_CLIENT_SECRET` a `TIKTOK_REFRESH_TOKEN` (platí 365 dní, týždenný beh ho obnovuje). Overenie: `python tools/tiktok_login.py --test`.
