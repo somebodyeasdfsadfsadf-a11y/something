@@ -1,4 +1,11 @@
-# Tri štýly videí na výber
+# Štýly videí
+
+**Vybrané 2026-12-14: A (Denník) a B (Verš).** Sú v `config.yaml` → `render.styles` ako `A-dennik` a `B-vers`, plus `veta-vers` ako kontrola.
+Rozloženie textu je v `rozlozenie.py`, nastavenie v `styly/A-dennik.yaml` a `styly/B-vers.yaml`. C ostáva len ako ukážka.
+Štýl A už nemá čas „piatok, 23:48“ (zapneš `text.stamp: true`). Text sa strieda vo formách **veta**, **POV** a **citát** podľa stĺpca `format` v `strategy/captions.csv` (pov → POV, lyric_overlay/mood → citát verša), alebo podľa stĺpca `forma`, ak ho riadok má.
+Fázový model (`strategy/fazy.csv`, dimenzia `styl_videa`) má mať aktívne `A-dennik`, `B-vers`, `veta-vers`.
+
+## Pôvodné porovnanie
 
 Vyber jedno písmeno: **A**, **B** alebo **C**. Ukážky: `python tools/styly.py ukazky` (po 1 videu na štýl, bez zvuku) → `output/styly/`.
 Nič z toho nemení `lavide.py` ani `config.yaml`. Po výbere sa zvolený štýl zapojí do týždennej dávky.

@@ -1,33 +1,36 @@
-# Variant A: DENNÍK (surový POV, ako poznámka v mobile)
-# Hore malý čas/deň ako v appke Poznámky, pod ním jedna veta v 1. osobe. Žiadny verš, žiadny názov.
-# Obraz: "mobilný" vzhľad (chvenie z ruky, zrnitosť, tlmené farby). Text tenší, zarovnaný vľavo.
+# Variant A: DENNÍK (osobný text ako poznámka v mobile) – VYBRANÝ 2026-12-14
+# Jeden text vľavo hore, tenké malé písmo, od prvej snímky. Žiadny verš dole, žiadny názov piesne.
+# Formy textu (striedajú sa podľa stĺpca format v captions.csv, alebo stĺpca forma, ak ho riadok má):
+#   veta  = veta v 1. osobe          "plán na piatok: len na jedno"
+#   pov   = POV veta                 "pov: kamoš si myslí, že som duša party"   (format = pov)
+#   citat = verš ako citát           "„mám nárok na vrátenie tejto noci?“"      (format = lyric_overlay / mood)
+# Čas ako v Poznámkach ("piatok, 23:48") je vypnutý; zapneš ho stamp: true.
 nazov: Denník
 look: phone
 dim: 0.20
 saturation: 0.85
 text:
+  formy: [veta, pov, citat]
+  stamp: false           # true = nad textom malý čas a deň (podľa slotu/niky alebo stĺpca stamp v captions.csv)
   x: 110                 # ľavý okraj (TikTok tlačidlá sú vpravo)
   y: 360                 # horný okraj bloku (pásmo 300–600 px)
-  stamp_size: 38         # "piatok, 23:48"
-  stamp_alpha: "60"      # 0x60 = jemne priehľadný sivý
+  stamp_size: 38
+  stamp_alpha: "60"
   size: 58
   bold: false
   chars_per_line: 26
-  appear_s: 0.0          # veta je tam od prvej snímky (pointa v prvých 3 s)
+  appear_s: 0.0          # text je tam od prvej snímky (pointa v prvých 3 s)
 ukazky:
+  - lyric_ref: SP-L1
+    text: "pov: kamoš si myslí, že som duša party"
+    popis: "a ja som vtedy mal 3 % batérie. Špaky"
+    hashtagy: "#introvert #kamosi #slovenskahudba #lavide"
+    zaber: izba-okno-dazd.mp4
+  - lyric_ref: SP-L3
+    text: "„mám nárok na vrátenie / tejto noci?“"
+    popis: "niektoré by som vrátil hneď. Špaky"
+    hashtagy: "#ranopo #vikend #slovenskahudba #lavide"
   - lyric_ref: SP-L6
-    stamp: "piatok, 23:48"
     text: "povedal som, že idem len na jedno"
     popis: "a potom bolo 3:00. Špaky"
     hashtagy: "#piatokvecer #introvert #slovenskahudba #lavide"
-    zaber: izba-okno-dazd.mp4
-  - lyric_ref: SP-L3
-    stamp: "sobota, 9:41"
-    text: "skladám si včerajšok z fotiek v mobile"
-    popis: "nechcem to vidieť, ale už je neskoro. Špaky"
-    hashtagy: "#ranopo #vikend #slovenskahudba #lavide"
-  - lyric_ref: SP-L1
-    stamp: "nedeľa, 22:10"
-    text: "sociálna batéria: 3 %"
-    popis: "jeden piatok vonku, tri dni doma. introvert, poznáš to? Špaky"
-    hashtagy: "#introvert #socialnabateria #slovenskahudba #lavide"
