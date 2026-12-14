@@ -1,0 +1,282 @@
+import datetime as dt
+import json
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import unittest
+import urllib.request
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import zabery  # noqa: E402
+
+HAVE_FF = bool(shutil.which("ffmpeg") and shutil.which("ffprobe"))
+STILL = {"jas": 0.15, "sytost": 0.1, "ostrost": 0.03, "pohyb": 0.005, "chvenie": 0.001}
+
+
+def fr(n, jas=0.3, diff=0.01):
+    return [{"jas": jas, "sytost": 0.2, "ostrost": 0.05, "diff": diff} for _ in range(n)]
+
+
+class Temp(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.old = (zabery.ROOT, zabery.KAT, zabery.OWN_DIR, zabery.DB_PATH)
+        zabery.ROOT, zabery.KAT = self.tmp, self.tmp / "footage" / "katalog"
+        zabery.OWN_DIR, zabery.DB_PATH = self.tmp / "footage" / "vlastne", zabery.KAT / "katalog.sqlite"
+        self.con = zabery.connect(zabery.DB_PATH)
+
+    def tearDown(self):
+        self.con.close()
+        zabery.ROOT, zabery.KAT, zabery.OWN_DIR, zabery.DB_PATH = self.old
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def add(self, cid, zdroj="internet", niky="", hlas=None, stock=0.5, rodic="", text=""):
+        f = self.tmp / "clips" / f"{cid}.mp4"
+        f.parent.mkdir(exist_ok=True)
+        f.write_bytes(b"x")
+        zabery.upsert(self.con, {"id": cid, "subor": str(f), "zdroj": zdroj, "rodic": rodic, "sirka": 1080, "vyska": 1920,
+                                 **STILL, "stock_skore": stock, "niky": niky, "nalady": "", "tagy": text, "hladanie": text})
+        self.con.commit()
+        if hlas is not None:
+            zabery.vote(self.con, cid, hlas)
+
+
+class TestSegments(unittest.TestCase):
+    def test_cut_and_split(self):
+        f = fr(40) + [{"jas": 0.3, "sytost": 0.2, "ostrost": 0.05, "diff": 0.5}] + fr(20)
+        segs = zabery.segments(f, clip_s=5, min_s=2)
+        self.assertTrue(all(b - a >= 8 for a, b in segs))
+        self.assertTrue(all(not (a <= 40 < b) for a, b in segs), "strih nesmie byť vnútri klipu")
+        self.assertEqual(sum(b - a for a, b in segs), 60)
+
+    def test_dark_pocket_dropped(self):
+        segs = zabery.segments(fr(20) + fr(20, jas=0.0) + fr(20), clip_s=5, min_s=2)
+        self.assertTrue(all(b <= 20 or a >= 40 for a, b in segs))
+
+    def test_short_dropped(self):
+        self.assertEqual(zabery.segments(fr(5), clip_s=6, min_s=2.5), [])
+
+
+class TestScoreTags(unittest.TestCase):
+    def test_stock_score_order(self):
+        phone = {"jas": 0.2, "sytost": 0.15, "ostrost": 0.03, "pohyb": 0.03, "chvenie": 0.02}
+        gimbal = {"jas": 0.4, "sytost": 0.55, "ostrost": 0.12, "pohyb": 0.03, "chvenie": 0.001}
+        own = zabery.stock_score(phone, "vlastne", 1080, 1920, 30)
+        ad = zabery.stock_score(gimbal, "stock", 3840, 2160, 60, "cinematic drone city")
+        self.assertLess(own, 0.3)
+        self.assertGreater(ad, 0.7)
+
+    def test_tags_from_folder(self):
+        moods, niches = zabery.auto_tags(STILL, "bubny skuska1")
+        self.assertIn("muzikanti", niches)
+        self.assertIn("noc", moods)
+        _, n2 = zabery.auto_tags({**STILL, "jas": 0.6}, "piatok_vecer klip")
+        self.assertIn("piatok_vecer", n2)
+
+    def test_glossy(self):
+        self.assertTrue(zabery.is_glossy("Aerial drone shot of city"))
+        self.assertFalse(zabery.is_glossy("rain window night"))
+
+
+class TestPicker(Temp):
+    def test_rejected_never_and_approved_first(self):
+        self.add("a", niky="introvert", hlas=0, stock=0.1)
+        self.add("b", niky="introvert", hlas=1, stock=0.6)
+        self.add("c", niky="introvert", stock=0.6)
+        pk = zabery.Picker(self.con, seed="x")
+        picks = [pk.pick("introvert")["id"] for _ in range(4)]
+        self.assertNotIn("a", picks)
+        self.assertEqual(picks[0], "b")
+
+    def test_every_third_own(self):
+        for k in range(6):
+            self.add(f"net{k}", niky="piatok_vecer", hlas=1, stock=0.2)
+        self.add("vl-1", zdroj="vlastne", niky="muzikanti", stock=0.4)
+        pk = zabery.Picker(self.con, seed="y")
+        srcs = [pk.pick("piatok_vecer")["zdroj"] for _ in range(9)]
+        for end in range(3, 10, 3):
+            self.assertGreaterEqual(srcs[:end].count("vlastne"), end // 3, srcs)
+
+    def test_own_fit_preferred(self):
+        self.add("net", niky="introvert", hlas=1, stock=0.1)
+        self.add("vl-a", zdroj="vlastne", niky="introvert", stock=0.3, rodic="r1")
+        self.add("vl-b", zdroj="vlastne", niky="introvert", stock=0.3, rodic="r2")
+        pk = zabery.Picker(self.con, seed="z")
+        first = [pk.pick("introvert")["id"] for _ in range(2)]
+        self.assertEqual(sorted(first), ["vl-a", "vl-b"])
+
+    def test_unvoted_low_p_skipped_after_votes(self):
+        for k in range(6):
+            self.add(f"good{k}", text="rain window", hlas=1, stock=0.3)
+            self.add(f"bad{k}", text="drone city", hlas=0, stock=0.8)
+        self.add("new-drone", text="drone city", stock=0.8)
+        pk = zabery.Picker(self.con, seed="q")
+        self.assertNotIn("new-drone", {r["id"] for r, _ in pk.clips})
+
+    def test_apply_to_variants(self):
+        self.add("vl-x", zdroj="vlastne", niky="introvert", stock=0.2)
+        self.add("net", niky="introvert", hlas=1)
+        vs = [{"song": "spaky", "hook_id": f"h{i}", "clip": "old.mp4", "overlay": f"t{i}", "style": {"name": "s"},
+               "format": "stock|s", "zdroj": "stock", "video_id": f"v{i}", "caption_row": {"niche": "introvert"}} for i in range(3)]
+        out = zabery.apply_to_variants({"_dir": self.tmp, "zabery": {"strihy": ["jeden"]}}, vs, record=True,
+                                       db=zabery.DB_PATH, build=False)
+        self.assertEqual(len(out), 3)
+        self.assertTrue(all(v["strih"] == "jeden" and v["zaber_typ"] for v in out))
+        log = (self.tmp / "strategy" / "zabery-log.csv").read_text(encoding="utf-8")
+        self.assertIn("zaber_typ", log)
+        self.assertEqual(len(log.strip().splitlines()), 4)
+        self.assertTrue(all(v["clip"] != "old.mp4" for v in out))
+        self.assertTrue(any(v["zdroj"] == "vlastne" for v in out))
+        self.assertTrue(out[0]["format"].startswith(out[0]["zdroj"] + "|"))
+        self.assertEqual(self.con.execute("SELECT COUNT(*) FROM pouzitia").fetchone()[0], 3)
+
+    def test_no_catalog_is_noop(self):
+        vs = [{"video_id": "v"}]
+        self.assertIs(zabery.apply_to_variants({"_dir": self.tmp}, vs, db=self.tmp / "nic.sqlite"), vs)
+
+
+class TestCuts(Temp):
+    def test_cut_plan(self):
+        self.assertEqual(zabery.cut_plan("jeden", 10), [10])
+        self.assertEqual(zabery.cut_plan("dva", 10), [5, 5])
+        r = zabery.cut_plan("rytmus", 12)
+        self.assertEqual(len(r), 5)
+        self.assertAlmostEqual(sum(r), 12)
+        self.assertEqual(zabery.cut_plan("rytmus", 3), [3])
+
+    def test_vzhlad(self):
+        self.assertEqual(zabery.vzhlad("noc,pohyb,tlmene"), "noc-pohyb")
+        self.assertEqual(zabery.vzhlad("den,pokoj"), "den-pokoj")
+
+    def test_multi_cut_variants_same_look(self):
+        for k in range(4):
+            self.add(f"n{k}", niky="piatok_vecer", hlas=1)
+        vs = [{"song": "s", "hook_id": "h", "clip": "o", "overlay": f"t{i}", "style": {"name": "x"}, "format": "stock|x",
+               "start": 0, "end": 10, "video_id": f"v{i}", "caption_row": {"niche": "piatok_vecer"}} for i in range(3)]
+        out = zabery.apply_to_variants({"_dir": self.tmp}, vs, record=False, db=zabery.DB_PATH, build=False)
+        by = {v["strih"]: v for v in out}
+        self.assertEqual(set(by), {"jeden", "dva", "rytmus"})
+        self.assertEqual(len(by["dva"]["klipy"].split(",")), 2)
+        self.assertEqual(len(set(by["rytmus"]["klipy"].split(","))), 4, "rytmus bez opakovania, keď sú len 4 zábery")
+        self.assertIn("montaze", by["dva"]["clip"])
+
+    def test_visual_rating_import(self):
+        self.add("k1", stock=0.8)
+        self.add("k2", stock=0.8)
+        f = self.tmp / "h.csv"
+        f.write_text("id,niky,stock_skore,poznamka\nk1,introvert zle,0.1,mobilný pocit\n", encoding="utf-8")
+        self.assertEqual(zabery.cmd_hodnotenie(self.con, f), 1)
+        rows = {r["id"]: r for r in self.con.execute("SELECT * FROM klipy")}
+        self.assertAlmostEqual(zabery.eff_stock(rows["k1"]), 0.45)
+        self.assertEqual(rows["k1"]["vizual_niky"], "introvert")
+        pk = zabery.Picker(self.con, seed="a")
+        self.assertEqual(pk.pick("introvert")["id"], "k1")
+
+
+class TestClipTagger(unittest.TestCase):
+    def test_score_with_fake_embeddings(self):
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
+        import clip_tagger as ct
+        keys = ["amater", "stock"] + list(ct.FEATURE_PROMPTS)
+        dim = len(keys)
+        unit = lambda i: [1.0 if j == i else 0.0 for j in range(dim)]
+        bank = {k: [unit(i)] for i, k in enumerate(keys)}
+        img = [0.0] * dim
+        img[keys.index("amater")] = 0.6
+        img[keys.index("nastroje")] = 0.8
+        st, feats, niky = ct.score(img, bank)
+        self.assertLess(st, 0.5)
+        self.assertEqual(max(feats, key=feats.get), "nastroje")
+        self.assertIn("muzikanti", niky)
+
+
+class TestLearning(Temp):
+    def test_model_learns_from_votes(self):
+        for k in range(10):
+            self.add(f"r{k}", text="rain window phone", hlas=1)
+            self.add(f"d{k}", text="drone aerial city", hlas=0)
+        self.add("new-rain", text="rain window phone")
+        self.add("new-drone", text="drone aerial city")
+        rows = {r["id"]: r for r in self.con.execute("SELECT * FROM klipy")}
+        m = zabery.Model().fit(list(rows.values()))
+        self.assertGreater(m.p(rows["new-rain"]), 0.6)
+        self.assertLess(m.p(rows["new-drone"]), 0.4)
+
+    def test_queue_and_bandit(self):
+        for k in range(5):
+            self.add(f"r{k}", text="rain window", hlas=1)
+            self.add(f"x{k}", text="tram window night", hlas=0)
+        self.add("cand1", text="rain window")
+        self.add("cand2", text="tram window night")
+        q = zabery.queue(self.con)
+        self.assertEqual([c["id"] for c in q][0], "cand1")
+        self.assertEqual(len(q), 2)
+        import random
+        wins = sum(zabery.choose_queries(self.con, 30, random.Random(s))[:20].count(("zly_den", "rain window")) for s in range(20))
+        self.assertGreater(wins, 0)
+
+    def test_manual_tags_survive_reimport(self):
+        self.add("k", niky="introvert")
+        zabery.vote(self.con, "k", 1, ["muzikanti"])
+        zabery.upsert(self.con, {"id": "k", "subor": "s", "zdroj": "internet", "niky": "introvert"})
+        r = self.con.execute("SELECT niky, hlas FROM klipy WHERE id='k'").fetchone()
+        self.assertEqual((r["niky"], r["hlas"]), ("muzikanti", 1))
+
+
+class TestServer(Temp):
+    def test_vote_roundtrip(self):
+        self.add("c1")
+        srv = zabery.make_server(zabery.DB_PATH, 0)
+        t = threading.Thread(target=srv.serve_forever, daemon=True)
+        t.start()
+        base = f"http://127.0.0.1:{srv.server_address[1]}"
+        try:
+            self.assertIn("ÁNO", urllib.request.urlopen(base + "/").read().decode())
+            front = json.loads(urllib.request.urlopen(base + "/api/front").read())
+            self.assertEqual(front["front"][0]["id"], "c1")
+            req = urllib.request.Request(base + "/api/hlas", data=json.dumps({"id": "c1", "hlas": 1, "niky": ["introvert", "zle"]}).encode(),
+                                         headers={"Content-Type": "application/json"})
+            self.assertEqual(json.loads(urllib.request.urlopen(req).read())["ano"], 1)
+            vid = urllib.request.urlopen(urllib.request.Request(base + "/video/c1", headers={"Range": "bytes=0-0"}))
+            self.assertEqual(vid.status, 206)
+        finally:
+            srv.shutdown(); srv.server_close()
+        r = zabery.connect(zabery.DB_PATH).execute("SELECT hlas, niky FROM klipy WHERE id='c1'").fetchone()
+        self.assertEqual((r["hlas"], r["niky"]), (1, "introvert"))
+
+
+@unittest.skipUnless(HAVE_FF, "ffmpeg nie je nainštalovaný")
+class TestImport(Temp):
+    def test_import_cuts_and_tags(self):
+        d = zabery.OWN_DIR / "bubny"
+        d.mkdir(parents=True)
+        src = d / "skuska.mp4"
+        subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=360x640:rate=30:duration=7",
+                        "-f", "lavfi", "-i", "color=c=0x303060:size=360x640:rate=30:duration=7",
+                        "-filter_complex", "[1]noise=alls=40:allf=t[b];[0][b]concat=n=2:v=1[v]", "-map", "[v]",
+                        "-c:v", "libx264", "-preset", "ultrafast", str(src)], check=True)
+        n = zabery.cmd_import(self.con, clip_s=3.5)
+        self.assertGreaterEqual(n, 2)
+        rows = self.con.execute("SELECT * FROM klipy").fetchall()
+        self.assertTrue(all(r["zdroj"] == "vlastne" and "muzikanti" in r["niky"] for r in rows))
+        self.assertTrue(all(zabery.absf(r["subor"]).exists() for r in rows))
+        self.assertTrue(all(r["vyska"] > r["sirka"] for r in rows))
+        self.assertEqual(zabery.cmd_import(self.con), 0, "nezmenené video sa druhýkrát nereže")
+        sheets = zabery.cmd_snimky(self.con)
+        self.assertTrue(sheets and sheets[0].exists())
+        self.assertIn("vl-", (zabery.KAT / "snimky" / "hodnotenie-vzor.csv").read_text())
+        rows = self.con.execute("SELECT * FROM klipy").fetchall()
+        files = [(zabery.absf(r["subor"]), 1.5) for r in rows[:3]]
+        m = self.tmp / "m.mp4"
+        self.assertTrue(zabery.montage(files, m, 360, 640))
+        self.assertAlmostEqual(zabery.probe(m)["dur"], 4.5, delta=0.2)
+        txt = zabery.cmd_stav(self.con)
+        self.assertIn("muzikanti", txt)
+        self.assertTrue((zabery.KAT / "CO-NATOCIT.md").exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

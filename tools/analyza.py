@@ -280,6 +280,7 @@ def platform_rows(log: list[dict], metrics: list[dict]) -> list[dict]:
     meta = {}
     for r in log:
         meta.setdefault(r.get("video_id"), r)
+    zab = zabery_log()
     out = []
     for (vid, pl), c in cell.items():
         r = meta.get(vid)
@@ -287,8 +288,18 @@ def platform_rows(log: list[dict], metrics: list[dict]) -> list[dict]:
             out.append({"video_id": vid, "platform": pl, **c, "hook": r.get("hook_id", ""),
                         "format": f"{r.get('zdroj_zaberu', '')}|{r.get('styl', '')}", "nika": r.get("nika", "") or "?",
                         "batch": r.get("batch", "") or "?",
-                        "caption_styl": r.get("caption_styl", "") or "?", "tag_set": r.get("tag_set", "") or "?"})
+                        "caption_styl": r.get("caption_styl", "") or "?", "tag_set": r.get("tag_set", "") or "?",
+                        "strih": zab.get(vid, {}).get("strih", "") or "?", "zaber_typ": zab.get(vid, {}).get("zaber_typ", "") or "?"})
     return out
+
+
+def zabery_log() -> dict[str, dict]:
+    """strategy/zabery-log.csv (zabery.py): strih (jeden/dva/rytmus) a typ záberu (noc-pohyb ...) podľa video_id."""
+    f = ROOT / "strategy" / "zabery-log.csv"
+    if not f.exists():
+        return {}
+    with open(f, encoding="utf-8") as fh:
+        return {r["video_id"]: r for r in csv.DictReader(fh)}
 
 
 def rel(x: float, med: float) -> float:
@@ -319,6 +330,7 @@ def pooled_creatives(rows: list[dict]) -> tuple[dict[str, dict], dict]:
             continue
         c = cre.setdefault(r["video_id"], {"hook": r["hook"], "format": r["format"], "nika": r["nika"], "batch": r["batch"],
                                            "caption_styl": r["caption_styl"], "tag_set": r["tag_set"],
+                                           "strih": r.get("strih", "?"), "zaber_typ": r.get("zaber_typ", "?"),
                                            "common": [], "shsv": [], "platforms": set()})
         c["platforms"].add(r["platform"])
         for mk in common:
@@ -385,7 +397,8 @@ def tiktok(log: list[dict], metrics: list[dict]) -> tuple[list[dict], list[str],
     # pooled: zmenšený efekt + permutačný test na úrovni kreatív
     ntests = 0
     for dim, title in (("hook", "háčik"), ("format", "formát (zdroj|štýl)"), ("nika", "nika"),
-                       ("caption_styl", "štýl popisu"), ("tag_set", "sada hashtagov")):
+                       ("caption_styl", "štýl popisu"), ("tag_set", "sada hashtagov"),
+                       ("strih", "strih (jeden/dva/rytmus)"), ("zaber_typ", "typ záberu (svetlo-pohyb)")):
         for score, sname in (("score", "spoločné skóre (log, všetky platformy)"), ("shsv_score", "zdieľania+uloženia (log, TikTok+IG)")):
             eff = shrunk_effects(cre, dim, score)
             for g, (sh, n, raw) in sorted(eff.items()):

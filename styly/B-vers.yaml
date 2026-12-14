@@ -1,0 +1,29 @@
+# Variant B: VERŠ (minimalistický, len text piesne, pokojná typografia)
+# Žiadna veta hore. Jeden verš v strede obrazu, riadky sa objavia pomaly po sebe a ostanú.
+# Obraz: tmavší a menej farebný, bez chvenia, nech nesie náladu. Písmo tenké, bez hrubého obrysu, len mäkký tieň.
+nazov: Verš
+look: ""                 # bez mobilného efektu
+dim: 0.45
+saturation: 0.70
+text:
+  y_center: 900          # stred bloku (v strede, mimo UI TikToku hore aj dole)
+  size: 60
+  bold: false
+  chars_per_line: 28
+  first_s: 1.0           # prvý riadok v 1. s (rule 7: obraz a hudba vstúpia najprv)
+  next_s: 2.2            # ďalší riadok o 2,2 s neskôr
+  fade_ms: 900
+ukazky:
+  - lyric_ref: SP-L3
+    vers: "mám nárok na vrátenie / tejto noci?"
+    popis: "niektoré noci by som vrátil. Špaky"
+    hashtagy: "#ranopo #smutnepesnicky #slovenskahudba #lavide"
+    zaber: lampa-izba.mp4
+  - lyric_ref: SP-L5
+    vers: "nepýtaš sa, čo ostane v nás / keď nám skončí tento náramný čas?"
+    popis: "ktorý verš je o tebe? Špaky"
+    hashtagy: "#situationship #laska #slovenskahudba #lavide"
+  - lyric_ref: SP-L1
+    vers: "ale dnes nikomu nepoviem / že v duši som introvert"
+    popis: "na dni, keď sa usmievam viac, než chcem. Špaky"
+    hashtagy: "#introvert #akustickypop #slovenskahudba #lavide"

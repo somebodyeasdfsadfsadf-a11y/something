@@ -22,9 +22,9 @@ class Bandit(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         s = Path(self.tmp.name)
-        for f in (B.TPL, B.STYLY, B.SADY, B.NTAGY, B.HNIKY, B.HOOKS):
+        for f in (B.TPL, B.STYLY, B.SADY, B.NTAGY, B.HNIKY, B.HOOKS, B.FAZY):
             shutil.copy(f, s / f.name)
-        self.old = {k: getattr(B, k) for k in ("CAPS", "HOOKS", "LOG", "METRICS", "TPL", "STYLY", "SADY", "NTAGY", "HNIKY")}
+        self.old = {k: getattr(B, k) for k in ("CAPS", "HOOKS", "LOG", "METRICS", "TPL", "STYLY", "SADY", "NTAGY", "HNIKY", "FAZY")}
         for k, v in self.old.items():
             setattr(B, k, s / v.name)
         B.ARM_FILES = {"caption_styl": B.STYLY, "tag_set": B.SADY}
@@ -38,8 +38,10 @@ class Bandit(unittest.TestCase):
     def test_generate_balanced_and_unique(self):
         rows = B.generate("Špaky", 12, seed="t", today=dt.date(2026, 3, 1))
         self.assertEqual(len(rows), 12)
-        self.assertEqual(set(Counter(r["caption_styl"] for r in rows).values()), {4})
-        self.assertEqual(set(Counter(r["tag_set"] for r in rows).values()), {3})
+        # štartová množina (strategy/fazy.csv): 2 štýly popisu, 2 sady hashtagov, 3 niky
+        self.assertEqual(set(Counter(r["caption_styl"] for r in rows).values()), {6})
+        self.assertEqual(set(Counter(r["tag_set"] for r in rows).values()), {6})
+        self.assertTrue({r["niche"] for r in rows} <= {"introvert", "rano_po", "situationship"})
         self.assertEqual(len({(r["on_screen_text"], r["caption"]) for r in rows}), 12)
         self.assertNotIn("silvester", {r["niche"] for r in rows})  # mimo sezóny
         for r in rows:

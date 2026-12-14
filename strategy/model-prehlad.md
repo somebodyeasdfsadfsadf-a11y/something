@@ -52,3 +52,32 @@ Spotify nedáva prekryv poslucháčov na úrovni používateľov, preto dve nepr
 - Pevná rezerva: ≥ 20–25 % videí týždenne na nové formáty/niky mimo top háčikov (ochrana pred lokálnym minimom, aj pri zmene štýlu piesní).
 - Kedy veriť víťazovi: zhliadnutia sú silne zhlukované po videách (heavy tail), preto jednotka vzorky = video, nie zhliadnutie. Minimum ≥ 5 videí na variant a rozdiel overiť permutačným testom na úrovni videí.
 - Orientačne: zistiť zdvojnásobenie share rate 1 % → 2 % (α = 0,05, sila 80 %) chce ~2 300 zhliadnutí na variant pri nezávislých zhliadnutiach; reálne viac kvôli zhlukovaniu.
+
+## Fázy: štart na malej množine, potom rozširovanie (`tools/fazy.py`)
+Cieľ: prvé týždne nemíňať videá na desiatky kombinácií, ale rýchlo spoznať malé jadro a až z neho skúšať nové veci. Beží samo v týždennom behu (`captions_bandit.py weights` → `fazy.py`), stav je v `strategy/fazy.csv`, prehľad v `strategy/fazy-prehlad.md`.
+
+**Štartová množina (Špaky).** Zatiaľ nie sú žiadne dáta z videí, preto je výber podľa pravidiel, nie podľa výsledkov:
+
+| dimenzia | štart | čaká (poradie) | prečo |
+|---|---|---|---|
+| háčik | SP-L1, SP-L3, SP-L5 | SP-L2, SP-L6, SP-L4 | SP-L3 je refrén, SP-L1 opakovaný „nikomu nepoviem“ + najsilnejšia nika, SP-L5 tretia emócia (situationship); každý má vlastnú niku |
+| nika | introvert, rano_po, situationship | piatok_vecer, sk_cz_hudba, muzikanti, silvester, … | jedna na háčik, aby sa efekt niky nemiešal |
+| štýl popisu | vyzva, priznanie | kratke | pravidlá: zdieľania vs. uloženia |
+| sada hashtagov | N2_SK, N1_SKCZ | N2_CZ, N1_ZANER | pravidlo 11 (1 široký SK/CZ, 1–2 nika, #lavide) |
+| **obraz: vizuálny preset** | veta-vers, len-vers, karaoke-jemne | len-veta, A-dennik, B-vers, C-pribeh | obraz má veľký vplyv, preto 3 presety hneď od začiatku (strop 4) |
+| **obraz: zdroj záberov** | archive, stock | vlastne | vlastné zábery sa zapnú, keď budú v `footage/vlastne/` |
+
+A/B/C z PR 13 sa môžu pridať až keď budú v `config.yaml` → `render.styles` (inak ich model preskočí).
+
+**Prečo nie všetky kombinácie.** Štart má 3 × 3 × 2 × 2 × 3 × 2 = 216 buniek, pri ~15 videách týždenne by každá bunka dostala zhruba 1 video za štvrťrok. Každá dimenzia sa preto hodnotí zvlášť (aditívny model hlavných efektov, ~15 parametrov). Funguje to, lebo `lavide.py` strieda dimenzie nezávisle (vyvážený, takmer faktorový dizajn). Cena: interakcie (napr. preset X funguje len s háčikom Y) model nevidí; overiť sa dajú neskôr cieleným testom dvoch víťazov.
+
+**Pravidlá rozširovania** (pre každú dimenziu zvlášť, háčiky zvlášť pre každú pieseň):
+1. Fáza 1: kým nie je 15 zmeraných videí (≥ 100 zhliadnutí), nepridáva sa nič.
+2. Nové rameno sa pridá, až keď má každé aktívne rameno ≥ 5 zmeraných videí a dimenzia nemá vyzývateľa (nové rameno pod 5 videí). Naraz najviac 1 nové rameno na dimenziu.
+3. Ktoré: najprv „mutácia lídra“ (riadok s `rodic` = rameno s najlepším priemerom), potom potomok iného aktívneho ramena, potom podľa poradia. Nika sa pridá len ak ju používa aktívny háčik; nový háčik si zapne aj svoju niku.
+4. Strop (háčiky 4, niky 4, popis 3, hashtagy 3, presety 4, zábery 3): pri plnej dimenzii sa niečo vyradí len ak má ≥ 8 videí a P(najlepšie) < 5 %. Inak sa čaká na dáta, nič sa nehádže.
+5. Podiel videí pre vyzývateľov rastie s dátami: fáza 2 (od 15 videí) 15 %, fáza 3 (od 45) 25 %, fáza 4 (od 90) 33 %. Zvyšok sa delí podľa váh banditu, v ktorom aj naďalej ide 20 % rovnomerne (`weights.explore`). Vizuálne presety, zábery a niky sa striedajú rovnomerne, tam fáza len zapína a vypína.
+
+**Neistota.** `fazy-prehlad.md` ukazuje pri každom ramene úspechy / videá s 95 % Wilsonovým intervalom a P(najlepšie). Pri n < 5 je označené „málo dát“ a o ramene sa nič netvrdí. Pri 5 videách je interval napr. 40 % úspešnosti = 12 – 77 %, takže rozšírenie po 5 videách neznamená, že víťaz je známy, len že jadro je dosť zmapované na to, aby sa oplatilo skúšať ďalej.
+
+**Ručné zásahy.** V `fazy.csv` sa dá zmeniť `stav` (aktivne / caka / vyradene) alebo poradie čakajúcich. Zmazanie súboru = návrat na štart. Nová pieseň v `weekly_song` dostane automaticky prvé 3 háčiky z `hooky.csv` ako štart.
