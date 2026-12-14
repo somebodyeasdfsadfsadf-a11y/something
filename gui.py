@@ -1355,7 +1355,9 @@ async function run(a,extra){const j=await post('/api/spusti',Object.assign({akci
 async function poll(){const j=await get('/api/uloha');if(!j.id)return;$('job').style.display='block';$('jn').textContent=j.nazov+(j.bezi?' …':'');
  $('jk').textContent=j.krok||'';$('jm').textContent=j.sprava||'';$('jm').style.color=j.vysledok==='chyba'?'#e74c3c':'#2ecc71';
  $('jb').style.width=j.bezi?(j.pokrok?(100*j.pokrok[0]/j.pokrok[1])+'%':'15%'):'100%';$('jl').textContent=(j.riadky||[]).join('\n');
- document.querySelectorAll('.big').forEach(b=>b.disabled=j.bezi);
+ document.querySelectorAll('.big').forEach(b=>{b.disabled=j.bezi;b.title=j.bezi?`Teraz beží: ${j.nazov}. Tlačidlo sa odomkne, keď to dobehne.`:'';
+  let h=b.nextElementSibling&&b.nextElementSibling.classList.contains('beh')?b.nextElementSibling:null;
+  if(j.bezi){if(!h){h=document.createElement('div');h.className='mut beh';b.after(h)}h.textContent=`Teraz beží „${j.nazov}“ (priebeh vpravo dole). Tlačidlo sa odomkne, keď to dobehne.`}else if(h)h.remove()});
  if(j.bezi)setTimeout(poll,1500);else if(lastJob!==j.id){lastJob=j.id;tab(curTab);refreshBadge()}}
 async function loadOv(){const o=await get('/api/prehlad');
  $('mvety').innerHTML=o.model.vety.map(v=>'<p>'+esc(v)+'</p>').join('');
@@ -1418,7 +1420,7 @@ async function loadBuf(){const j=await get('/api/mobil');const b=j.buffer;
   <div style="flex:1"><b>${esc(x.den)} ${esc(x.cas)}</b> · ${st}${t}</div></div>`}).join('');window.MOB=j.polozky}
 async function bfRun(){const j=await post('/api/buffer');if(!j.ok)alert(j.sprava);else poll()}
 async function loadSet(){const j=await get('/api/nastavenie');
- j.kroky.forEach(k=>{const c=$('k-'+k.id);if(!c)return;c.querySelector('.st').innerHTML=k.hotovo?'<span style="color:var(--ok)">✓</span>':(k.nepovinne?'<span class="mut">nepovinné</span>':'<span class="mut">čaká</span>');
+ j.kroky.forEach(k=>{const c=$('k-'+k.id);if(!c)return;c.querySelector('.st').innerHTML=k.hotovo?'<span style="color:var(--ok)">✓</span>':(k.nepovinne?'<span class="mut">nepovinné</span>':k.id==='skuska'?'<span style="color:var(--ac)">ešte nespustený, klikni na modré tlačidlo nižšie</span>':'<span style="color:var(--ac)">treba spraviť</span>');
   if(k.overenie)c.querySelector('.ov').innerHTML=`<span style="color:${k.overenie.ok?'var(--ok)':'#e74c3c'}">${esc(k.overenie.text)}</span>`;
   if(k.id==='zlozka'&&!$('v-zlozka').value)$('v-zlozka').placeholder=k.zlozka;
   if(k.id==='tiktok_ucty')$('ttucty').innerHTML=k.ucty.map(u=>`<div class="row"><b style="min-width:110px">${esc(u.ucet)}</b>${u.pripojeny?'<span style="color:var(--ok)">pripojený ✓</span>':'<span class="mut">nepripojený</span>'}
