@@ -183,9 +183,9 @@ Nič netreba zapisovať. Metriky si príspevok nájdu samé podľa času (±3 dn
 | --- | --- | --- |
 | YouTube Shorts | YouTube Data API v3 (zadarmo, 10 000 jednotiek denne, beh spotrebuje cca 5) | `YOUTUBE_API_KEY` do `.env`, `youtube_channel_id` do `config.yaml` |
 | Instagram Reels | Instagram API s prihlásením cez Instagram (zadarmo) | `IG_ACCESS_TOKEN` do `.env` |
-| TikTok | TikTok Display API cez vlastnú aplikáciu v režime Sandbox (zadarmo, bez auditu): zhliadnutia, lajky, komentáre, zdieľania | raz pripojiť (nižšie), potom už len **uloženia** do `strategy/metriky-rucne.csv`; bez pripojenia všetkých 5 čísel ručne |
+| TikTok | TikTok Display API cez vlastnú aplikáciu v režime Sandbox (zadarmo, bez auditu): zhliadnutia, lajky, komentáre, zdieľania | raz pripojiť (nižšie), potom nič; bez pripojenia čísla ručne do `strategy/metriky-rucne.csv` (uloženia nepovinné) |
 
-Bez kľúča pre YouTube, Instagram alebo TikTok sa tá platforma presunie do `metriky-rucne.csv` (celá). Pri pripojenom TikToku má prednosť číslo z API, z ručného súboru sa berú len chýbajúce (uloženia).
+Bez kľúča pre YouTube, Instagram alebo TikTok sa tá platforma presunie do `metriky-rucne.csv` (celá). Pri pripojenom TikToku má prednosť číslo z API, z ručného súboru sa berú len chýbajúce (napr. uloženia, ak ich chceš vpisovať).
 
 **YouTube API kľúč (raz, 5 min)**
 1. console.cloud.google.com → vytvor projekt (napr. „lavide“).
@@ -208,7 +208,9 @@ Token platí 60 dní. Týždenný beh ho sám obnoví a zapíše do `.env`. Ak p
 4. Sandbox settings → Target users → pridaj TikTok účet kapely (môže to trvať do hodiny).
 5. Ovládací panel → Model → Nastavenia → vlož Client key a Client secret → **Pripojiť TikTok** (alebo `python tools/tiktok_login.py`). Otvorí sa prehliadač, prihlás sa účtom kapely a povoľ prístup.
 Do `.env` sa uložia `TIKTOK_CLIENT_KEY`, `TIKTOK_CLIENT_SECRET` a `TIKTOK_REFRESH_TOKEN` (platí 365 dní, týždenný beh ho obnovuje). Overenie: `python tools/tiktok_login.py --test`.
-Videá sa k `video_id` priradia podľa času a popisu (alebo podľa odkazu v `metriky-rucne.csv`). API vracia len verejné videá a nedáva uloženia, priemerný čas pozerania, dopozeranie ani zdroje návštevnosti; uloženia preto dopĺňaš ručne (panel sa pýta len na ne).
+Videá sa k `video_id` priradia podľa času a popisu (alebo podľa odkazu v `metriky-rucne.csv`). API vracia len verejné videá a nedáva uloženia, priemerný čas pozerania, dopozeranie ani zdroje návštevnosti; uloženia sú nepovinné (panel sa na ne nepýta).
+
+**Uloženia sú nepovinné.** Úspech videa sa meria ako (zdieľania + uloženia) na 1000 zhliadnutí, ale uloženia sa na platforme započítajú len vtedy, keď ich má každé jej video. Inak sa vynechajú všetkým (aby video s vyplnenými uloženiami nebolo zvýhodnené) a úspech je zo zdieľaní. Instagram uloženia vracia sám, TikTok nie.
 Export „Stiahnuť tvoje údaje“ (Nastavenia → Účet → Stiahnuť tvoje údaje) na metriky nepomôže: pri vlastných príspevkoch obsahuje len počet lajkov, nie zhliadnutia, zdieľania ani uloženia.
 
 **TikTok (ručne)**

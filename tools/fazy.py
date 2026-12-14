@@ -94,6 +94,17 @@ def active(dim: str, state: list[dict] | None = None) -> set[str] | None:
 # ------------------------------------------------------------------ meranie
 
 
+def consistent_saves(per: dict) -> dict:
+    """Uloženia sú nepovinné. Na platforme, kde ich nemá každé video, sa vynechajú všetkým jej videám,
+    aby videá s vyplnenými uloženiami neboli zvýhodnené. Úspech je potom len zo zdieľaní na 1000 zhliadnutí."""
+    for pl in {p for _v, p in per}:
+        cells = [c for (_v, p), c in per.items() if p == pl]
+        if not all("saves" in c for c in cells):
+            for c in cells:
+                c.pop("saves", None)
+    return per
+
+
 def video_rates(metrics: list[dict]) -> dict[str, float]:
     """(zdieľania + uloženia) / 1000 zhliadnutí na video, z poslednej snímky, len TikTok/IG (ako lavide.video_totals)."""
     latest: dict[tuple, tuple[str, float]] = {}
@@ -110,6 +121,7 @@ def video_rates(metrics: list[dict]) -> dict[str, float]:
         for key, names in ALIASES.items():
             if lab in names:
                 per.setdefault((vid, plat), {})[key] = val
+    consistent_saves(per)
     tot: dict[str, dict] = {}
     for (vid, plat), c in per.items():
         w = next((x for k, x in PLATFORM_WEIGHT.items() if k in plat), 0.0)
