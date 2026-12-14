@@ -1548,6 +1548,17 @@ METRIC_ALIASES = {
 PLATFORM_WEIGHT = {"tiktok": 1.0, "instagram": 0.5}  # zdieľania/uloženia majú len TikTok a IG; TikTok váži najviac
 
 
+def consistent_saves(per: dict) -> dict:
+    """Uloženia sú nepovinné. Na platforme, kde ich nemá každé video, sa vynechajú všetkým jej videám,
+    aby videá s vyplnenými uloženiami neboli zvýhodnené. Úspech je potom len zo zdieľaní na 1000 zhliadnutí."""
+    for pl in {p for _v, p in per}:
+        cells = [c for (_v, p), c in per.items() if p == pl]
+        if not all("saves" in c for c in cells):
+            for c in cells:
+                c.pop("saves", None)
+    return per
+
+
 def video_totals(log: list[dict], metrics: list[dict]) -> dict[str, dict]:
     """Per video_id: vážené views/shares/saves z platforiem, ktoré vracajú zdieľania alebo uloženia (YouTube nie,
     jeho zhliadnutia by riedili pomer). Z poslednej snímky každej metriky."""
@@ -1565,6 +1576,7 @@ def video_totals(log: list[dict], metrics: list[dict]) -> dict[str, dict]:
         for key, names in METRIC_ALIASES.items():
             if label in names:
                 per.setdefault((vid, plat), {})[key] = val
+    consistent_saves(per)
     out: dict[str, dict] = {}
     for (vid, plat), c in per.items():
         if "shares" not in c and "saves" not in c:

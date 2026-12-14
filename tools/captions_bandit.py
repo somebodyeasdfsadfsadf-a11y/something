@@ -66,6 +66,17 @@ def explore_share() -> float:
 # ------------------------------------------------------------------ váhy
 
 
+def consistent_saves(per: dict) -> dict:
+    """Uloženia sú nepovinné. Na platforme, kde ich nemá každé video, sa vynechajú všetkým jej videám,
+    aby videá s vyplnenými uloženiami neboli zvýhodnené. Úspech je potom len zo zdieľaní na 1000 zhliadnutí."""
+    for pl in {p for _v, p in per}:
+        cells = [c for (_v, p), c in per.items() if p == pl]
+        if not all("saves" in c for c in cells):
+            for c in cells:
+                c.pop("saves", None)
+    return per
+
+
 def video_rates(log: list[dict], metrics: list[dict], min_views: int = 100) -> dict[str, float]:
     latest: dict[tuple, tuple[str, float]] = {}
     for m in metrics:
@@ -76,11 +87,16 @@ def video_rates(log: list[dict], metrics: list[dict], min_views: int = 100) -> d
         k = (m.get("video_id"), m.get("platforma", ""), (m.get("metrika") or "").strip().lower())
         if k not in latest or m.get("stiahnute", "") >= latest[k][0]:
             latest[k] = (m.get("stiahnute", ""), val)
-    tot: dict[str, dict] = {}
-    for (vid, _p, lab), (_d, val) in latest.items():
+    per: dict[tuple, dict] = {}
+    for (vid, plat, lab), (_d, val) in latest.items():
         for key, names in ALIASES.items():
             if lab in names:
-                tot.setdefault(vid, {"views": 0.0, "shares": 0.0, "saves": 0.0})[key] += val
+                per.setdefault((vid, plat), {})[key] = val
+    tot: dict[str, dict] = {}
+    for (vid, _p), c in consistent_saves(per).items():
+        t = tot.setdefault(vid, {"views": 0.0, "shares": 0.0, "saves": 0.0})
+        for key, val in c.items():
+            t[key] += val
     return {v: (t["shares"] + t["saves"]) / t["views"] * 1000 for v, t in tot.items() if t["views"] >= min_views}
 
 

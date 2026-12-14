@@ -6,7 +6,9 @@ Postup (raz, ~15 min, návod v README v časti Metriky -> TikTok automaticky):
   3. Sandbox -> Target users: pridaj účet kapely.
   4. Client key a Client secret vlož do .env ako TIKTOK_CLIENT_KEY a TIKTOK_CLIENT_SECRET (alebo ich zadaj tu).
   5. python tools/tiktok_login.py -> otvorí prehliadač, prihlásiš sa účtom kapely a povolíš prístup.
-Skript uloží TIKTOK_REFRESH_TOKEN do .env (platí 365 dní, týždenný beh ho sám obnovuje).
+Voliteľne --nahravanie: aj posielanie hotových videí ako konceptov do TikTok schránky (tools/tiktok_schranka.py);
+aplikácia musí mať navyše produkt Content Posting API a scope video.upload.
+Skript uloží TIKTOK_REFRESH_TOKEN (a TIKTOK_SCOPES) do .env (platí 365 dní, týždenný beh ho sám obnovuje).
 Nič nesťahuje mimo oficiálneho API, heslo nevidí (prihlásenie prebieha na stránke TikToku).
 """
 from __future__ import annotations
@@ -80,6 +82,7 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--port", type=int, default=3455)
     ap.add_argument("--test", action="store_true", help="len overí uložené pripojenie (vypíše posledné videá)")
+    ap.add_argument("--nahravanie", action="store_true", help="povoliť aj posielanie konceptov do TikTok schránky (video.upload)")
     a = ap.parse_args()
     for stream in (sys.stdout, sys.stderr):
         try:
@@ -103,7 +106,7 @@ def main() -> None:
         redirect = f"http://127.0.0.1:{a.port}/callback/"
         verifier, challenge = pub.tiktok_pkce()
         state = secrets.token_urlsafe(16)
-        url = pub.tiktok_auth_url(key, challenge, state, redirect)
+        url = pub.tiktok_auth_url(key, challenge, state, redirect, upload=a.nahravanie)
         print("Otváram prehliadač. Prihlás sa účtom kapely a povoľ prístup. Ak sa neotvoril, skopíruj odkaz:\n" + url)
         webbrowser.open(url)
         try:
@@ -113,7 +116,10 @@ def main() -> None:
             sys.exit(f"! TikTok pripojenie zlyhalo: {e}")
         if "video.list" not in (tok.get("scope") or ""):
             print("! TikTok nepovolil video.list. Skontroluj, či má aplikácia produkt Display API a scope video.list.")
+        if a.nahravanie and "video.upload" not in (tok.get("scope") or ""):
+            print("! TikTok nepovolil video.upload. Pridaj aplikácii produkt Content Posting API a scope video.upload.")
         pub.set_env_line(ENV, "TIKTOK_REFRESH_TOKEN", tok["refresh_token"])
+        pub.set_env_line(ENV, "TIKTOK_SCOPES", tok.get("scope") or "")
         print("-> TIKTOK_REFRESH_TOKEN uložený do .env (platí 365 dní)")
 
     refresh = os.environ.get("TIKTOK_REFRESH_TOKEN") or env.get("TIKTOK_REFRESH_TOKEN", "")

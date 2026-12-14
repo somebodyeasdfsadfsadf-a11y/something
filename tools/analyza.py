@@ -265,6 +265,17 @@ def plat_key(p: str) -> str:
     return p or "?"
 
 
+def consistent_saves(per: dict) -> dict:
+    """Uloženia sú nepovinné. Na platforme, kde ich nemá každé video, sa vynechajú všetkým jej videám,
+    aby videá s vyplnenými uloženiami neboli zvýhodnené. Úspech je potom len zo zdieľaní na 1000 zhliadnutí."""
+    for pl in {p for _v, p in per}:
+        cells = [c for (_v, p), c in per.items() if p == pl]
+        if not all("saves" in c for c in cells):
+            for c in cells:
+                c.pop("saves", None)
+    return per
+
+
 def platform_rows(log: list[dict], metrics: list[dict]) -> list[dict]:
     """Jeden riadok = (video_id, platforma): views, likes, shares, saves, watch + metadáta z logu."""
     latest: dict[tuple, tuple[str, float]] = {}
@@ -277,6 +288,7 @@ def platform_rows(log: list[dict], metrics: list[dict]) -> list[dict]:
         for key, names in ALIAS.items():
             if lab in names:
                 cell.setdefault((vid, pl), {})[key] = val
+    consistent_saves(cell)
     meta = {}
     for r in log:
         meta.setdefault(r.get("video_id"), r)

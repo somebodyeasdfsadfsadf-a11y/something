@@ -73,6 +73,9 @@ class TestTikTok(unittest.TestCase):
         nazov, steps = gui.job_steps("tiktok")
         self.assertIn("tools/tiktok_login.py", steps[0][1])
         self.assertIn("tiktok", gui.JOB_TYP)
+        self.assertIn("--nahravanie", gui.job_steps("tiktok", "nahravanie")[1][0][1])
+        self.assertFalse(gui.tiktok_upload_ok({**full, "TIKTOK_SCOPES": "user.info.basic,video.list"}))
+        self.assertTrue(gui.tiktok_upload_ok({**full, "TIKTOK_SCOPES": "user.info.basic,video.list,video.upload"}))
 
 
 class TestDotazy(unittest.TestCase):
@@ -187,6 +190,9 @@ class TestServer(unittest.TestCase):
         self.assertIn("tiktok", o["nastavenia"])
         self.assertIn("Pripojiť TikTok", html)
         self.assertFalse(self.post("/api/tiktok", {})["ok"])  # bez Client key/secret sa nič nespustí
+        self.assertFalse(self.post("/api/tiktok/schranka", {"kluc": "../../etc/passwd"})["ok"])
+        with self.assertRaises(ValueError):
+            gui.job_steps("schranka", "../../etc/passwd")
         self.assertEqual(self.get("/api/front")["stav"]["spolu"], 0)
 
     def test_review_and_approve(self):

@@ -251,10 +251,12 @@ def tiktok_pkce() -> tuple[str, str]:
     return verifier, hashlib.sha256(verifier.encode()).hexdigest()
 
 
-def tiktok_auth_url(client_key: str, challenge: str, state: str, redirect: str = TT_REDIRECT) -> str:
+def tiktok_auth_url(client_key: str, challenge: str, state: str, redirect: str = TT_REDIRECT, upload: bool = False) -> str:
+    """upload=True pridá video.upload (posielanie konceptov do TikTok schránky, produkt Content Posting API)."""
     from urllib.parse import urlencode
 
-    return TT_AUTH + "?" + urlencode({"client_key": client_key, "response_type": "code", "scope": "user.info.basic,video.list",
+    scope = "user.info.basic,video.list" + (",video.upload" if upload else "")
+    return TT_AUTH + "?" + urlencode({"client_key": client_key, "response_type": "code", "scope": scope,
                                       "redirect_uri": redirect, "state": state, "code_challenge": challenge,
                                       "code_challenge_method": "S256"})
 
@@ -304,6 +306,56 @@ def tiktok_posts(rq, token: str, limit: int = 100) -> list[dict]:
         if not data.get("has_more") or not cursor:
             break
     return out[:limit]
+
+
+MB = 1024 * 1024
+
+
+def tiktok_chunks(size: int, chunk: int = 10 * MB) -> tuple[int, list[tuple[int, int]]]:
+    """(chunk_size, [(prvý, posledný bajt)]) podľa pravidiel TikToku: pod 5 MB (a do 64 MB) vcelku, inak kúsky
+    po chunk_size, počet = size // chunk_size, zvyšok ide do posledného kúska (ten môže mať až 128 MB)."""
+    if size <= 0:
+        raise ValueError("prázdny súbor")
+    if size <= 64 * MB:
+        return size, [(0, size - 1)]
+    n = size // chunk
+    parts = [(i * chunk, (i + 1) * chunk - 1) for i in range(n - 1)] + [((n - 1) * chunk, size - 1)]
+    return chunk, parts
+
+
+def tiktok_inbox_upload(rq, token: str, path: Path) -> str:
+    """Pošle video ako koncept do TikTok schránky (Content Posting API, Upload, scope video.upload). Vráti publish_id.
+    Zverejníš ho ty v appke: otvoríš upozornenie, pridáš oficiálny zvuk a popis. TikTok: najviac 5 konceptov za 24 h."""
+    size = path.stat().st_size
+    chunk, parts = tiktok_chunks(size)
+    r = rq.post(f"{TT_BASE}/post/publish/inbox/video/init/", timeout=60,
+                headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json; charset=UTF-8"},
+                json={"source_info": {"source": "FILE_UPLOAD", "video_size": size, "chunk_size": chunk,
+                                      "total_chunk_count": len(parts)}})
+    d = r.json() if r.content else {}
+    err = d.get("error") or {}
+    if r.status_code >= 400 or err.get("code") not in (None, "", "ok"):
+        hint = {"spam_risk_too_many_pending_share": " (v schránke je už 5 konceptov za 24 h, najprv ich zverejni alebo počkaj)",
+                "scope_not_authorized": " (pripoj TikTok znova so zaškrtnutým posielaním do schránky)"}.get(err.get("code"), "")
+        raise RuntimeError(f"TikTok schránka: {r.status_code} {err.get('code', '')} {err.get('message', '')}".strip() + hint)
+    data = d.get("data") or {}
+    url, pid = data["upload_url"], data["publish_id"]
+    ctype = {".mov": "video/quicktime", ".webm": "video/webm"}.get(path.suffix.lower(), "video/mp4")
+    with open(path, "rb") as fh:
+        for a, b in parts:
+            fh.seek(a)
+            up = rq.put(url, data=fh.read(b - a + 1), timeout=600,
+                        headers={"Content-Type": ctype, "Content-Length": str(b - a + 1), "Content-Range": f"bytes {a}-{b}/{size}"})
+            if up.status_code not in (200, 201, 206):
+                raise RuntimeError(f"TikTok nahrávanie: {up.status_code} {getattr(up, 'text', '')[:200]}")
+    return pid
+
+
+def tiktok_publish_status(rq, token: str, publish_id: str) -> str:
+    r = rq.post(f"{TT_BASE}/post/publish/status/fetch/", json={"publish_id": publish_id}, timeout=60,
+                headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json; charset=UTF-8"})
+    d = r.json() if r.content else {}
+    return (d.get("data") or {}).get("status") or (d.get("error") or {}).get("code") or str(r.status_code)
 
 
 # ------------------------------------------------------------------ ručné metriky (TikTok, alebo bez kľúčov)
