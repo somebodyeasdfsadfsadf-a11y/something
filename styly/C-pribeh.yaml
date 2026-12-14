@@ -1,0 +1,34 @@
+# Variant C: PRÍBEH (háčik v 1. osobe, ktorý sa rozvinie v 2–3 krokoch)
+# 0 s: veta, ktorá otvorí situáciu. ~3 s: jej pokračovanie (vymení sa). ~6,5 s: verš dole, ktorý to uzavrie.
+# Obraz: mobilný vzhľad. Text hore výraznejší (polotučný), verš dole menší.
+# POZOR (pravidlo 12): vety o tom, čo sa stalo, musia byť pravdivé. Ukážky sú vzor, uprav podľa skutočnosti.
+nazov: Príbeh
+look: phone
+dim: 0.25
+saturation: 0.90
+text:
+  top_y: 360
+  size: 62
+  bold: true
+  verse_bottom_y: 1350
+  verse_size: 52
+  chars_per_line: 26
+  beat_s: [0.0, 3.2, 6.6]  # kedy príde 1. veta, 2. veta, verš
+  fade_ms: 220
+ukazky:
+  - lyric_ref: SP-L1
+    kroky: ["minulý piatok som išiel von, hoci som nechcel", "a celý večer som sa tváril, že ma to baví"]
+    vers: "ale dnes nikomu nepoviem / že v duši som introvert"
+    popis: "z toho večera je táto pieseň. Špaky"
+    hashtagy: "#introvert #piatokvecer #slovenskahudba #lavide"
+    zaber: elektricka-noc.mp4
+  - lyric_ref: SP-L3
+    kroky: ["ráno som mal v mobile 200 fotiek", "nepamätám si ani polovicu"]
+    vers: "mám nárok na vrátenie / tejto noci?"
+    popis: "aj ty máš takú noc? Špaky"
+    hashtagy: "#ranopo #vikend #slovenskahudba #lavide"
+  - lyric_ref: SP-L5
+    kroky: ["obaja sme vedeli, že sa už neuvidíme", "aj tak som ostal do rána"]
+    vers: "nepýtaš sa, čo ostane v nás / keď nám skončí tento náramný čas?"
+    popis: "pre noci bez pokračovania. Špaky"
+    hashtagy: "#situationship #smutnepesnicky #slovenskahudba #lavide"
