@@ -1204,10 +1204,32 @@ def publish_manual(cfg: dict, order: list[dict], when: list[dt.datetime], platfo
             log.append(log_row(v, t, pl, cap, "", "rucne", stamp))
     pub.prepare_folder(folder, items, platforms)
     write_log(cfg, log)
-    n = pub.write_plan(folder / "PLAN.md", log)
-    pub.write_plan(p(cfg, "log_csv").with_name("na-zverejnenie.md"), log)
+    skip = pub.bf_done_keys(folder)
+    n = pub.write_plan(folder / "PLAN.md", log, skip=skip)
+    pub.write_plan(p(cfg, "log_csv").with_name("na-zverejnenie.md"), log, skip=skip)
     print(f"  -> {len(items)} videí v {folder} ({n} čaká na zverejnenie, prehľad v PLAN.md)")
     print(f"  -> log: {p(cfg, 'log_csv')}")
+    publish_buffer(cfg)
+
+
+def publish_buffer(cfg: dict) -> None:
+    """publish.buffer.enabled: hneď doplní frontu Buffera (zverejní sa samo). Chyba Buffera nezastaví prípravu zložky."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
+    import buffer_fronta
+    import requests
+
+    if not buffer_fronta.buffer_cfg(cfg)["enabled"]:
+        return
+    if not buffer_fronta.api_key():
+        print("  ! Buffer je zapnutý, ale chýba BUFFER_API_KEY v .env. Videá ostávajú v zložke na ručné zverejnenie.")
+        return
+    try:
+        res = buffer_fronta.run(cfg, requests)
+    except (RuntimeError, KeyError, requests.RequestException) as e:
+        print(f"  ! Buffer: {e} (videá ostávajú v zložke, skús znova tlačidlom v karte Buffer)")
+        return
+    print(f"  -> Buffer: {sum(res['odoslane'].values())} naplánovaných, vo fronte: "
+          + ", ".join(f"{k} {v}" for k, v in res["vo_fronte"].items()))
 
 
 def write_tiktok_captions(cfg: dict, log: list[dict], now: dt.datetime | None = None) -> None:

@@ -372,6 +372,7 @@ def mobile_items(cfg: dict, today: dt.date | None = None) -> dict:
             inbox = json.loads((folder / ".tiktok-schranka.json").read_text(encoding="utf-8"))
         except ValueError:
             inbox = {}
+    bf = buffer_record(folder)
     items = []
     if folder.exists():
         for day in sorted(folder.iterdir()):
@@ -397,9 +398,57 @@ def mobile_items(cfg: dict, today: dt.date | None = None) -> dict:
                 hhmm = mp4.name[:4]
                 items.append({"kluc": key, "den": day.name, "cas": f"{hhmm[:2]}:{hhmm[2:]}" if hhmm.isdigit() else "",
                               "subor": rel_url(mp4), "texty": {k: "\n".join(v).strip() for k, v in parts.items()},
-                              "hotovo": bool(done.get(key)), "v_schranke": key in inbox})
+                              "hotovo": bool(done.get(key)), "v_schranke": key in inbox,
+                              "v_bufferi": sorted({x.get("siet", u) for u, x in ((bf.get(key) or {}).get("kanaly") or {}).items()}),
+                              "ucty_bufferu": sorted((bf.get(key) or {}).get("kanaly") or {})})
     default = (cfg.get("publish") or {}).get("folder") in (None, "", "output/na-publikovanie")
-    return {"zlozka": str(folder), "predvolena": default, "polozky": items, "schranka": tiktok_upload_ok()}
+    return {"zlozka": str(folder), "predvolena": default, "polozky": items, "schranka": tiktok_upload_ok(),
+            "buffer": buffer_status(cfg, bf)}
+
+
+# ------------------------------------------------------------------ Buffer (zverejní samo, zadarmo)
+
+
+def buffer_cfg(cfg: dict) -> dict:
+    b = (cfg.get("publish") or {}).get("buffer") or {}
+    return {"enabled": bool(b.get("enabled", False)),
+            "platforms": [x for x in (b.get("platforms") or ["tiktok", "instagram", "youtube"])
+                          if x in ("tiktok", "instagram", "youtube")],
+            "limit": int(b.get("limit_na_kanal", 10)), "ucty": list(b.get("ucty") or [])}
+
+
+def buffer_key() -> str:
+    return os.environ.get("BUFFER_API_KEY") or read_env().get("BUFFER_API_KEY", "")
+
+
+def buffer_record(folder: Path) -> dict:
+    f = folder / ".buffer.json"
+    try:
+        return json.loads(f.read_text(encoding="utf-8")) if f.exists() else {}
+    except ValueError:
+        return {}
+
+
+def buffer_status(cfg: dict, rec: dict | None = None, now: dt.datetime | None = None) -> dict:
+    """Stav pre kartu Buffer: zapnutý, kľúč, koľko čaká vo fronte na účet, posledné odoslanie."""
+    bc = buffer_cfg(cfg)
+    rec = buffer_record(publish_folder(cfg)) if rec is None else rec
+    now = now or dt.datetime.now(dt.timezone.utc)
+    ucty = [(str(u.get("nazov") or f"{u.get('siet')}-{i + 1}"), str(u.get("siet", ""))) for i, u in enumerate(bc["ucty"])] \
+        or [(x, x) for x in bc["platforms"]]
+    q = {n: 0 for n, _ in ucty}
+    last = ""
+    for e in rec.values():
+        for u, x in (e.get("kanaly") or {}).items():
+            last = max(last, x.get("odoslane", ""))
+            try:
+                if u in q and dt.datetime.fromisoformat(x["due"]) > now:
+                    q[u] += 1
+            except (KeyError, ValueError):
+                pass
+    return {"zapnuty": bc["enabled"], "kluc": bool(buffer_key()), "ucty": [{"nazov": n, "siet": s} for n, s in ucty],
+            "platformy": sorted({s for _, s in ucty}), "limit": bc["limit"], "fronta": q,
+            "posledne": last[:16].replace("T", " ")}
 
 
 def set_mobile_done(cfg: dict, key: str, val: bool) -> None:
@@ -541,6 +590,11 @@ def computed_asks(cfg: dict) -> list[dict]:
         asks.append({"id": "_metriky", "otazka": f"Doplň čísla pre {len(empty)} zverejnených videí (TikTok Studio)",
                      "preco": "Model sa učí len z čísel. Stačí vložiť text zo štatistík alebo screenshot.",
                      "typ": "karta", "karta": "metriky"})
+    if buffer_cfg(cfg)["enabled"] and not env.get("BUFFER_API_KEY"):
+        asks.append({"id": "_buffer", "otazka": "Vlož kľúč Buffer API (zadarmo: publish.buffer.com/settings/api)",
+                     "preco": "S ním sa videá na TikTok, Instagram aj YouTube zverejnia samé, bez mobilu. Najprv v Bufferi "
+                              "pripoj tieto 3 účty (Instagram musí byť profesionálny účet). Bez kľúča zverejňuješ z mobilu.",
+                     "typ": "text", "ciel": "buffer"})
     if (cfg.get("publish") or {}).get("folder") in (None, "", "output/na-publikovanie"):
         asks.append({"id": "_zlozka", "otazka": "Kam dávať videá na mobil? Vlož cestu k zložke Google Drive / OneDrive",
                      "preco": "Keď je zložka synchronizovaná, videá máš hneď v mobile. Napr. C:/Users/ty/Google Drive/LaVide",
@@ -613,6 +667,8 @@ def job_steps(akcia: str, piesen: str = "") -> tuple[str, list[tuple]]:
             raise ValueError("neznáme video")
         return "Do TikTok schránky", [("Posielam koncept do TikTok schránky",
                                        py("tools/tiktok_schranka.py", str(publish_folder(cfg) / piesen)), False)]
+    if akcia == "buffer":
+        return "Buffer", [("Dopĺňam frontu Buffera", py("tools/buffer_fronta.py"), False)]
     if akcia == "ffmpeg":
         return "Inštalácia FFmpeg", [("Inštalujem FFmpeg", ["winget", "install", "-e", "--id", "Gyan.FFmpeg",
                                                             "--accept-source-agreements", "--accept-package-agreements"], False)]
@@ -631,7 +687,7 @@ def friendly(lines: list[str]) -> str:
     return "Niečo sa nepodarilo. Podrobnosti sú nižšie, pošli ich Claude v projekte."
 
 
-JOB_TYP = {"zabery": "zabery", "tyzden": "davka", "zverejni": "zverejnenie", "metriky": "metriky", "tiktok": "nastavenie", "schranka": "zverejnenie",
+JOB_TYP = {"zabery": "zabery", "tyzden": "davka", "zverejni": "zverejnenie", "metriky": "metriky", "tiktok": "nastavenie", "schranka": "zverejnenie", "buffer": "zverejnenie",
            "ffmpeg": "nastavenie", "kniznice": "nastavenie", "git": "projekt"}
 KEY_LINE = re.compile(r"TikTok|->|dávka|fáza|spárovaných|ručné metriky|schválenie|Katalóg|katalóg záberov|^\s*!|zlyhal|Error|chyba", re.I)
 
@@ -862,6 +918,11 @@ def make_server(port: int = PORT):
                 except ValueError as e:
                     return self._json({"ok": False, "sprava": str(e)}, 400)
                 self._json({"ok": ok, "sprava": msg})
+            elif path == "/api/buffer":
+                if not buffer_key():
+                    return self._json({"ok": False, "sprava": "Najprv vlož kľúč Buffer API (okno „Čo potrebujem od teba“)."})
+                ok, msg = start_job("buffer")
+                self._json({"ok": ok, "sprava": msg})
             elif path == "/api/vypni":
                 self._json({"ok": True})
                 threading.Thread(target=self.server.shutdown, daemon=True).start()
@@ -881,12 +942,15 @@ def make_server(port: int = PORT):
                 CONFIG.write_text(set_config_value(CONFIG.read_text(encoding="utf-8"), None, "weekly_song", odp), encoding="utf-8")
             elif id_ == "_pixabay":
                 set_env("PIXABAY_API_KEY", odp)
+            elif id_ == "_buffer":
+                set_env("BUFFER_API_KEY", odp)
+                os.environ["BUFFER_API_KEY"] = odp
             elif body.get("zrus"):
                 dotazy.zrus(id_)
             elif not dotazy.odpovedz(id_, odp):
                 return self._json({"chyba": "otázka sa nenašla"}, 404)
             if id_.startswith("_"):
-                dennik.zapis("nastavenie", {"_pexels": "Kľúč Pexels uložený", "_pixabay": "Kľúč Pixabay uložený",
+                dennik.zapis("nastavenie", {"_pexels": "Kľúč Pexels uložený", "_pixabay": "Kľúč Pixabay uložený", "_buffer": "Kľúč Buffer uložený",
                                             "_zlozka": "Zložka na mobil nastavená", "_folder": "Zložka na mobil nastavená",
                                             "_tyzdenna": f"Pieseň na týždennú dávku: {odp}"}.get(id_, id_), "", "info")
             else:
@@ -948,6 +1012,18 @@ def make_server(port: int = PORT):
     return ThreadingHTTPServer(("127.0.0.1", port), H)
 
 
+def buffer_auto(every_h: float = 6) -> None:
+    """Kým panel beží, dopĺňa frontu Buffera pri štarte a potom každých 6 h (Free drží len 10 na kanál)."""
+    time.sleep(20)
+    while True:
+        try:
+            if buffer_cfg(load_cfg())["enabled"] and buffer_key() and not JOB["bezi"]:
+                start_job("buffer")
+        except Exception:  # noqa: BLE001
+            pass
+        time.sleep(every_h * 3600)
+
+
 def main() -> None:
     for stream in (sys.stdout, sys.stderr):
         try:
@@ -964,6 +1040,7 @@ def main() -> None:
         import webbrowser
         webbrowser.open(url)
         return
+    threading.Thread(target=buffer_auto, daemon=True).start()
     print(f"LaVide ovládací panel beží na {url}")
     print("Toto okno nechaj otvorené (môžeš ho minimalizovať). Zavrieš ho tlačidlom Vypnúť v paneli.")
     if "--bez-prehliadaca" not in sys.argv:
@@ -1002,7 +1079,7 @@ td,th{padding:6px;border-bottom:1px solid var(--line);text-align:left;vertical-a
 <nav><b>LaVide</b>
 <button data-t="dotazy">Čo potrebujem od teba<span id="nd" class="badge" hidden></span></button>
 <button data-t="zabery">Zábery</button><button data-t="tyzden">Týždenná dávka</button>
-<button data-t="videa">Videá</button><button data-t="mobil">Na mobil</button>
+<button data-t="videa">Videá</button><button data-t="mobil">Na mobil</button><button data-t="buffer">Buffer</button>
 <button data-t="metriky">Metriky</button><button data-t="model">Model</button><button data-t="dennik">Denník a postup</button>
 <span style="flex:1"></span><button class="btn" id="off">Vypnúť panel</button></nav>
 <main>
@@ -1030,6 +1107,12 @@ td,th{padding:6px;border-bottom:1px solid var(--line);text-align:left;vertical-a
 <section id="mobil"><div class="row" style="margin-bottom:10px"><h2 style="margin:0">Na mobil</h2><span style="flex:1"></span>
 <button class="btn" onclick="post('/api/otvor',{co:'mobil'})">Otvoriť zložku</button></div>
 <p class="mut" id="mfold"></p><div id="mitems"></div></section>
+
+<section id="buffer"><div class="row" style="margin-bottom:10px"><h2 style="margin:0">Buffer</h2><span style="flex:1"></span>
+<button class="big" id="bfgo" onclick="bfRun()">Doplniť frontu teraz</button></div>
+<div class="card" id="bfstav"></div>
+<p class="mut">Buffer zverejní videá sám v uvedenom čase, verejne. Zadarmo drží najviac 10 naplánovaných na sieť, preto panel frontu dopĺňa sám pri spustení a každých 6 hodín (alebo denne buffer.bat). TikTok cez Buffer má zvuk „original sound“: zhliadnutia sa nepripočítajú k oficiálnej skladbe LaVide. Ak niečo zlyhá, video aj popisy sú nižšie na ručné nahratie.</p>
+<div id="bfitems"></div></section>
 
 <section id="metriky"><h2>Metriky</h2>
 <div class="card"><b>Rýchlo:</b> v TikTok Studiu otvor štatistiky videa, označ a skopíruj text (alebo len napíš čísla: zhliadnutia, lajky, komentáre, zdieľania, uloženia sú nepovinné), vyber video a vlož sem.
@@ -1069,7 +1152,7 @@ document.querySelectorAll('nav button[data-t]').forEach(b=>b.onclick=()=>tab(b.d
 function tab(t){curTab=t;document.querySelectorAll('nav button[data-t]').forEach(b=>b.classList.toggle('on',b.dataset.t===t));
  document.querySelectorAll('section').forEach(s=>s.classList.toggle('on',s.id===t));
  if(t==='zabery'&&$('zf').src.endsWith('blank'))$('zf').src='/zabery';if(t==='zabery')$('zf').contentWindow.focus();
- ({dotazy:loadAsks,videa:loadVids,mobil:loadMob,metriky:loadMet,model:loadOv,tyzden:loadOv,dennik:loadDen})[t]?.()}
+ ({dotazy:loadAsks,videa:loadVids,mobil:loadMob,buffer:loadBuf,metriky:loadMet,model:loadOv,tyzden:loadOv,dennik:loadDen})[t]?.()}
 $('off').onclick=async()=>{if(!confirm('Vypnúť panel?'))return;await post('/api/vypni');document.body.innerHTML='<p style="padding:40px">Panel je vypnutý. Znova ho spustíš dvojklikom na gui.bat.</p>'};
 async function run(a,extra){const j=await post('/api/spusti',Object.assign({akcia:a},extra||{}));if(!j.ok)alert(j.sprava);poll()}
 async function poll(){const j=await get('/api/uloha');if(!j.id)return;$('job').style.display='block';$('jn').textContent=j.nazov+(j.bezi?' …':'');
@@ -1123,7 +1206,20 @@ async function loadMob(){const j=await get('/api/mobil');
  let last='';$('mitems').innerHTML=j.polozky.map((x,i)=>{const h=x.den!==last?`<h3>${new Date(x.den).toLocaleDateString('sk',{weekday:'long',day:'numeric',month:'numeric'})}</h3>`:'';last=x.den;
   const t=Object.entries(x.texty).map(([k,v],m)=>`<div class="mut">${esc(k)} <button class="btn" onclick="cp(this,${i},${m})">Kopírovať</button></div><div class="pop">${esc(v)}</div>`).join('');
   return h+`<div class="card row" style="align-items:flex-start;${x.hotovo?'opacity:.5':''}"><video src="${esc(x.subor)}" controls preload="metadata" style="width:150px;aspect-ratio:9/16;background:#000;border-radius:8px"></video>
-  <div style="flex:1"><b>${esc(x.cas)}</b> <label><input type="checkbox" ${x.hotovo?'checked':''} onchange="post('/api/mobil/hotovo',{kluc:'${esc(x.kluc)}',hotovo:this.checked}).then(loadMob)"> zverejnené</label>${j.schranka?(x.v_schranke?' <span class="mut">v TikTok schránke ✓</span>':` <button class="btn" onclick="inbox(${i})">Do TikTok schránky</button>`):''}${t}</div></div>`}).join('');window.MOB=j.polozky}
+  <div style="flex:1"><b>${esc(x.cas)}</b> <label><input type="checkbox" ${x.hotovo?'checked':''} onchange="post('/api/mobil/hotovo',{kluc:'${esc(x.kluc)}',hotovo:this.checked}).then(loadMob)"> zverejnené</label>${x.v_bufferi.length?` <span class="mut">v Bufferi: ${x.v_bufferi.map(p=>PLN[p]).join(', ')} ✓ (zverejní sa samo)</span>`:''}${j.schranka?(x.v_schranke?' <span class="mut">v TikTok schránke ✓</span>':` <button class="btn" onclick="inbox(${i})">Do TikTok schránky</button>`):''}${t}</div></div>`}).join('');window.MOB=j.polozky}
+const PLN={tiktok:'TikTok',instagram:'Instagram',youtube:'YouTube'};
+async function loadBuf(){const j=await get('/api/mobil');const b=j.buffer;
+ $('bfstav').innerHTML=!b.zapnuty?'Buffer je vypnutý (config.yaml → publish.buffer.enabled).':!b.kluc?'Chýba kľúč Buffer API: vlož ho v okne „Čo potrebujem od teba“.':
+  'Vo fronte: '+b.ucty.map(u=>`${esc(u.nazov===u.siet?PLN[u.siet]:u.nazov+' ('+PLN[u.siet]+')')} <b>${b.fronta[u.nazov]||0}</b>/${b.limit}`).join(' · ')+(b.posledne?` · naposledy doplnené ${esc(b.posledne)}`:'');
+ $('bfgo').disabled=!(b.zapnuty&&b.kluc);
+ const it=j.polozky.filter(x=>!x.hotovo);
+ if(!it.length){$('bfitems').innerHTML='<div class="card">Nič nečaká. Schváľ videá v karte Videá a klikni „Pripraviť schválené“.</div>';return}
+ $('bfitems').innerHTML=it.map(x=>{const i=j.polozky.indexOf(x);
+  const st=b.platformy.map(p=>x.v_bufferi.includes(p)?`<span style="color:var(--ok)">${PLN[p]} ✓</span>`:`<span class="mut">${PLN[p]} čaká</span>`).join(' · ');
+  const t=Object.entries(x.texty).map(([k,v],m)=>`<div class="mut">${esc(k)} <button class="btn" onclick="cp(this,${i},${m})">Kopírovať</button></div><div class="pop">${esc(v)}</div>`).join('');
+  return `<div class="card row" style="align-items:flex-start"><video src="${esc(x.subor)}" controls preload="metadata" style="width:150px;aspect-ratio:9/16;background:#000;border-radius:8px"></video>
+  <div style="flex:1"><b>${esc(x.den)} ${esc(x.cas)}</b> · ${st}${t}</div></div>`}).join('');window.MOB=j.polozky}
+async function bfRun(){const j=await post('/api/buffer');if(!j.ok)alert(j.sprava);else poll()}
 async function inbox(i){const j=await post('/api/tiktok/schranka',{kluc:MOB[i].kluc});if(!j.ok)alert(j.sprava);else poll()}
 function cp(b,i,m){navigator.clipboard.writeText(Object.values(MOB[i].texty)[m]);b.textContent='Skopírované ✓'}
 async function loadMet(){const j=await get('/api/metriky');MROWS=j.riadky;

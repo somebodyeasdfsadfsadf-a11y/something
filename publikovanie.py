@@ -17,6 +17,7 @@ from __future__ import annotations
 import csv
 import datetime as dt
 import difflib
+import json
 import os
 import re
 import shutil
@@ -83,9 +84,12 @@ def prepare_folder(folder: Path, items: list[dict], platforms: list[str]) -> Pat
     return folder / "PLAN.md"
 
 
-def write_plan(path: Path, rows: list[dict], now: dt.datetime | None = None) -> int:
-    """PLAN.md z logu: čo treba zverejniť (stav rucne), od včera ďalej. Vráti počet videí."""
+def write_plan(path: Path, rows: list[dict], now: dt.datetime | None = None,
+               skip: set[tuple[str, str]] | None = None) -> int:
+    """PLAN.md z logu: čo treba zverejniť (stav rucne), od včera ďalej. Vráti počet videí.
+    skip = {(deň/ČČMM_video.mp4, platforma)} už naplánované v Bufferi (tie sa ručne nezverejňujú)."""
     now = now or dt.datetime.now(dt.timezone.utc)
+    skip = skip or set()
     by: dict[tuple, dict] = {}
     for r in rows:
         if r.get("stav") != "rucne" or not r.get("datum"):
@@ -98,13 +102,16 @@ def write_plan(path: Path, rows: list[dict], now: dt.datetime | None = None) -> 
             t = t.replace(tzinfo=dt.timezone.utc)
         if t < now - dt.timedelta(days=1):
             continue
+        if (f"{t:%Y-%m-%d}/{t:%H%M}_{r['video_id']}.mp4", r["platforma"]) in skip:
+            continue
         e = by.setdefault((t, r["video_id"]), {"t": t, "r": r, "pl": []})
         e["pl"].append(r["platforma"])
     L = ["# Na zverejnenie", "",
          "Video aj popisy sú v podzložke dňa (`ČČMM_video.mp4` a `.txt`). Zverejni z mobilu v čase uvedenom nižšie.",
          "TikTok: nahraj video, pôvodný zvuk stíš na 0, pridaj oficiálny zvuk LaVide (ten istý úsek), vlož popis.",
          "Instagram: Reel, vlož popis, ak chceš, pridaj zvuk LaVide z knižnice. YouTube: Shorts, vlož nadpis a popis.",
-         "Po zverejnení netreba nič zapisovať, metriky si príspevok nájdu samé podľa času a popisu.", ""]
+         "Po zverejnení netreba nič zapisovať, metriky si príspevok nájdu samé podľa času a popisu.",
+         *(["Čo už je naplánované v Bufferi (zverejní sa samo), tu nie je."] if skip else []), ""]
     for e in sorted(by.values(), key=lambda x: x["t"]):
         r = e["r"]
         L += [f"- [ ] **{e['t']:%a %d.%m. %H:%M}** · `{e['t']:%Y-%m-%d}/{e['t']:%H%M}_{r['video_id']}` · "
@@ -415,3 +422,282 @@ def manual_metrics(rows: list[dict]) -> list[dict]:
             out.append({"platforma": r["platforma"], "video_id": r["video_id"], "url": url,
                         "post_id": url.rstrip("/").rsplit("/", 1)[-1] if url else "", "metrics": met})
     return out
+
+
+# ------------------------------------------------------------------ Buffer (bezplatný plán, oficiálne API)
+# Buffer má schválený prístup k TikToku, Instagramu aj YouTube, takže videá idú verejne bez mobilu.
+# Free plán: 3 kanály, najviac 10 naplánovaných príspevkov na kanál naraz, API 1 kľúč / 600 požiadaviek denne.
+# Preto sa fronta dopĺňa priebežne (tools/buffer_fronta.py, karta Buffer v paneli).
+# Pozor TikTok: príspevok cez API má zvuk „original sound“ účtu, nepripočíta sa k oficiálnej skladbe LaVide.
+
+BF_API = "https://api.buffer.com"
+BF_UPLOAD = "https://uploads.buffer.com/uploads"
+BF_ZAZNAM = ".buffer.json"
+BF_LIMIT = 10
+YT_HUDBA = "10"  # YouTube kategória Music
+
+
+def bf_gql(rq, key: str, query: str, variables: dict | None = None) -> dict:
+    r = rq.post(BF_API, json={"query": query, "variables": variables or {}},
+                headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"}, timeout=60)
+    if r.status_code >= 400:
+        raise RuntimeError(f"Buffer API: {r.status_code} {r.text[:300]}")
+    j = r.json()
+    if j.get("errors"):
+        raise RuntimeError("Buffer API: " + "; ".join(e.get("message", "") for e in j["errors"])[:300])
+    return j.get("data") or {}
+
+
+def bf_org(rq, key: str) -> str:
+    orgs = bf_gql(rq, key, "query { account { organizations { id name } } }")["account"]["organizations"]
+    if not orgs:
+        raise RuntimeError("Buffer: účet nemá žiadnu organizáciu.")
+    return orgs[0]["id"]
+
+
+def bf_channels(rq, key: str, org: str) -> list[dict]:
+    """Pripojené kanály TikTok/Instagram/YouTube v Bufferi: [{id, name, service}]."""
+    q = "query($o: OrganizationId!) { channels(input: {organizationId: $o}) { id name service isDisconnected } }"
+    return [c for c in bf_gql(rq, key, q, {"o": org})["channels"]
+            if c.get("service") in PLATFORMS and not c.get("isDisconnected")]
+
+
+def _b64(s: str) -> str:
+    import base64
+    return base64.b64encode(s.encode("utf-8")).decode("ascii")
+
+
+def bf_upload(rq, key: str, org: str, mp4: Path, wait=None) -> str:
+    """Nahrá MP4 do Buffera (tus, jedna požiadavka do 100 MB) a počká, kým je pripravené. Vráti asset id."""
+    import time
+    size = mp4.stat().st_size
+    if size > 100 << 20:
+        raise RuntimeError(f"{mp4.name}: viac ako 100 MB, Buffer ho jednou požiadavkou neprijme.")
+    with open(mp4, "rb") as fh:
+        r = rq.post(BF_UPLOAD, data=fh, timeout=600, headers={
+            "Authorization": f"Bearer {key}", "Tus-Resumable": "1.0.0",
+            "Content-Type": "application/offset+octet-stream", "Upload-Length": str(size),
+            "Upload-Metadata": f"filename {_b64(mp4.name)},organizationId {_b64(org)}"})
+    if r.status_code >= 400:
+        raise RuntimeError(f"Buffer nahrávanie: {r.status_code} {r.text[:300]}")
+    a = r.json()
+    aid, status = a["id"], a.get("status", "ready")
+    q = "query($o: OrganizationId!, $i: [AssetId!]!) { assets(input: {organizationId: $o, ids: $i}) { edges { node { id status } } } }"
+    pause = 5
+    for _ in range(12):
+        if status == "ready":
+            return aid
+        if status == "failed":
+            raise RuntimeError(f"Buffer: spracovanie {mp4.name} zlyhalo.")
+        (wait or time.sleep)(pause)
+        pause = min(pause * 2, 60)
+        edges = bf_gql(rq, key, q, {"o": org, "i": [aid]})["assets"]["edges"]
+        status = edges[0]["node"]["status"] if edges else "processing"
+    raise RuntimeError(f"Buffer: {mp4.name} sa nespracovalo ani po pár minútach, skús neskôr.")
+
+
+def bf_post_input(platform: str, channel_id: str, asset_id: str, due: dt.datetime, texts: dict) -> dict:
+    """CreatePostInput pre jeden kanál. Text: TikTok/IG popis, YouTube popis + nadpis v metadata."""
+    inp = {"channelId": channel_id, "schedulingType": "automatic", "mode": "customScheduled",
+           "dueAt": due.astimezone(dt.timezone.utc).isoformat().replace("+00:00", "Z"),
+           "assets": [{"video": {"id": asset_id}}], "needsApproval": False}
+    if platform == "youtube":
+        inp["text"] = texts.get("youtube_desc", "")
+        inp["metadata"] = {"youtube": {"title": texts.get("youtube_title", "")[:100], "categoryId": YT_HUDBA,
+                                       "privacy": "public", "type": "short", "madeForKids": False}}
+    elif platform == "instagram":
+        inp["text"] = texts.get("instagram", "")
+        inp["metadata"] = {"instagram": {"type": "reel", "shouldShareToFeed": True}}
+    else:
+        inp["text"] = texts.get("tiktok", "")
+    return inp
+
+
+def bf_create_post(rq, key: str, inp: dict) -> str:
+    q = ("mutation($i: CreatePostInput!) { createPost(input: $i) { "
+         "... on PostActionSuccess { post { id dueAt } } ... on MutationError { message } } }")
+    res = bf_gql(rq, key, q, {"i": inp})["createPost"]
+    if not (res.get("post") or {}).get("id"):
+        raise RuntimeError(f"Buffer odmietol príspevok: {res.get('message', res)}")
+    return res["post"]["id"]
+
+
+def bf_record(folder: Path) -> dict:
+    f = folder / BF_ZAZNAM
+    try:
+        return json.loads(f.read_text(encoding="utf-8")) if f.exists() else {}
+    except ValueError:
+        return {}
+
+
+def bf_save(folder: Path, rec: dict) -> None:
+    (folder / BF_ZAZNAM).write_text(json.dumps(rec, indent=1, ensure_ascii=False), encoding="utf-8")
+
+
+def bf_in_queue(rec: dict, now: dt.datetime) -> dict[str, int]:
+    """Koľko našich príspevkov ešte čaká vo fronte Buffera (čas v budúcnosti), podľa účtu."""
+    out: dict[str, int] = {}
+    for e in rec.values():
+        for ucet, x in (e.get("kanaly") or {}).items():
+            try:
+                if dt.datetime.fromisoformat(x["due"]) > now:
+                    out[ucet] = out.get(ucet, 0) + 1
+            except (KeyError, ValueError):
+                pass
+    return out
+
+
+def bf_accounts(spec: list[dict] | None, platforms: list[str]) -> list[dict]:
+    """Účty z publish.buffer.ucty (nazov, siet, kanal, niky, styly). Bez nich jeden účet na sieť z `platforms`."""
+    if not spec:
+        return [{"nazov": pl, "siet": pl, "kanal": "", "niky": [], "styly": []} for pl in platforms]
+    out, seen = [], set()
+    for i, u in enumerate(spec):
+        siet = str(u.get("siet", "")).lower()
+        if siet not in PLATFORMS:
+            raise RuntimeError(f"publish.buffer.ucty[{i}]: siet musí byť tiktok, instagram alebo youtube.")
+        nazov = str(u.get("nazov") or f"{siet}-{i + 1}")
+        if nazov in seen:
+            raise RuntimeError(f"publish.buffer.ucty: názov {nazov} je dvakrát.")
+        seen.add(nazov)
+        out.append({"nazov": nazov, "siet": siet, "kanal": str(u.get("kanal") or ""),
+                    "niky": [str(x) for x in u.get("niky") or []], "styly": [str(x) for x in u.get("styly") or []]})
+    return out
+
+
+def pick_account(accounts: list[dict], siet: str, meta: dict, load: dict[str, int]) -> dict | None:
+    """Jedno video ide na sieti len na jeden účet: ten, ktorého nika (a štýl, ak je zadaný) sedí;
+    inak účet bez obmedzenia niky. Pri viacerých kandidátoch ten s najmenej videami (rozloženie)."""
+    nika, styl = meta.get("nika", ""), meta.get("styl", "")
+    acc = [a for a in accounts if a["siet"] == siet and (not a["styly"] or styl in a["styly"])]
+    cand = [a for a in acc if nika and nika in a["niky"]] or [a for a in acc if not a["niky"]]
+    return min(cand, key=lambda a: (load.get(a["nazov"], 0), a["nazov"])) if cand else None
+
+
+def bf_match_channels(accounts: list[dict], chans: list[dict]) -> tuple[dict[str, str], list[str]]:
+    """{názov účtu: id kanála v Bufferi}, [účty bez kanála]. kanal = id alebo názov kanála; prázdne = prvý voľný danej siete."""
+    out, missing, used = {}, [], set()
+    for a in accounts:
+        k = a["kanal"].lower()
+        hit = next((c for c in chans if c["service"] == a["siet"] and c["id"] not in used
+                    and (not k or k in (c["id"].lower(), (c.get("name") or "").lower()))), None)
+        if hit:
+            out[a["nazov"]] = hit["id"]
+            used.add(hit["id"])
+        else:
+            missing.append(a["nazov"])
+    return out, missing
+
+
+def read_item_texts(txt: Path, cap_fallback: str = "", title: str = "") -> dict:
+    """Texty z .txt vedľa videa (sekcie === … ===) -> texts_for formát."""
+    parts, cur = {}, None
+    if txt.exists():
+        for line in txt.read_text(encoding="utf-8").splitlines():
+            m = re.match(r"=== (.+?) ===", line)
+            if m:
+                cur = m.group(1)
+                parts[cur] = []
+            elif cur:
+                parts[cur].append(line)
+    g = {k: "\n".join(v).strip() for k, v in parts.items()}
+    base = texts_for(g.get("TIKTOK (popis)") or g.get("INSTAGRAM REELS (popis)") or cap_fallback, title)
+    return {"tiktok": g.get("TIKTOK (popis)") or base["tiktok"],
+            "instagram": g.get("INSTAGRAM REELS (popis)") or base["instagram"],
+            "youtube_title": g.get("YOUTUBE SHORTS (nadpis)") or base["youtube_title"],
+            "youtube_desc": g.get("YOUTUBE SHORTS (popis)") or base["youtube_desc"]}
+
+
+def folder_items(folder: Path, tz, now: dt.datetime) -> list[dict]:
+    """Videá v zložke na zverejnenie s časom v budúcnosti: [{kluc, cas, mp4, txt}] zoradené podľa času."""
+    out = []
+    if not folder.exists():
+        return out
+    for day in sorted(folder.iterdir()):
+        try:
+            d = dt.date.fromisoformat(day.name)
+        except ValueError:
+            continue
+        if not day.is_dir():
+            continue
+        for mp4 in sorted(day.glob("*.mp4")):
+            hhmm = mp4.name[:4]
+            if not hhmm.isdigit():
+                continue
+            t = dt.datetime(d.year, d.month, d.day, int(hhmm[:2]), int(hhmm[2:]), tzinfo=tz)
+            if t > now:
+                out.append({"kluc": f"{day.name}/{mp4.name}", "cas": t, "mp4": mp4, "txt": mp4.with_suffix(".txt")})
+    return sorted(out, key=lambda x: x["cas"])
+
+
+def bf_fill(rq, key: str, folder: Path, platforms: list[str], tz, limit: int = BF_LIMIT,
+            now: dt.datetime | None = None, min_lead_min: int = 15, log=print, wait=None,
+            accounts: list[dict] | None = None, meta: dict[str, dict] | None = None) -> dict:
+    """Doplní frontu Buffera zo zložky na zverejnenie: na každý účet najviac `limit` čakajúcich príspevkov.
+    Každé video ide na každej sieti najviac na jeden účet (pick_account podľa niky), nahrá sa raz.
+    meta = {video_id: {nika, styl}} z logu. Záznam v <zložka>/.buffer.json. Vráti súhrn."""
+    now = now or dt.datetime.now(dt.timezone.utc)
+    meta = meta or {}
+    accounts = bf_accounts(accounts, platforms)
+    rec = bf_record(folder)
+    queue = bf_in_queue(rec, now)
+    load: dict[str, int] = {}
+    for e in rec.values():
+        for u in (e.get("kanaly") or {}):
+            load[u] = load.get(u, 0) + 1
+    org = bf_org(rq, key)
+    chan_of, missing = bf_match_channels(accounts, bf_channels(rq, key, org))
+    if missing:
+        log(f"  ! v Bufferi chýba kanál pre účet: {', '.join(missing)} (pripoj ho na publish.buffer.com)")
+    if len(accounts) > 3:
+        log(f"  i {len(accounts)} účtov: Buffer Free má 3 kanály, každý ďalší stojí ~$6/mes (Essentials).")
+    live = [a for a in accounts if a["nazov"] in chan_of]
+    nets = sorted({a["siet"] for a in live})
+    full: set[str] = set()
+    skipped: set[tuple[str, str]] = set()
+    sent = {a["nazov"]: 0 for a in live}
+    for it in folder_items(folder, tz, now + dt.timedelta(minutes=min_lead_min)):
+        if all(a["nazov"] in full or queue.get(a["nazov"], 0) >= limit for a in live):
+            break
+        e = rec.setdefault(it["kluc"], {"kanaly": {}})
+        vid = it["mp4"].stem.split("_", 1)[-1]
+        done_nets = {x.get("siet") for x in e["kanaly"].values()}
+        todo = []
+        for siet in nets:
+            if siet in done_nets:
+                continue
+            a = pick_account([x for x in live if x["siet"] == siet], siet, meta.get(vid, {}), load)
+            if a is None and (it["kluc"], siet) not in skipped:
+                skipped.add((it["kluc"], siet))
+                log(f"  - {it['kluc']}: nika „{meta.get(vid, {}).get('nika', '?')}“ nemá účet na {siet}, nezverejní sa tam")
+            if a and a["nazov"] not in full and queue.get(a["nazov"], 0) < limit:
+                todo.append(a)
+        if not todo:
+            continue
+        if not e.get("asset_id"):
+            e["asset_id"] = bf_upload(rq, key, org, it["mp4"], wait=wait)
+            bf_save(folder, rec)
+        texts = read_item_texts(it["txt"])
+        for a in todo:
+            try:
+                pid = bf_create_post(rq, key, bf_post_input(a["siet"], chan_of[a["nazov"]], e["asset_id"], it["cas"], texts))
+            except RuntimeError as ex:
+                log(f"  ! {a['nazov']}: {ex}")
+                full.add(a["nazov"])  # limit plánu alebo chyba kanála: zvyšok tohto účtu nechaj na ďalší beh
+                continue
+            e["kanaly"][a["nazov"]] = {"siet": a["siet"], "kanal": chan_of[a["nazov"]], "post_id": pid,
+                                       "due": it["cas"].isoformat(),
+                                       "odoslane": dt.datetime.now(dt.timezone.utc).isoformat(timespec="minutes")}
+            queue[a["nazov"]] = queue.get(a["nazov"], 0) + 1
+            load[a["nazov"]] = load.get(a["nazov"], 0) + 1
+            sent[a["nazov"]] += 1
+            bf_save(folder, rec)
+            log(f"  ✓ {it['cas']:%a %d.%m. %H:%M} {it['kluc']} -> {a['nazov']}")
+    rec = {k: v for k, v in rec.items() if v.get("kanaly") or v.get("asset_id")}
+    bf_save(folder, rec)
+    return {"odoslane": sent, "vo_fronte": {a["nazov"]: queue.get(a["nazov"], 0) for a in live}, "chyba_kanal": missing}
+
+
+def bf_done_keys(folder: Path) -> set[tuple[str, str]]:
+    """{(kľúč videa, platforma)} naplánované v Bufferi, aby ich PLAN.md a panel neponúkali na ručné zverejnenie."""
+    return {(k, x.get("siet", u)) for k, e in bf_record(folder).items() for u, x in (e.get("kanaly") or {}).items()}

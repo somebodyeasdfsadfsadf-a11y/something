@@ -116,6 +116,34 @@ publish:
   platforms: [tiktok, instagram, youtube]
   youtube_channel_id: "DOPLN_UC..."   # YouTube Studio -> Nastavenia -> Kanál -> Rozšírené (ID začína UC)
   instagram_api_version: v23.0
+  # Buffer (zadarmo): videá zo zložky sa naplánujú v Bufferi a zverejnia sa samé, verejne, bez mobilu.
+  # Kľúč BUFFER_API_KEY do .env (publish.buffer.com/settings/api). Free plán: 3 kanály, max 10 vo fronte na kanál,
+  # fronta sa dopĺňa po príprave videí, pri spustení panela (a každých 6 h), tlačidlom v karte Buffer alebo buffer.bat.
+  # TikTok cez Buffer = zvuk „original sound“, zhliadnutia sa NEpripočítajú k oficiálnej skladbe LaVide
+  # (rozhodnutie 2026-12-14: plne automaticky).
+  buffer:
+    enabled: true
+    limit_na_kanal: 10
+    # Účty (rozhodnutie 2026-12-14: zatiaľ 3 TikTok účty, Instagram a Shorts neskôr). Každé video ide na sieti
+    # len na JEDEN účet, podľa niky; nika, ktorá nie je pri žiadnom účte, sa na tej sieti nezverejní.
+    # kanal = meno účtu v Bufferi (napr. lavide.noc) alebo ID z `python tools/buffer_fronta.py --kanaly`;
+    # prázdne = ďalší voľný kanál tej siete v poradí z Buffera (radšej doplň meno, nech sa účty nepomiešajú).
+    # styly: [] = všetky štýly; ak zadáš (napr. [A-dennik]), účet dostane len videá v tom štýle.
+    # Hranica: Free = 3 kanály spolu, každý ďalší ~$6/mes (Essentials). Pravidlá TikToku proti spamu: README.
+    ucty:
+      - nazov: tt-noc            # noc vonku, vzťahy, párty
+        siet: tiktok
+        kanal: ""
+        niky: [piatok_vecer, situationship, red_flags, silvester]
+      - nazov: tt-vnutro         # introvert, ráno po, zlý deň, skúškové
+        siet: tiktok
+        kanal: ""
+        niky: [introvert, rano_po, zly_den, skuskove]
+      - nazov: tt-hudba          # kapela, SK/CZ hudba, hudobníci
+        siet: tiktok
+        kanal: ""
+        niky: [sk_cz_hudba, muzikanti]
+      # neskôr, keď bude platený kanál: - {nazov: ig, siet: instagram}  /  - {nazov: yt, siet: youtube}
 
 postiz:   # používa sa len pri publish.mode: postiz
   base_url: https://api.postiz.com/public/v1   # self-hosted: https://tvoja-domena/api/public/v1

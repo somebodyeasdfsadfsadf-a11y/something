@@ -175,6 +175,32 @@ Prečo nie automaticky: TikTok aj YouTube cez API zverejnia video od neoverenéh
 
 Nič netreba zapisovať. Metriky si príspevok nájdu samé podľa času (±3 dni od plánu) a podobnosti popisu, preto popis nemeň viac, než treba. Ak sa niečo nespáruje, vpíš odkaz do stĺpca `url` v `strategy/metriky-rucne.csv`.
 
+## Automatické zverejňovanie cez Buffer (zadarmo)
+
+Buffer má schválený prístup k API TikToku, Instagramu aj YouTube, takže videá sa v naplánovanom čase zverejnia samé, **verejne**, bez mobilu. Zložka na zverejnenie ostáva ako záloha.
+
+**Nastavenie (raz, ~10 minút):**
+1. Založ si účet na buffer.com (Free) a pripoj kanály: teraz 3 TikTok účty (Instagram musí byť profesionálny účet, keď príde na rad).
+2. Na publish.buffer.com/settings/api vytvor API kľúč a vlož ho v paneli do okna „Čo potrebujem od teba“ (uloží sa do `.env` ako `BUFFER_API_KEY`, do gitu nejde).
+3. V `config.yaml` → `publish.buffer.ucty` doplň pri každom účte `kanal` (meno účtu v Bufferi). Zoznam: `python tools/buffer_fronta.py --kanaly`.
+
+**Ako to beží:** po „Pripraviť schválené“ sa videá hneď naplánujú v Bufferi. Free plán drží najviac 10 naplánovaných príspevkov na kanál, preto sa fronta dopĺňa sama: pri spustení panela a potom každých 6 hodín, tlačidlom **Doplniť frontu teraz** v karte **Buffer**, alebo denne cez `buffer.bat` / `buffer.sh` (Plánovač úloh vo Windows, cron na Macu/Linuxe). Čo je v Bufferi, panel označí „zverejní sa samo“ a `PLAN.md` to už neuvádza. Záznam je v `<zložka>/.buffer.json`.
+
+**TikTok a zvuk:** video cez API má zvuk „original sound“ vášho účtu. Zhliadnutia sa **nepripočítajú k oficiálnej skladbe LaVide** v TikTok knižnici (rozhodnutie 14. 12. 2026: plne automaticky). Kto chce oficiálny zvuk, vyhodí TikTok účty z `ucty` a použije tlačidlo „Do TikTok schránky“.
+
+**Viac účtov (`publish.buffer.ucty`):** každý účet má vlastnú sieť a zoznam nik (voliteľne aj štýlov). Každé video ide na danej sieti **len na jeden účet**, podľa niky. Nika, ktorá nie je pri žiadnom účte, sa na tej sieti nezverejní (skript to vypíše). Ak sedí viac účtov, video dostane ten s menej videami. Jedno video sa môže zverejniť na TikToku aj Instagrame, nikdy na dvoch TikTok účtoch.
+
+**Hranica počtu účtov:**
+- Buffer Free: **3 kanály spolu** (napr. 3 TikToky, alebo TikTok + Instagram + YouTube). Každý ďalší kanál v pláne Essentials ~$6 mesačne (od 11. kanála lacnejšie). Skript upozorní, keď je účtov viac ako 3.
+- Buffer API Free: 600 požiadaviek denne, 1 000 na kanál za 30 dní; jedno video = 1 nahratie + 1 požiadavka na účet, takže limit nie je problém.
+- TikTok: cez všetky nástroje spolu najviac ~15 príspevkov za deň na účet. Rozumné je 1–3 denne na účet.
+
+**Pravidlá TikToku proti spamu (aby účty nespadli):**
+- Zakázané sú siete účtov s podobným obsahom a účty prevádzkované „hromadne“ alebo neoprávnenou automatizáciou. Buffer je oficiálne schválený nástroj, to je v poriadku. Účty však musia byť **naozaj odlišné**: iná nika, iný text na obrazovke a popisy, ideálne aj iný štýl a zábery. Rovnaké video na dvoch účtoch skript nikdy nepošle.
+- Každý účet má vlastný profil (meno, fotka, bio), ktorý pravdivo hovorí, že ide o LaVide. Žiadne vydávanie sa za fanúšikov, žiadne vzájomné lajkovanie či komentovanie medzi vlastnými účtami.
+- Nepridávať účty rýchlo za sebou; nový účet nech pár dní normálne používa človek (pozerá, lajkuje) predtým, než naň pôjdu videá.
+- Ak účet dostane varovanie alebo dosah spadne na nulu, zastav ho (vyhoď z `ucty`) a nepokračuj s ostatnými rovnakým tempom.
+
 ## Metriky zadarmo
 
 `python lavide.py metrics` (beží aj v `tyzden.bat`) zapíše všetko do `strategy/metriky.csv` v rovnakom formáte ako predtým, takže analýza a váhy fungujú bez zmeny.
