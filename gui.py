@@ -412,8 +412,8 @@ def setup_status(cfg: dict) -> dict:
         {"id": "pexels", "hotovo": bool(env.get("PEXELS_API_KEY")), "nepovinne": True, "overenie": CHECKS.get("pexels")},
         {"id": "buffer", "hotovo": not bc["enabled"] or bool(env.get("BUFFER_API_KEY")) and (CHECKS.get("buffer") or {}).get("ok", True),
          "kluc": bool(env.get("BUFFER_API_KEY")), "overenie": CHECKS.get("buffer"), "zapnuty": bc["enabled"]},
-        {"id": "tiktok_app", "hotovo": bool(env.get("TIKTOK_CLIENT_KEY") and env.get("TIKTOK_CLIENT_SECRET"))},
-        {"id": "tiktok_ucty", "hotovo": bool(tt) and all(x["pripojeny"] for x in tt), "ucty": tt},
+        {"id": "tiktok_app", "hotovo": bool(env.get("TIKTOK_CLIENT_KEY") and env.get("TIKTOK_CLIENT_SECRET")), "nepovinne": True},
+        {"id": "tiktok_ucty", "hotovo": bool(tt) and all(x["pripojeny"] for x in tt), "ucty": tt, "nepovinne": True},
         {"id": "zlozka", "hotovo": (cfg.get("publish") or {}).get("folder") not in (None, "", "output/na-publikovanie"),
          "nepovinne": True, "zlozka": str(publish_folder(cfg))},
         {"id": "skuska", "hotovo": (CHECKS.get("skuska") or {}).get("ok", False), "overenie": CHECKS.get("skuska")},
@@ -704,7 +704,7 @@ def computed_asks(cfg: dict) -> list[dict]:
                          "preco": "Na mobil idú len videá, ktoré schváliš.", "typ": "karta", "karta": "videa"})
     now = dt.datetime.now()
     empty = []
-    tt_auto = tiktok_connected()
+    tt_auto = tiktok_connected() or (buffer_cfg(cfg)["enabled"] and bool(buffer_key()))  # čísla idú z Buffera
     for r in read_csv(S / "metriky-rucne.csv"):
         if tt_auto and r.get("platforma") == "tiktok":
             continue  # čísla idú z API, uloženia sú nepovinné
@@ -1245,7 +1245,7 @@ td,th{padding:6px;border-bottom:1px solid var(--line);text-align:left;vertical-a
 <span style="flex:1"></span><button class="btn" id="off">Vypnúť panel</button></nav>
 <main>
 <section id="nastavenie"><h2>Prvé nastavenie</h2>
-<p class="mut">Len účty a kľúče, raz. Každý kľúč sa po vložení hneď overí. Keď sú všetky kroky ✓, ide všetko samo: týždenná dávka, Buffer aj metriky zo všetkých TikTok účtov.</p>
+<p class="mut">Len účty a kľúče, raz. Každý kľúč sa po vložení hneď overí. Povinné sú kroky 1 a 2. Potom ide všetko samo: týždenná dávka, zverejňovanie cez Buffer aj metriky zo všetkých TikTok účtov.</p>
 <div class="card" id="k-pixabay"><h3>1. Kľúč Pixabay (stock zábery) <span class="st"></span></h3>
 <ol><li>Na <a href="https://pixabay.com/accounts/register/" target="_blank">pixabay.com</a> si založ účet (zadarmo) a prihlás sa.</li><li>Otvor <a href="https://pixabay.com/api/docs/" target="_blank">pixabay.com/api/docs</a>, kľúč je hneď v časti <b>Parameters → key</b>. Skopíruj ho sem.</li></ol>
 <p class="mut">Pexels momentálne nevydáva nové kľúče, preto je hlavným zdrojom Pixabay. Zábery pribúdajú aj z bezplatných archívov (Wikimedia Commons, len public domain) a z tvojich videí, bez kľúča.</p>
@@ -1259,18 +1259,18 @@ td,th{padding:6px;border-bottom:1px solid var(--line);text-align:left;vertical-a
 <li>Na <a href="https://publish.buffer.com/settings/api" target="_blank">publish.buffer.com/settings/api</a> vytvor API kľúč a vlož ho sem. Účty sa priradia samé v poradí, v akom sú v Bufferi.</li></ol>
 <div class="row"><input type="text" id="v-buffer" placeholder="Buffer API kľúč (prázdne = len znova overiť)" style="flex:1"><button class="btn yes" onclick="setS('buffer',{hodnota:$('v-buffer').value})">Uložiť a overiť</button></div><div class="mut ov"></div><div class="mut" id="bmap"></div></div>
 
-<div class="card" id="k-tiktok_app"><h3>3. TikTok aplikácia (metriky) <span class="st"></span></h3>
-<ol><li><a href="https://developers.tiktok.com/" target="_blank">developers.tiktok.com</a> → prihlás sa → <b>Manage apps → Connect an app</b>, typ <b>Desktop</b>. Hore prepni na <b>Sandbox</b> (bez schvaľovania).</li>
-<li><b>Products → Add products</b>: pridaj len <b>Login Kit</b>. Pri ňom zvoľ platformu <b>Desktop</b> a Redirect URI <code>http://127.0.0.1:3455/callback/</code>. (Samostatný produkt Display API už v portáli nie je, jeho oprávnenia patria pod Login Kit.)</li>
-<li>Nižšie v časti <b>Scopes</b>: <code>user.info.basic</code> je už „Included in Login Kit“. Klikni <b>Add scopes</b> a pridaj <code>video.list</code> (zhliadnutia, lajky, komentáre, zdieľania). <code>user.info.stats</code> je nepovinný. Potom <b>Save</b> (ak portál pri ukladaní pýta App review, v Sandboxe stačí krátky popis).</li>
-<li><span class="mut">Nepovinné:</span> <b>Content Posting API</b> (s ním scope <code>video.upload</code>) treba len na tlačidlo „Do TikTok schránky“. Pri plne automatickom zverejňovaní cez Buffer ho <b>nepridávaj</b>.</li>
-<li><b>Sandbox settings → Target users → Add account</b>: pridaj všetky 3 TikTok účty (max. 10, môže to trvať do hodiny).</li>
-<li>Skopíruj <b>Client key</b> a <b>Client secret</b> sem.</li></ol>
-<div class="row"><input type="text" id="v-ttk" placeholder="Client key"><input type="text" id="v-tts" placeholder="Client secret"><button class="btn yes" onclick="setS('tiktok_app',{kluc:$('v-ttk').value,tajne:$('v-tts').value})">Uložiť</button></div><div class="mut ov"></div></div>
+<p class="mut" style="margin:14px 0 6px"><b>Metriky</b> (zhliadnutia, lajky, komentáre, zdieľania) chodia samé z Buffera zo všetkých 3 účtov, netreba nič pripájať. Buffer ich obnovuje 30 dní po zverejnení, model to stačí. Kroky 3 a 4 sú nepovinné: priamo z TikToku, ak by Buffer čísla nedával. Uloženia môžeš kedykoľvek vložiť v karte Metriky (text alebo screenshot z TikTok Studia), nie sú povinné.</p>
+<details class="card" id="k-tiktok_app"><summary><b>3. TikTok aplikácia (nepovinné)</b> <span class="st"></span></summary>
+<ol><li><a href="https://developers.tiktok.com/" target="_blank">developers.tiktok.com</a> → <b>Manage apps → Connect an app</b>. Hore prepni na <b>Sandbox</b>.</li>
+<li><b>Products → Add products</b>: <b>Login Kit</b> (platforma Desktop, Redirect URI <code>http://127.0.0.1:3455/callback/</code>). Samostatný produkt Display API už portál nemá.</li>
+<li>V časti <b>Scopes</b> skús <b>Add scopes</b> → <code>video.list</code>. Ak ho tam nevidíš, tento krok vynechaj: metriky idú z Buffera.</li>
+<li><b>Sandbox settings → Target users</b>: pridaj všetky 3 TikTok účty. Skopíruj <b>Client key</b> a <b>Client secret</b> sem.</li>
+<li><span class="mut">Content Posting API (video.upload) treba len na tlačidlo „Do TikTok schránky“, pri Bufferi nie.</span></li></ol>
+<div class="row"><input type="text" id="v-ttk" placeholder="Client key"><input type="text" id="v-tts" placeholder="Client secret"><button class="btn" onclick="setS('tiktok_app',{kluc:$('v-ttk').value,tajne:$('v-tts').value})">Uložiť</button></div><div class="mut ov"></div></details>
 
-<div class="card" id="k-tiktok_ucty"><h3>4. Pripojiť TikTok účty k metrikám <span class="st"></span></h3>
-<p class="mut">Klikni pri účte, otvorí sa prehliadač: prihlás sa <b>tým</b> účtom a povoľ prístup. Pred ďalším účtom sa na tiktok.com odhlás.</p>
-<div id="ttucty"></div><div class="row"><button class="btn" onclick="setS('tiktok_over',{})">Overiť všetky</button></div><div class="mut ov"></div></div>
+<details class="card" id="k-tiktok_ucty"><summary><b>4. TikTok účty priamo (nepovinné)</b> <span class="st"></span></summary>
+<p class="mut">Len ak máš krok 3 so scope video.list. Klikni pri účte, prihlás sa <b>tým</b> účtom a povoľ prístup. Pred ďalším účtom sa na tiktok.com odhlás.</p>
+<div id="ttucty"></div><div class="row"><button class="btn" onclick="setS('tiktok_over',{})">Overiť všetky</button></div><div class="mut ov"></div></details>
 
 <div class="card" id="k-zlozka"><h3>5. Zložka na mobil (nepovinné) <span class="st"></span></h3>
 <p class="mut">Záloha, keby Buffer niečo odmietol. Cesta k zložke Google Drive / OneDrive, napr. C:/Users/ty/Google Drive/LaVide.</p>
