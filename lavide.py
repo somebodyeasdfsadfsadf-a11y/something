@@ -659,10 +659,34 @@ def pick_clip(clips: list[Path], prefer: list[str], uses: dict[str, int]) -> Pat
     return best
 
 
+def rejected_history(cfg: dict, song: str) -> tuple[set[str], set[tuple[str, str]]]:
+    """Zábery a (háčik, text) z videí, ktoré dostali v paneli NIE: do ďalších dávok sa už nedostanú."""
+    ap = load_approval(cfg, song)
+    bad = {k for k, h in ap.items() if h == 0}
+    clips, texts = set(), set()
+    if not bad:
+        return clips, texts
+    outdir = p(cfg, "output") / song
+    for f in [outdir / "variants.json", *outdir.glob("variants-*.json")]:
+        try:
+            for v in json.loads(f.read_text(encoding="utf-8")):
+                if v.get("video_id") in bad:
+                    clips.add(str(v.get("clip", "")))
+                    texts.add((v.get("hook_id", ""), v.get("overlay", "")))
+        except (OSError, ValueError, AttributeError):
+            pass
+    return clips, texts
+
+
 def plan_variants(cfg: dict, song: str, hooks: list[dict], n: int, seed: str, quiet: bool = False) -> list[dict]:
     """Balanced design: hooks get shares by weight, clips and overlay texts rotate without repeats."""
     rng = random.Random(seed)
     groups = list_clips(cfg, song)
+    bad_clips, bad_texts = rejected_history(cfg, song)
+    for k in list(groups):
+        keep = [c for c in groups[k] if str(c) not in bad_clips]
+        if keep:  # keď by nezostalo nič, radšej starý záber ako žiadne video
+            groups[k] = keep
     for g in groups.values():
         rng.shuffle(g)
     mix = {k: w for k, w in (cfg.get("render", {}).get("footage_mix") or {}).items() if groups.get(k)}
@@ -691,6 +715,7 @@ def plan_variants(cfg: dict, song: str, hooks: list[dict], n: int, seed: str, qu
         if not t:
             extra += [o.format(title=meta["title"]) for o in meta.get("overlays_all", [])]
         t += [(o, None) for o in extra]
+        t = [x for x in t if (h["hook_id"], x[0]) not in bad_texts] or t
         texts[h["hook_id"]] = t or [("", None)]
     # smooth weighted round robin: weight = hook weight x number of its texts, so every caption gets used
     live = [h for h in hooks if h["vaha"] > 0] or hooks
@@ -1067,7 +1092,9 @@ def assign_times(cfg: dict, order: list[dict], start: dt.date | None, taken: set
     defs = load_slot_defs(cfg)
     sc = cfg["schedule"]
     tz = ZoneInfo(sc.get("timezone", "Europe/Bratislava"))
-    day0 = start or (dt.datetime.now(tz).date() + dt.timedelta(days=1))
+    now = dt.datetime.now(tz)
+    day0 = start or now.date()  # bez --start: už dnes, ak je čas aspoň predstih_min dopredu
+    earliest = None if start else now + dt.timedelta(minutes=int(sc.get("predstih_min", 90)))
     per_acc = int(sc.get("na_ucet_denne") or 0)
     per_day = per_acc or sc.get("per_day", 2)
     accs, by_niche = tiktok_accounts(cfg)
@@ -1115,7 +1142,7 @@ def assign_times(cfg: dict, order: list[dict], start: dt.date | None, taken: set
                     cands = [dt.datetime.combine(day, tm, tzinfo=ZoneInfo(zone))] if day.weekday() in days else []
                 else:
                     cands = [dt.datetime.combine(day, tm, tzinfo=tz) for tm in default]
-                free = [c for c in cands if c.isoformat() not in used]
+                free = [c for c in cands if c.isoformat() not in used and (earliest is None or c > earliest)]
                 if free:
                     out.append(free[0])
                     used.add(free[0].isoformat())
@@ -1257,6 +1284,42 @@ def load_approval(cfg: dict, song: str) -> dict[str, int]:
         return {}
 
 
+def approval_mode(cfg: dict) -> tuple[str, float]:
+    """(režim, okno na veto v h): auto = video bez hlasu ide von po okne (NIE ho zastaví), ano = len s ÁNO."""
+    pc = cfg.get("publish") or {}
+    mode = str(pc.get("schvalovanie") or "auto").lower()
+    return ("ano" if mode == "ano" else "auto"), float(pc.get("veto_okno_h", 20))
+
+
+def made_at(v: dict) -> dt.datetime | None:
+    try:
+        return dt.datetime.fromtimestamp(Path(v.get("file", "")).stat().st_mtime)
+    except (OSError, ValueError):
+        return None
+
+
+def publishable(cfg: dict, variants: list[dict], ap: dict[str, int], only_approved: bool,
+                now: dt.datetime | None = None) -> tuple[list[dict], int]:
+    """(videá na zverejnenie, koľko ešte čaká v okne na veto). NIE sa nezverejní nikdy.
+    only_approved (panel, automatika) podľa režimu: ano = len ÁNO; auto = ÁNO + bez hlasu po uplynutí okna."""
+    if not only_approved:
+        return [v for v in variants if ap.get(v["video_id"]) != 0], 0
+    mode, okno = approval_mode(cfg)
+    now = now or dt.datetime.now()
+    out, waiting = [], 0
+    for v in variants:
+        h = ap.get(v["video_id"])
+        if h == 1:
+            out.append(v)
+        elif h is None and mode == "auto":
+            t = made_at(v)
+            if t and now - t >= dt.timedelta(hours=okno):
+                out.append(v)
+            else:
+                waiting += 1
+    return out, waiting
+
+
 def cmd_publish(cfg: dict, song: str, start: str | None, confirm: bool, only_approved: bool = False) -> None:
     outdir = p(cfg, "output") / song
     vf = outdir / "variants.json"
@@ -1264,11 +1327,11 @@ def cmd_publish(cfg: dict, song: str, start: str | None, confirm: bool, only_app
         sys.exit("Najprv spusti render.")
     variants = json.loads(vf.read_text(encoding="utf-8"))
     ap = load_approval(cfg, song)
-    if ap or only_approved:  # NIE z panela sa nikdy nezverejní; --len-schvalene = len videá s ÁNO
-        before = len(variants)
-        variants = [v for v in variants if ap.get(v["video_id"]) == 1 or (not only_approved and v["video_id"] not in ap)]
-        if before != len(variants):
-            print(f"  schválenie: {len(variants)} z {before} videí ide na zverejnenie")
+    before = len(variants)
+    variants, waiting = publishable(cfg, variants, ap, only_approved)
+    if before != len(variants):
+        print(f"  schválenie: {len(variants)} z {before} videí ide na zverejnenie"
+              + (f", {waiting} ešte čaká v okne na veto ({approval_mode(cfg)[1]:.0f} h od výroby)" if waiting else ""))
     log = read_log(cfg)
     done = {(r["video_id"], r["platforma"]) for r in log if is_planned(r)}
     manual = publish_mode(cfg) == "manual"
@@ -1321,6 +1384,50 @@ def cmd_publish(cfg: dict, song: str, start: str | None, confirm: bool, only_app
         print(f"  ✓ {v['video_id']} -> {', '.join(pls)}")
     print(f"  -> log: {p(cfg, 'log_csv')}")
     write_tiktok_captions(cfg, log)
+
+
+def cmd_zrus(cfg: dict, song: str, rq=None) -> int:
+    """Zamietnuté (NIE) videá, ktoré už sú v pláne a ešte nevyšli: zmaže ich z Buffera, zo zložky na zverejnenie
+    aj z logu (uvoľní termín pre náhradu). Vráti počet zrušených."""
+    import publikovanie as pub
+
+    rejected = {k for k, h in load_approval(cfg, song).items() if h == 0}
+    if not rejected:
+        print("  žiadne zamietnuté video v pláne")
+        return 0
+    key = ""
+    try:
+        sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
+        from buffer_fronta import api_key
+        key = api_key()
+    except Exception:  # noqa: BLE001
+        pass
+    if rq is None:
+        import requests as rq
+    tz = ZoneInfo(cfg["schedule"].get("timezone", "Europe/Bratislava"))
+    folder = publish_folder(cfg)
+    gone, errs = pub.zrus_videa(folder, rejected, tz, rq, key)
+    for e in errs:
+        print(f"  ! {e}")
+    if gone:
+        now = dt.datetime.now(tz)
+        log = read_log(cfg)
+
+        def future(r: dict) -> bool:
+            try:
+                return dt.datetime.fromisoformat(r["datum"]) > now
+            except (KeyError, ValueError):
+                return False
+        keep = [r for r in log if not (r.get("video_id") in gone and future(r) and r.get("stav") != "publikovane")]
+        write_log(cfg, keep)
+        n = pub.write_plan(folder / "PLAN.md", keep, skip=pub.bf_done_keys(folder))
+        pub.write_plan(p(cfg, "log_csv").with_name("na-zverejnenie.md"), keep, skip=pub.bf_done_keys(folder))
+        print(f"  zrušené z plánu: {', '.join(sorted(gone))} (v pláne ostáva {n})")
+    else:
+        print("  zamietnuté videá nie sú v pláne (alebo už vyšli)")
+    if errs:
+        raise SystemExit(1)
+    return len(gone)
 
 
 def publish_manual(cfg: dict, order: list[dict], when: list[dt.datetime], platforms: list[str],
@@ -1964,7 +2071,7 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--config", default=str(ROOT / "config.yaml"))
     sub = ap.add_subparsers(dest="cmd", required=True)
-    for c in ("align", "hooks", "render", "publish", "release", "nahrad"):
+    for c in ("align", "hooks", "render", "publish", "release", "nahrad", "zrus"):
         s = sub.add_parser(c)
         s.add_argument("song")
         if c in ("render", "release"):
@@ -2004,6 +2111,8 @@ def main() -> None:
         cmd_hooks(cfg, a.song)
     elif a.cmd == "nahrad":
         cmd_nahrad(cfg, a.song)
+    elif a.cmd == "zrus":
+        cmd_zrus(cfg, a.song)
     elif a.cmd == "render":
         cmd_render(cfg, a.song, a.n, typ="release" if a.release else "test", preview=a.preview)
     elif a.cmd == "publish":

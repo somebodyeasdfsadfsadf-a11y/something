@@ -1,0 +1,117 @@
+import datetime as dt
+import json
+import os
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "tools"))
+import buffer_fronta  # noqa: E402
+import lavide  # noqa: E402
+import publikovanie as pub  # noqa: E402
+
+TZ = ZoneInfo("Europe/Bratislava")
+
+
+class FakeRq:
+    def __init__(self, fail=False):
+        self.deleted, self.fail = [], fail
+
+    def post(self, url, json=None, headers=None, timeout=None):
+        pid = json["variables"]["i"]["id"]
+        self.deleted.append(pid)
+        body = {"data": {"deletePost": {"message": "nie"} if self.fail else {"id": pid}}}
+
+        class R:
+            status_code = 200
+            text = ""
+
+            def json(self_inner):
+                return body
+
+            def raise_for_status(self_inner):
+                pass
+        return R()
+
+
+class VetoTest(unittest.TestCase):
+    def setUp(self):
+        self.d = Path(tempfile.mkdtemp())
+
+    def video(self, vid, hours_old):
+        f = self.d / f"{vid}.mp4"
+        f.write_bytes(b"x")
+        t = time.time() - hours_old * 3600
+        os.utime(f, (t, t))
+        return {"video_id": vid, "file": str(f)}
+
+    def test_auto_mode_window(self):
+        cfg = {"publish": {"schvalovanie": "auto", "veto_okno_h": 20}}
+        vs = [self.video("stare", 21), self.video("nove", 2), self.video("ano", 1), self.video("nie", 30)]
+        out, waiting = lavide.publishable(cfg, vs, {"ano": 1, "nie": 0}, True)
+        self.assertEqual({v["video_id"] for v in out}, {"stare", "ano"})
+        self.assertEqual(waiting, 1)
+
+    def test_default_is_auto_and_ano_mode(self):
+        vs = [self.video("stare", 21), self.video("ano", 1)]
+        self.assertEqual(lavide.approval_mode({})[0], "auto")
+        out, _ = lavide.publishable({"publish": {"schvalovanie": "ano"}}, vs, {"ano": 1}, True)
+        self.assertEqual([v["video_id"] for v in out], ["ano"])
+
+    def folder_with(self, vid, when, post_id="p1"):
+        day = self.d / "pub" / f"{when:%Y-%m-%d}"
+        day.mkdir(parents=True, exist_ok=True)
+        kluc = f"{when:%Y-%m-%d}/{when:%H%M}_{vid}.mp4"
+        (day / f"{when:%H%M}_{vid}.mp4").write_bytes(b"x")
+        (day / f"{when:%H%M}_{vid}.txt").write_text("popis", encoding="utf-8")
+        rec = pub.bf_record(self.d / "pub")
+        rec[kluc] = {"asset_id": "a", "kanaly": {"tt-noc": {"siet": "tiktok", "post_id": post_id, "due": when.isoformat()}}}
+        pub.bf_save(self.d / "pub", rec)
+        return kluc
+
+    def test_cancel_removes_from_buffer_and_folder(self):
+        when = dt.datetime.now(TZ).replace(second=0, microsecond=0) + dt.timedelta(days=1)
+        k = self.folder_with("zle", when)
+        self.folder_with("dobre", when + dt.timedelta(hours=1), "p2")
+        rq = FakeRq()
+        gone, errs = pub.zrus_videa(self.d / "pub", {"zle"}, TZ, rq, "kluc")
+        self.assertEqual((gone, errs, rq.deleted), ({"zle"}, [], ["p1"]))
+        self.assertNotIn(k, pub.bf_record(self.d / "pub"))
+        self.assertEqual(len(list((self.d / "pub").rglob("*.mp4"))), 1)
+
+    def test_cancel_keeps_video_when_buffer_fails(self):
+        when = dt.datetime.now(TZ).replace(second=0, microsecond=0) + dt.timedelta(days=1)
+        self.folder_with("zle", when)
+        gone, errs = pub.zrus_videa(self.d / "pub", {"zle"}, TZ, FakeRq(fail=True), "kluc")
+        self.assertEqual(gone, set())
+        self.assertEqual(len(errs), 1)
+        self.assertEqual(len(list((self.d / "pub").rglob("*.mp4"))), 1)  # skúsi sa znova pri ďalšom behu
+
+    def test_suppressed_account_paused(self):
+        ucty = [{"nazov": "tt-noc"}, {"nazov": "tt-hudba"}]
+        keep, stop = buffer_fronta.paused_accounts(ucty, log=lambda *_: None,
+                                                   stavy={"tt-noc": {"stav": "potlacenie"}, "tt-hudba": {"stav": "podozrenie"}})
+        self.assertEqual(([u["nazov"] for u in keep], stop), (["tt-hudba"], ["tt-noc"]))
+
+    def test_rejected_history(self):
+        out = self.d / "output" / "s"
+        out.mkdir(parents=True)
+        (out / "variants.json").write_text(json.dumps([{"video_id": "v1", "clip": "a.mp4", "hook_id": "H", "overlay": "zlý text"},
+                                                       {"video_id": "v2", "clip": "b.mp4", "hook_id": "H", "overlay": "ok"}]), encoding="utf-8")
+        (out / "schvalenie.json").write_text(json.dumps({"hlasy": {"v1": 0, "v2": 1}}), encoding="utf-8")
+        cfg = {"paths": {"output": str(self.d / "output")}, "_dir": self.d}
+        orig = lavide.p
+        lavide.p = lambda c, k: Path(c["paths"][k])
+        try:
+            self.assertEqual(lavide.rejected_history(cfg, "s"), ({"a.mp4"}, {("H", "zlý text")}))
+        finally:
+            lavide.p = orig
+
+
+if __name__ == "__main__":
+    unittest.main()

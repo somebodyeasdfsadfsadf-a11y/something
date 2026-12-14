@@ -541,6 +541,55 @@ def bf_create_post(rq, key: str, inp: dict) -> str:
     return res["post"]["id"]
 
 
+def bf_delete_post(rq, key: str, post_id: str) -> None:
+    q = ("mutation($i: DeletePostInput!) { deletePost(input: $i) { "
+         "... on DeletePostSuccess { id } ... on VoidMutationError { message } } }")
+    res = bf_gql(rq, key, q, {"i": {"id": post_id}})["deletePost"] or {}
+    if res.get("message"):
+        raise RuntimeError(f"Buffer nezmazal príspevok: {res['message']}")
+
+
+def zrus_videa(folder: Path, video_ids: set[str], tz, rq=None, key: str = "",
+               now: dt.datetime | None = None) -> tuple[set[str], list[str]]:
+    """Zruší naplánované (ešte nezverejnené) videá: príspevky v Bufferi, záznam a súbory v zložke.
+    Vráti (zrušené video_id, chyby). Pri chybe Buffera video ostane, skúsi sa pri ďalšom behu."""
+    now = now or dt.datetime.now(dt.timezone.utc)
+    rec = bf_record(folder)
+    gone, errs = set(), []
+    for it in folder_items(folder, tz, now):
+        vid = it["mp4"].stem.split("_", 1)[-1]
+        if vid not in video_ids:
+            continue
+        e = rec.get(it["kluc"]) or {}
+        ok = True
+        for ucet, x in list((e.get("kanaly") or {}).items()):
+            if not x.get("post_id"):
+                continue
+            if not key:
+                errs.append(f"{it['kluc']}: je v Bufferi, ale chýba kľúč Buffer API")
+                ok = False
+                continue
+            try:
+                bf_delete_post(rq, key, x["post_id"])
+                del e["kanaly"][ucet]
+            except Exception as ex:  # noqa: BLE001
+                errs.append(f"{it['kluc']} ({ucet}): {ex}")
+                ok = False
+        if not ok:
+            bf_save(folder, rec)
+            continue
+        rec.pop(it["kluc"], None)
+        for f in (it["mp4"], it["txt"]):
+            try:
+                f.unlink()
+            except OSError:
+                pass
+        gone.add(vid)
+    if gone:
+        bf_save(folder, rec)
+    return gone, errs
+
+
 def bf_record(folder: Path) -> dict:
     f = folder / BF_ZAZNAM
     try:
