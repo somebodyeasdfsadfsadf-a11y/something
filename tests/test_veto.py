@@ -92,6 +92,24 @@ class VetoTest(unittest.TestCase):
         self.assertEqual(len(errs), 1)
         self.assertEqual(len(list((self.d / "pub").rglob("*.mp4"))), 1)  # skúsi sa znova pri ďalšom behu
 
+    def test_unsafe_caption_fixed_in_queue(self):
+        when = dt.datetime.now(TZ).replace(second=0, microsecond=0) + dt.timedelta(days=1)
+        k = self.folder_with("spaky-X-1", when)
+        txt = (self.d / "pub" / k).with_suffix(".txt")
+        txt.write_text("=== TIKTOK (popis) ===\ntento refrén sme písali v noci\n", encoding="utf-8")
+        rq = FakeRq()
+        import bezpecnost
+        orig = bezpecnost.LOG
+        bezpecnost.LOG = self.d / "b.csv"
+        try:
+            n = buffer_fronta.fix_unsafe_captions(self.d / "pub", TZ, rq, "kluc", log=lambda *_: None)
+        finally:
+            bezpecnost.LOG = orig
+        self.assertEqual((n, rq.deleted), (1, ["p1"]))
+        self.assertTrue(bezpecnost.ok(txt.read_text(encoding="utf-8")))
+        self.assertTrue((self.d / "pub" / k).exists())  # video ostáva, bf_fill ho naplánuje znova
+        self.assertEqual(pub.bf_record(self.d / "pub")[k]["kanaly"], {})
+
     def test_suppressed_account_paused(self):
         ucty = [{"nazov": "tt-noc"}, {"nazov": "tt-hudba"}]
         keep, stop = buffer_fronta.paused_accounts(ucty, log=lambda *_: None,

@@ -39,6 +39,36 @@ def api_key() -> str:
     return os.environ.get("BUFFER_API_KEY") or read_env(ENV).get("BUFFER_API_KEY", "")
 
 
+def fix_unsafe_captions(folder: Path, tz, rq, key: str, log=print) -> int:
+    """Popis naplánovaného videa neprejde: zmaž príspevok v Bufferi, prepíš popis bezpečným; bf_fill ho hneď
+    naplánuje znova v tom istom čase. Video (text na obrazovke) sa nemení."""
+    import bezpecnost
+    rec = pub.bf_record(folder)
+    n = 0
+    for it in pub.folder_items(folder, tz, dt.datetime.now(tz)):
+        cap = pub.read_item_texts(it["txt"]).get("tiktok", "")
+        por = bezpecnost.skontroluj(cap)
+        if not por:
+            continue
+        vid = it["mp4"].stem.split("_", 1)[-1]
+        e = rec.get(it["kluc"]) or {}
+        try:
+            for ucet, x in list((e.get("kanaly") or {}).items()):
+                if x.get("post_id"):
+                    pub.bf_delete_post(rq, key, x["post_id"])
+                del e["kanaly"][ucet]
+        except Exception as ex:  # noqa: BLE001
+            log(f"  ! {it['kluc']}: {ex}")
+            continue
+        pub.bf_save(folder, rec)
+        title = vid.split("-", 1)[0].capitalize()
+        safe = bezpecnost.bezpecny_popis(title, n)
+        it["txt"].write_text(f"=== TIKTOK (popis) ===\n{safe}\n", encoding="utf-8")
+        bezpecnost.zapis("popis vo fronte", vid, cap, por, "nahradené bezpečným popisom, čas ostáva")
+        n += 1
+    return n
+
+
 def unsafe_items(folder: Path, tz, rows: list[dict], log=print) -> list[str]:
     """video_id naplánovaných (ešte nezverejnených) videí, ktorých popis, text na obrazovke alebo nika neprejde
     pravidlami bezpecnost.yaml. Text na obrazovke a nika sú z logu videí."""
@@ -48,9 +78,8 @@ def unsafe_items(folder: Path, tz, rows: list[dict], log=print) -> list[str]:
     for it in pub.folder_items(folder, tz, dt.datetime.now(tz)):
         vid = it["mp4"].stem.split("_", 1)[-1]
         r = by_vid.get(vid) or {}
-        texts = pub.read_item_texts(it["txt"])
         por = []
-        for kde, t in (("popis vo fronte", texts.get("tiktok", "")), ("text na obrazovke vo fronte", r.get("text_na_obrazovke", ""))):
+        for kde, t in (("text na obrazovke vo fronte", r.get("text_na_obrazovke", "")),):
             p = bezpecnost.skontroluj(t)
             if p:
                 bezpecnost.zapis(kde, vid, t, p, "stiahnuté z Buffera, vyrobí sa náhrada")
@@ -92,6 +121,9 @@ def run(cfg: dict, rq, log=print) -> dict:
     tz = ZoneInfo((cfg.get("schedule") or {}).get("timezone", "Europe/Bratislava"))
     rows = lavide.read_log(cfg)
     meta = {r["video_id"]: {"nika": r.get("nika", ""), "styl": r.get("styl", "")} for r in rows if r.get("video_id")}
+    fixed = fix_unsafe_captions(folder, tz, rq, key, log)
+    if fixed:
+        log(f"  ! PR-bezpečnosť: {fixed} popisov vo fronte nahradených bezpečnými (video ostáva v pláne)")
     bad = unsafe_items(folder, tz, rows, log)
     if bad:  # záchranná kontrola PR-bezpečnosti: stiahni z Buffera aj zo zložky, označ ako NIE (vyrobí sa náhrada)
         gone, errs = pub.zrus_videa(folder, set(bad), tz, rq, key)
