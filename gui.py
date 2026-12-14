@@ -805,6 +805,8 @@ def job_steps(akcia: str, piesen: str = "") -> tuple[str, list[tuple]]:
             raise ValueError("neznáme video")
         return "Do TikTok schránky", [("Posielam koncept do TikTok schránky",
                                        py("tools/tiktok_schranka.py", str(publish_folder(cfg) / piesen)), False)]
+    if akcia == "nahrad":
+        return "Náhrada za NIE", [("Vyrábam náhradné video za zamietnuté", py("lavide.py", "nahrad", piesen), False)]
     if akcia == "skuska":
         return "Skúšobný beh", [("Kontrolujem celý reťazec (nič sa nezverejní)", py("tools/skuska.py"), False)]
     if akcia == "buffer":
@@ -827,7 +829,7 @@ def friendly(lines: list[str]) -> str:
     return "Niečo sa nepodarilo. Podrobnosti sú nižšie, pošli ich Claude v projekte."
 
 
-JOB_TYP = {"zabery": "zabery", "tyzden": "davka", "zverejni": "zverejnenie", "metriky": "metriky", "tiktok": "nastavenie", "schranka": "zverejnenie", "buffer": "zverejnenie", "skuska": "nastavenie",
+JOB_TYP = {"zabery": "zabery", "tyzden": "davka", "zverejni": "zverejnenie", "metriky": "metriky", "tiktok": "nastavenie", "schranka": "zverejnenie", "buffer": "zverejnenie", "skuska": "nastavenie", "nahrad": "davka",
            "ffmpeg": "nastavenie", "kniznice": "nastavenie", "git": "projekt"}
 KEY_LINE = re.compile(r"TikTok|->|dávka|fáza|spárovaných|ručné metriky|schválenie|Katalóg|katalóg záberov|^\s*!|zlyhal|Error|chyba", re.I)
 
@@ -1030,7 +1032,11 @@ def make_server(port: int = PORT):
                 if not re.fullmatch(r"[\w-]+", s or "") or not vid:
                     return self._json({"chyba": "zlé dáta"}, 400)
                 set_approval(cfg, s, vid, body.get("hlas"))
-                self._json({"ok": True})
+                nahrada = ""
+                if body.get("hlas") == 0:  # NIE: hneď vyrob náhradu (iný záber/text), nech nechýba obsah
+                    ok, msg = start_job("nahrad", s)
+                    nahrada = "Vyrábam náhradné video." if ok else "Náhrada sa vyrobí, keď dobehne aktuálna úloha (tlačidlo Doplniť náhrady)."
+                self._json({"ok": True, "nahrada": nahrada})
             elif path == "/api/mobil/hotovo":
                 set_mobile_done(cfg, body.get("kluc", ""), bool(body.get("hotovo")))
                 self._json({"ok": True})
@@ -1298,8 +1304,9 @@ td,th{padding:6px;border-bottom:1px solid var(--line);text-align:left;vertical-a
 
 <section id="videa"><div class="row" style="margin-bottom:10px"><h2 style="margin:0">Videá na schválenie</h2>
 <span class="mut" id="vsum"></span><span style="flex:1"></span>
+<button class="btn" onclick="run('nahrad',{piesen:VS})" title="Za každé video s NIE vyrobí nové (iný záber alebo text). Zamietnutý záber sa už nepoužije.">Doplniť náhrady za NIE</button>
 <button class="big" id="pub" onclick="run('zverejni',{piesen:VS})">Pripraviť schválené na mobil</button></div>
-<p class="mut">Pozri video aj popis. ÁNO = pôjde na mobil, NIE = nikdy sa nezverejní.</p><div class="grid" id="vids"></div></section>
+<p class="mut">Pozri video aj popis. ÁNO = pôjde na mobil, NIE = nikdy sa nezverejní a panel hneď vyrobí náhradné video s iným záberom alebo textom.</p><div class="grid" id="vids"></div></section>
 
 <section id="mobil"><div class="row" style="margin-bottom:10px"><h2 style="margin:0">Na mobil</h2><span style="flex:1"></span>
 <button class="btn" onclick="post('/api/otvor',{co:'mobil'})">Otvoriť zložku</button></div>
@@ -1398,7 +1405,7 @@ async function loadVids(){const j=await get('/api/videa');VS=j.piesen;const v=j.
  $('vids').innerHTML=v.map(x=>`<div class="vid ${x.hlas===1?'y':x.hlas===0?'n':''}">${x.subor?`<video src="${esc(x.subor)}" controls preload="metadata" playsinline></video>`:'<p class="mut">video chýba</p>'}
   <div class="mut">${esc(x.styl)} · ${esc(x.nika)} ${x.naplanovane?' · už v pláne':''}</div><div><b>${esc(x.text)}</b></div><div class="pop">${esc(x.popis)}</div>
   <div class="row"><button class="btn no" onclick="sch('${esc(x.video_id)}',0)">✗ NIE</button><button class="btn yes" onclick="sch('${esc(x.video_id)}',1)">✓ ÁNO</button>${x.hlas!=null?`<button class="btn" onclick="sch('${esc(x.video_id)}',null)">↶</button>`:''}</div></div>`).join('')}
-async function sch(id,h){await post('/api/schval',{piesen:VS,video_id:id,hlas:h});loadVids();refreshBadge()}
+async function sch(id,h){const j=await post('/api/schval',{piesen:VS,video_id:id,hlas:h});loadVids();refreshBadge();if(j.nahrada)poll()}
 async function loadMob(){const j=await get('/api/mobil');
  $('mfold').innerHTML=`Zložka: ${esc(j.zlozka)}`+(j.predvolena?' · <b>Tip:</b> nastav zložku Google Drive/OneDrive v okne „Čo potrebujem od teba“, potom máš videá rovno v mobile.':'');
  if(!j.polozky.length){$('mitems').innerHTML='<div class="card">Nič na zverejnenie. Schváľ videá v karte Videá a klikni „Pripraviť na mobil“.</div>';return}
