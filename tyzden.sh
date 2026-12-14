@@ -9,7 +9,7 @@ if [ "$GIT" = 1 ]; then
 else
   echo "! git nie je nastavený, preskakujem pull/push"
 fi
-python lavide.py tyzden >> tyzden.log 2>&1
+python lavide.py tyzden --bez-zverejnenia >> tyzden.log 2>&1
 RC=$?
 python tools/analyza.py >> tyzden.log 2>&1 || echo "! analýza zlyhala, pozri tyzden.log"
 if [ "$GIT" = 1 ]; then

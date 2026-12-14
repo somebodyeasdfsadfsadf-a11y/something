@@ -1,5 +1,34 @@
 # LaVide – automatické videá k vydaniu
 
+## Ovládací panel (najjednoduchšie, bez terminálu)
+
+**Dvojklik na `gui.bat`** (Mac: `gui.command`, Linux: `./gui.sh`). Otvorí sa prehliadač s panelom. Pri prvom spustení sa všetko samo nainštaluje (pár minút); chýba len Python, ak ho nemáš, `gui.bat` otvorí stránku na stiahnutie (pri inštalácii zaškrtni „Add python.exe to PATH“). Čierne okno nechaj otvorené (môžeš ho minimalizovať), panel vypneš tlačidlom **Vypnúť panel**.
+
+| Karta | Čo tam robíš |
+| --- | --- |
+| **Čo potrebujem od teba** | Všetko, čo systém od teba potrebuje, s krátkym „prečo“: chýbajúci kľúč (pole), nahrávka piesne alebo vlastné videá z mobilu (nahratie), čakajúce hlasy, otázky modelu a projektu v Claude (pole, súbor alebo ÁNO/NIE). Nič nie je naliehavé. FFmpeg a knižnice nainštaluješ tlačidlom **Urobiť**. |
+| **Zábery** | Hlasovanie ÁNO/NIE (ten istý katalóg ako `zabery.py`) pre vlastné, stock aj internetové zábery. **Nájsť nové zábery** nareže tvoje videá a stiahne kandidátov. |
+| **Týždenná dávka** | Jedno tlačidlo **Vyrobiť týždennú dávku**: stiahne čísla, naučí model, vyrobí videá. Stav vidíš vpravo dole. |
+| **Videá** | Náhľad hotových videí a popisov, ÁNO/NIE. **Pripraviť schválené na mobil** skopíruje len schválené do zložky na mobil. NIE sa nikdy nezverejní. |
+| **Na mobil** | Čo a kedy zverejniť, popisy s tlačidlom **Kopírovať**, odškrtnutie „zverejnené“. |
+| **Metriky** | Vlož text skopírovaný z TikTok Studia (alebo 5 čísel) a panel ho rozoberie, alebo nahraj screenshot. **Uložiť a naučiť model**. |
+| **Model** | Stav modelu v pár vetách, katalóg záberov a nastavenia. |
+| **Denník a postup** | Len na kontrolu: čo systém robil a zlepšil, súhrn za 7 dní, zdravie (čo zlyhalo, čo sa opravilo) a zmeny v projekte. |
+
+Ak je priečinok klon z GitHubu, panel pred dávkou stiahne novinky a po nej pošle `strategy/` späť, takže projekt v Claude vidí všetko bez kopírovania.
+
+**Pre projekt v Claude a skripty**
+- `strategy/dotazy.csv`: otázky na používateľa (`id, vytvorene, zdroj, otazka, preco, typ, stav, odpoved, odpovedane`; `typ` = `text`, `subor` alebo `ano_nie`). Zo skriptu `dotazy.pridaj(...)`, z projektu stačí dopísať riadok a pushnúť. Odpovede ostávajú v súbore, nahraté súbory sú v `strategy/odpovede/`.
+- `strategy/dennik.csv` (`cas, typ, udalost, detail, vysledok`) a `strategy/dennik-report.md` (zdravie a súhrn za 7 dní, prepisuje sa pri každom zázname) slúžia na reporty. Zápis: `dennik.zapis("model", "Čo sa zmenilo", "detail")`.
+- Screenshoty metrík: `strategy/metriky-screenshoty/<dátum>_<video_id>_….png`.
+- Schválenie videí: `output/<pieseň>/schvalenie.json`; `lavide.py publish <pieseň> --confirm --len-schvalene` zverejní len ÁNO.
+- `tyzden.bat` (aj naplánovaný) už videá nezverejňuje sám: vyrobí dávku a tá čaká na ÁNO v paneli (`lavide.py tyzden --bez-zverejnenia`).
+
+Nižšie je pôvodný postup cez príkazy, panel volá presne tie isté.
+
+---
+
+
 Jeden príkaz vyrobí 10–15 krátkych videí 9:16 k piesni a pripraví ich do zložky na zverejnenie: video, popis, hashtagy a čas. Ty ich zverejníš z mobilu (cca 1 min na video a platformu). Zadarmo, bez Postizu.
 Všetko beží na tvojom počítači, bez Claude a bez tokenov. Žiadne AI zábery, žiadne boty.
 
