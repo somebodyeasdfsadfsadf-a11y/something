@@ -568,6 +568,16 @@ def same_lyric(a: str, b: str) -> bool:
     return difflib.SequenceMatcher(a=x[:k], b=y[:k]).ratio() >= 0.85
 
 
+def fazy_aktivne(cfg: dict, dim: str) -> set[str] | None:
+    """Aktívne ramená dimenzie zo strategy/fazy.csv (tools/fazy.py). None = súbor chýba, nič sa neobmedzuje."""
+    f = p(cfg, "log_csv").with_name("fazy.csv")
+    if not f.exists():
+        return None
+    with open(f, encoding="utf-8-sig", newline="") as fh:
+        act = {r.get("id", "") for r in csv.DictReader(fh) if r.get("dim") == dim and r.get("stav") == "aktivne"}
+    return act or None
+
+
 def load_captions(cfg: dict, song: str, hook: dict) -> list[dict]:
     """Rows of strategy/captions.csv (song, hook_id, niche, on_screen_text, caption, hashtags) for this hook.
     hook_id may be h1/h2..., the lyric text of the hook, or empty (= every hook of the song)."""
@@ -575,11 +585,14 @@ def load_captions(cfg: dict, song: str, hook: dict) -> list[dict]:
     if not f or not f.exists():
         return []
     meta = song_meta(cfg, song)
+    niky = fazy_aktivne(cfg, "nika")
     out = []
     with open(f, encoding="utf-8-sig") as fh:
         for r in csv.DictReader(fh):
             if norm(r.get("song", "")) not in {norm(song), norm(meta["title"])}:
                 continue
+            if niky is not None and (r.get("niche") or "").strip() and r["niche"].strip() not in niky:
+                continue  # nika ešte nie je v hre (fázy modelu)
             ref = (r.get("lyric_ref") or "").strip()
             lyr = caption_lyric(r)
             if lyr and "{LYRIC}" not in lyr:
@@ -798,6 +811,13 @@ def cmd_render(cfg: dict, song: str, n: int | None = None, typ: str = "test", pr
         sys.exit("Žiadne háčiky na render.")
     n = n or (3 if preview else song_meta(cfg, song).get("videos", cfg.get("render", {}).get("videos_per_song", 15)))
     batch = "P" if preview else next_batch_id(cfg, typ)
+    rc = cfg.get("render", {})
+    sty, mix = fazy_aktivne(cfg, "styl_videa"), fazy_aktivne(cfg, "zaber")  # fázy modelu (tools/fazy.py)
+    if sty and any(s.get("name") in sty for s in rc.get("styles") or []):
+        rc = {**rc, "styles": [s for s in rc["styles"] if s.get("name") in sty]}
+    if mix and any(k in mix for k in rc.get("footage_mix") or {}):
+        rc = {**rc, "footage_mix": {k: w for k, w in rc["footage_mix"].items() if k in mix}}
+    cfg = {**cfg, "render": rc}
     variants = plan_variants(cfg, song, hooks, n, seed=f"{song}-{batch}")
     print(f"=== dávka {batch} ({'NÁHĽAD 540x960' if preview else 'TEST' if typ == 'test' else 'VYDANIE'}) · {song} ===")
     outdir = p(cfg, "output") / song / ("preview" if preview else "")

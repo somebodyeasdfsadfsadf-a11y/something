@@ -10,3 +10,7 @@ Predvolene len CC0 / Public domain. `--allow-by` pridá CC BY; autori sa zapíš
 CC BY-SA/NC/ND sa nikdy nepoužijú. Voliteľne `--contact tvoj@mail` (alebo premenná LAVIDE_CONTACT): Wikimedia žiada kontakt v User-Agent.
 Sťahuje sa po jednom, s pauzou, najprv menšie transkódy (nie originály), rešpektuje Retry-After.
 Internet Archive (`--ia prelinger`) je len doplnok (licencie nahráva používateľ, väčšinou 4:3 480p).
+
+# tools/fazy.py
+Štart modelu na malej množine ramien (háčik, nika, popis, hashtagy, vizuálny preset, zábery) a postupné rozširovanie.
+Beží samo v týždennom behu. Ručne: `python tools/fazy.py stav` (len výpis), `python tools/fazy.py krok`. Popis v `strategy/model-prehlad.md`.

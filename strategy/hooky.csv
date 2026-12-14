@@ -1,8 +1,8 @@
 lyric_ref,piesen,nalada,uryvok_text,cas_od,cas_do,format,vaha,stav
-SP-L1,Špaky,študentská/každodenná,Ale dnes nikomu nepoviem / Že v duši som introvert / Nikomu nepoviem / Že dokážem hodiny sám odsedieť,,,"text na obrazovke: ""POV: si introvert, ale je piatok""",1.0,"pripravené, časy doplní Whisper"
-SP-L2,Špaky,priatelia/noc vonku,"Obhorené špaky, kučeravé vlasy / Dnes večer vyjde mi to asi / Ďalšie shoty lejeme si",,,"záber partie pred/počas večera, kapela hrá úvod",1.0,"pripravené, časy doplní Whisper"
-SP-L3,Špaky,smutná/nostalgická,Mám nárok na vrátenie / No tak mám nárok na vrátenie tejto noci?,,,"ráno po akcii, text: ""dá sa táto noc reklamovať?""",1.0,"pripravené, časy doplní Whisper"
-SP-L4,Špaky,vtipná/zdieľateľná,Ale dnes ti nepoviem / Že tvoj vkus na hudbu mi hnusí sa / Dnes nepoviem / Že si ešte raz zapáliš a udusím sa,,,"text: ""označ kamaráta s najhorším vkusom na hudbu""",0.5,"záloha, časy doplní Whisper"
+SP-L1,Špaky,študentská/každodenná,Ale dnes nikomu nepoviem / Že v duši som introvert / Nikomu nepoviem / Že dokážem hodiny sám odsedieť,,,"text na obrazovke: ""POV: si introvert, ale je piatok""",1.00,"pripravené, časy doplní Whisper"
+SP-L2,Špaky,priatelia/noc vonku,"Obhorené špaky, kučeravé vlasy / Dnes večer vyjde mi to asi / Ďalšie shoty lejeme si",,,"záber partie pred/počas večera, kapela hrá úvod",0,"pripravené, časy doplní Whisper"
+SP-L3,Špaky,smutná/nostalgická,Mám nárok na vrátenie / No tak mám nárok na vrátenie tejto noci?,,,"ráno po akcii, text: ""dá sa táto noc reklamovať?""",1.00,"pripravené, časy doplní Whisper"
+SP-L4,Špaky,vtipná/zdieľateľná,Ale dnes ti nepoviem / Že tvoj vkus na hudbu mi hnusí sa / Dnes nepoviem / Že si ešte raz zapáliš a udusím sa,,,"text: ""označ kamaráta s najhorším vkusom na hudbu""",0,"záloha, časy doplní Whisper"
 MK-L1,Makety,,,,,,0,bez textu – navrhujem nahradiť IN-L1
 MK-L2,Makety,,,,,,0,bez textu – navrhujem nahradiť IN-L2
 ST-L1,Stavy,vtipná/meta,Chalani / Akože tú novú pieseň že nikto nebude podľa mňa počúvať / Je tam veľa textu / Je to moc rýchle,,,"člen kapely to povie do kamery (alebo hovorené intro), strih na refrén; text: ""kapela o vlastnej piesni""",1.0,"pripravené, časy doplní Whisper"
@@ -10,8 +10,8 @@ ST-L2,Stavy,študentská/FOMO,"Nemám potuchy, že sa o mne / Volá zo stola, pr
 IN-L1,Inhalujem,vzťahy/ghosting,"Neodpísala si mi týždeň na správy / Nevedel som, či vôbec prídeš",,,"text: ""keď ti neodpíše týždeň a potom príde na akciu""",1.0,"pripravené, časy doplní Whisper"
 IN-L2,Inhalujem,refrén/energia,"Hej, stoj, len sa nadýchnem / Veď celý večer kvôli tebe tabak inhalujem",,,"kapela hrá refrén, strih na tváre",1.0,"pripravené, časy doplní Whisper"
 PR-L1,Projekcie,spoločenská/internet,"Tak čo, ktorá z tých piluliek to bude / Ale nepríde ti podlé / Že sú obe modré",,,"text: ""keď odklikávaš cookies už automaticky""",0.5,"záloha, časy doplní Whisper"
-SP-L5,Špaky,nostalgická/situationship,"Nepýtaš sa, čo ostane v nás / Keď nám skončí tento náramný čas?",,,z captions.csv,1.0,"pripravené, časy doplní Whisper"
-SP-L6,Špaky,piatok,Veď rád milujem všetkých / A piatky zvlášť,,,z captions.csv,1.0,"pripravené, časy doplní Whisper"
+SP-L5,Špaky,nostalgická/situationship,"Nepýtaš sa, čo ostane v nás / Keď nám skončí tento náramný čas?",,,z captions.csv,1.00,"pripravené, časy doplní Whisper"
+SP-L6,Špaky,piatok,Veď rád milujem všetkých / A piatky zvlášť,,,z captions.csv,0,"pripravené, časy doplní Whisper"
 ST-L3,Stavy,introvert/maska,Veď na všetkých to celé iba hrám,,,z captions.csv,1.0,"pripravené, časy doplní Whisper"
 ST-L4,Stavy,zlý deň,Tieto stavy medzi nami / Skryté za oknami,,,z captions.csv,1.0,"pripravené, časy doplní Whisper"
 IN-L3,Inhalujem,discovery,"Vieš, že som ochotný prispôsobiť sa tvojim návykom / Len nech nám to vyjde",,,z captions.csv,1.0,"pripravené, časy doplní Whisper"
