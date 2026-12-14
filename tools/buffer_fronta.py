@@ -31,7 +31,8 @@ def buffer_cfg(cfg: dict) -> dict:
     return {"enabled": bool(b.get("enabled", False)),
             "platforms": [pl for pl in (b.get("platforms") or list(pub.PLATFORMS)) if pl in pub.PLATFORMS],
             "limit": int(b.get("limit_na_kanal", pub.BF_LIMIT)),
-            "ucty": list(b.get("ucty") or [])}
+            "ucty": list(b.get("ucty") or []),
+            "krizovy": float(b.get("krizovy_podiel") or 0.0)}
 
 
 def api_key() -> str:
@@ -49,7 +50,8 @@ def run(cfg: dict, rq, log=print) -> dict:
     tz = ZoneInfo((cfg.get("schedule") or {}).get("timezone", "Europe/Bratislava"))
     rows = lavide.read_log(cfg)
     meta = {r["video_id"]: {"nika": r.get("nika", ""), "styl": r.get("styl", "")} for r in rows if r.get("video_id")}
-    res = pub.bf_fill(rq, key, folder, bc["platforms"], tz, bc["limit"], log=log, accounts=bc["ucty"], meta=meta)
+    res = pub.bf_fill(rq, key, folder, bc["platforms"], tz, bc["limit"], log=log, accounts=bc["ucty"], meta=meta,
+                       krizovy=bc["krizovy"])
     skip = pub.bf_done_keys(folder)
     pub.write_plan(folder / "PLAN.md", rows, skip=skip)
     pub.write_plan(lavide.p(cfg, "log_csv").with_name("na-zverejnenie.md"), rows, skip=skip)

@@ -16,6 +16,7 @@ if "%GIT%"=="1" (
 python lavide.py tyzden --bez-zverejnenia >> tyzden.log 2>&1
 set RC=%errorlevel%
 python tools\analyza.py >> tyzden.log 2>&1
+python tools\odkazy.py >> tyzden.log 2>&1
 if "%GIT%"=="1" (
   git add strategy/ >> tyzden.log 2>&1
   git diff --cached --quiet

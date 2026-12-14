@@ -9,6 +9,7 @@ Všetko sa robí klikaním:
   Na mobil               čo a kedy zverejniť, popisy na kopírovanie
   Metriky                čísla z TikTok Studia (vložiť text alebo vpísať) a screenshoty
   Model                  stav modelu v pár vetách
+  Audit                  týždenný audit projektu, návrhy na jedno kliknutie (Použiť / Zamietnuť), cieľ na 6 mesiacov
 Pod kapotou volá tie isté príkazy ako terminál (lavide.py, zabery.py, tools/analyza.py), nič nové nevymýšľa.
 """
 from __future__ import annotations
@@ -32,6 +33,7 @@ ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tools"))
 
+import audit  # noqa: E402
 import dennik  # noqa: E402
 import dotazy  # noqa: E402
 
@@ -730,11 +732,49 @@ def computed_asks(cfg: dict) -> list[dict]:
         elif s["stav"] == "podozrenie":
             asks.append({"id": f"_dosah_{a}", "otazka": f"TikTok účet {a}: podozrivo nízky dosah ({s['podozrive_5']} z posledných 5)",
                          "preco": rada.get("podozrenie", ""), "typ": "karta", "karta": "model", "nepovinne": True})
+    asks += audit_asks(cfg)
     if empty:
         asks.append({"id": "_metriky", "otazka": f"Doplň čísla pre {len(empty)} zverejnených videí (TikTok Studio)",
                      "preco": "Model sa učí len z čísel. Stačí vložiť text zo štatistík alebo screenshot.",
                      "typ": "karta", "karta": "metriky"})
     return asks
+
+
+def audit_asks(cfg: dict, today: dt.date | None = None) -> list[dict]:
+    """Úlohy z auditu, ktoré vie urobiť len kapela: smart link, bio účtov, kliky, pitch singla."""
+    import odkazy
+    today = today or dt.date.today()
+    out = []
+    links = odkazy.odkazy(cfg)
+    multi = len(odkazy.ucty(cfg)) > 1
+    if not odkazy.smart_link(cfg):
+        out.append({"id": "_smartlink", "otazka": "Vlož smart link na Spotify (pieseň alebo profil LaVide)",
+                    "preco": "Bez neho nevieme, či TikTok privádza ľudí na Spotify. Použi službu, ktorá ukazuje kliky podľa zdroja "
+                             "(napr. Feature.fm alebo Linkfire). Panel z neho urobí odkaz pre každý účet do bio.",
+                    "typ": "text"})
+    elif not (cfg.get("odkazy") or {}).get("bio_hotovo"):
+        zoznam = "  ".join(f"{u}: {l}" for u, l in links.items())
+        out.append({"id": "_bio", "otazka": "Daj do bio každého TikTok účtu jeho odkaz" + (" a každému iné bio" if multi else ""),
+                    "preco": ("Každý účet má vlastný odkaz, aby bolo vidno, ktorý privádza ľudí na Spotify. " +
+                              ("Rôzne bio a zameranie chráni pred pravidlom TikToku proti sieťam podobných účtov. " if multi else "") +
+                              "Odkazy: " + zoznam + ". Hotovo?"), "typ": "ano_nie"})
+    elif odkazy.treba_kliky(cfg, today):
+        out.append({"id": "_kliky", "otazka": "Koľko klikov mal smart link minulý týždeň (podľa účtu)?",
+                    "preco": "Číslo nájdeš v štatistikách smart linku pri zdroji (utm_campaign). Napíš napr. „" +
+                             ", ".join(f"{u} 12" for u in odkazy.ucty(cfg)) + "“. Z toho model ráta kliky na 1 000 zhliadnutí.",
+                    "typ": "text", "nepovinne": True})
+    rel = str(cfg.get("dalsie_vydanie") or "")
+    try:
+        d = dt.date.fromisoformat(rel)
+    except ValueError:
+        d = None
+    if d and str(cfg.get("pitch_poslany") or "") != rel and d - dt.timedelta(days=28) <= today <= d - dt.timedelta(days=1):
+        do = d - dt.timedelta(days=7)
+        out.append({"id": "_pitch", "otazka": f"Pošli pitch singla ({cfg.get('dalsie_vydanie_nazov') or 'nový singel'}) v Spotify for Artists "
+                                              f"najneskôr {do.day}. {do.month}.",
+                    "preco": f"Vydanie je {d.day}. {d.month}. {d.year}. Pitch aspoň 7 dní vopred je jediná cesta do Release Radar "
+                             "followerov a do redakčných playlistov. Poslal si ho?", "typ": "ano_nie"})
+    return out
 
 
 def all_asks(cfg: dict) -> list[dict]:
@@ -993,6 +1033,8 @@ def make_server(port: int = PORT):
                     self._json(diary())
                 elif u.path == "/api/dotazy":
                     self._json({"dotazy": all_asks(cfg)})
+                elif u.path == "/api/audit":
+                    self._json(audit.stav() | {"ciel": ciel_stav()})
                 elif u.path == "/subor":
                     f = Path(q.get("p", ""))
                     roots = [ROOT / "output", publish_folder(cfg)]
@@ -1100,6 +1142,20 @@ def make_server(port: int = PORT):
                     return self._json({"ok": False, "sprava": "Najprv vlož kľúč Buffer API (okno „Čo potrebujem od teba“)."})
                 ok, msg = start_job("buffer")
                 self._json({"ok": ok, "sprava": msg})
+            elif path == "/api/audit":
+                try:
+                    r = audit.rozhodni(str(body.get("id", "")), bool(body.get("prijat")))
+                except KeyError:
+                    return self._json({"chyba": "návrh sa nenašiel"}, 404)
+                except ValueError as e:
+                    return self._json({"chyba": str(e)}, 400)
+                dennik.zapis("projekt", f"Audit: {'použité' if r['stav'] == 'prijate' else 'zamietnuté'}", r["nazov"], "info")
+                if git_ready() and not JOB["bezi"]:
+                    start_job("git")  # rozhodnutie hneď na GitHub, nech ho Claude vidí
+                self._json({"ok": True, "stav": r["stav"]})
+            elif path == "/api/audit/videne":
+                audit.videl(re.sub(r"[^\d-]", "", str(body.get("datum", "")))[:10])
+                self._json({"ok": True})
             elif path == "/api/vypni":
                 self._json({"ok": True})
                 threading.Thread(target=self.server.shutdown, daemon=True).start()
@@ -1122,6 +1178,28 @@ def make_server(port: int = PORT):
             elif id_ == "_buffer":
                 set_env("BUFFER_API_KEY", odp)
                 os.environ["BUFFER_API_KEY"] = odp
+            elif id_ == "_smartlink":
+                if not re.match(r"https?://", odp):
+                    return self._json({"chyba": "vlož celý odkaz (začína https://)"}, 400)
+                CONFIG.write_text(audit.nastav_kluc(CONFIG.read_text(encoding="utf-8"), "smart_link", odp), encoding="utf-8")
+            elif id_ == "_bio":
+                if odp == "ÁNO":
+                    txt = CONFIG.read_text(encoding="utf-8")
+                    if "bio_hotovo:" not in txt:
+                        txt = txt.replace("  smart_link:", "  bio_hotovo: false\n  smart_link:", 1)
+                    CONFIG.write_text(audit.nastav_kluc(txt, "bio_hotovo", "true"), encoding="utf-8")
+            elif id_ == "_kliky":
+                import odkazy
+                k = odkazy.rozober(odp, odkazy.ucty(cfg))
+                if not k:
+                    return self._json({"chyba": "nenašiel som čísla, napíš napr. " + ", ".join(f"{u} 12" for u in odkazy.ucty(cfg))}, 400)
+                odkazy.zapis(k)
+            elif id_ == "_pitch":
+                if odp == "ÁNO":
+                    txt = CONFIG.read_text(encoding="utf-8")
+                    if "pitch_poslany:" not in txt:
+                        txt = txt.replace("dalsie_vydanie_nazov:", 'pitch_poslany: ""\ndalsie_vydanie_nazov:', 1)
+                    CONFIG.write_text(audit.nastav_kluc(txt, "pitch_poslany", str(cfg.get("dalsie_vydanie") or "")), encoding="utf-8")
             elif body.get("zrus"):
                 dotazy.zrus(id_)
             elif not dotazy.odpovedz(id_, odp):
@@ -1129,7 +1207,9 @@ def make_server(port: int = PORT):
             if id_.startswith("_"):
                 dennik.zapis("nastavenie", {"_pexels": "Kľúč Pexels uložený", "_pixabay": "Kľúč Pixabay uložený", "_buffer": "Kľúč Buffer uložený",
                                             "_zlozka": "Zložka na mobil nastavená", "_folder": "Zložka na mobil nastavená",
-                                            "_tyzdenna": f"Pieseň na týždennú dávku: {odp}"}.get(id_, id_), "", "info")
+                                            "_tyzdenna": f"Pieseň na týždennú dávku: {odp}", "_smartlink": "Smart link uložený",
+                                            "_bio": f"Bio účtov: {odp}", "_kliky": "Kliky zo smart linku zapísané",
+                                            "_pitch": f"Pitch singla: {odp}"}.get(id_, id_), "", "info")
             else:
                 dennik.zapis("projekt", f"Odpoveď na otázku {id_}", "nechcem odpovedať" if body.get("zrus") else odp[:200], "info")
             self._json({"ok": True})
@@ -1194,6 +1274,33 @@ def make_server(port: int = PORT):
     return Server(("127.0.0.1", port), H)
 
 
+def ciel_stav() -> list[dict]:
+    """strategy/ciel.csv + aktuálna hodnota z master_denne.csv (posledný deň), ak má metrika stĺpec."""
+    rows = read_csv(S / "ciel.csv")
+    last = {}
+    md = S / "data" / "master_denne.csv"
+    if md.exists():
+        with open(md, encoding="utf-8-sig", newline="") as fh:
+            for last in csv.DictReader(fh):
+                pass
+    for r in rows:
+        r["teraz"] = last.get(r.get("stlpec") or "", "") if r.get("stlpec") else ""
+        r["k_datumu"] = last.get("datum", "") if r["teraz"] else ""
+    return rows
+
+
+def git_auto(every_h: float = 3) -> None:
+    """Kým panel beží, každé 3 h stiahne novinky z projektu (audit, návrhy, opravy) a pošle odpovede."""
+    time.sleep(60)
+    while True:
+        try:
+            if git_ready() and not JOB["bezi"]:
+                start_job("git")
+        except Exception:  # noqa: BLE001
+            pass
+        time.sleep(every_h * 3600)
+
+
 def buffer_auto(every_h: float = 6) -> None:
     """Kým panel beží, dopĺňa frontu Buffera pri štarte a potom každých 6 h (Free drží len 10 na kanál)."""
     time.sleep(20)
@@ -1223,6 +1330,7 @@ def main() -> None:
         webbrowser.open(url)
         return
     threading.Thread(target=buffer_auto, daemon=True).start()
+    threading.Thread(target=git_auto, daemon=True).start()
     print(f"LaVide ovládací panel beží na {url}")
     print("Toto okno nechaj otvorené (môžeš ho minimalizovať). Zavrieš ho tlačidlom Vypnúť v paneli.")
     if "--bez-prehliadaca" not in sys.argv:
@@ -1263,7 +1371,7 @@ td,th{padding:6px;border-bottom:1px solid var(--line);text-align:left;vertical-a
 <button data-t="dotazy">Čo potrebujem od teba<span id="nd" class="badge" hidden></span></button>
 <button data-t="zabery">Zábery</button><button data-t="tyzden">Týždenná dávka</button>
 <button data-t="videa">Videá</button><button data-t="mobil">Na mobil</button><button data-t="buffer">Buffer</button>
-<button data-t="metriky">Metriky</button><button data-t="model">Model</button><button data-t="dennik">Denník a postup</button>
+<button data-t="metriky">Metriky</button><button data-t="model">Model</button><button data-t="audit">Audit<span id="na" class="badge" hidden></span></button><button data-t="dennik">Denník a postup</button>
 <span style="flex:1"></span><button class="btn" id="off">Vypnúť panel</button></nav>
 <main>
 <section id="nastavenie"><h2>Prvé nastavenie</h2>
@@ -1352,6 +1460,13 @@ Ak je TikTok pripojený (Model → Nastavenia), čísla sa stiahnu samy a nemus�
 <div class="row" style="margin-top:8px"><input type="text" id="pix" placeholder="kľúč Pixabay (nepovinné)"><button class="btn" onclick="setPix()">Uložiť</button></div>
 <div class="row" style="margin-top:8px"><b>TikTok metriky automaticky</b> <span class="mut">(návod v README: Metriky → TikTok automaticky)</span></div>
 <div class="row"><input type="text" id="ttk" placeholder="Client key"><input type="password" id="tts" placeholder="Client secret"><label class="mut"><input type="checkbox" id="ttu"> aj posielanie videí do TikTok schránky</label><button class="btn" onclick="setTT()">Pripojiť TikTok</button></div></div></section>
+<section id="audit"><h2>Audit projektu</h2>
+<p class="mut">Raz týždenne (pondelok) Claude prejde celý projekt. Návrhy potvrdíš jedným klikom: Použiť zmenu hneď zapne, Zamietnuť ju zahodí. Úlohy, ktoré vieš urobiť len ty, sú v okne „Čo potrebujem od teba“.</p>
+<div class="card"><b>Cieľ na 6 mesiacov</b><table><tbody id="aciel"></tbody></table></div>
+<div id="anav"></div>
+<div class="card"><div class="row"><b id="adat">Najnovší audit</b><span style="flex:1"></span><button class="btn" onclick="run('git')">Stiahnuť novinky</button></div><div id="atext" class="pop" style="max-height:none;font-size:14px"></div></div>
+<details class="card"><summary><b>Rozhodnuté návrhy</b></summary><table><tbody id="aold"></tbody></table></details>
+<details class="card"><summary><b>Staršie audity</b></summary><div id="ahist"></div></details></section>
 <section id="dennik"><h2>Denník a postup</h2><p class="mut">Len na kontrolu. Čo systém robil a zlepšil, nič od teba nečaká.</p>
 <div class="card"><b>Zdravie</b><div id="dzdr"></div></div>
 <div class="card"><b>Posledných 7 dní</b><div id="dsum"></div></div>
@@ -1372,7 +1487,7 @@ document.querySelectorAll('nav button[data-t]').forEach(b=>b.onclick=()=>tab(b.d
 function tab(t){curTab=t;document.querySelectorAll('nav button[data-t]').forEach(b=>b.classList.toggle('on',b.dataset.t===t));
  document.querySelectorAll('section').forEach(s=>s.classList.toggle('on',s.id===t));
  if(t==='zabery'){if($('zf').src.endsWith('blank'))$('zf').src='/zabery';else{const w=$('zf').contentWindow;const d=w&&w.document.getElementById('done');if(d&&d.style.display==='block'&&w.load)w.load()}}if(t==='zabery')$('zf').contentWindow.focus();
- ({nastavenie:loadSet,dotazy:loadAsks,videa:loadVids,mobil:loadMob,buffer:loadBuf,metriky:loadMet,model:loadOv,tyzden:loadOv,dennik:loadDen})[t]?.()}
+ ({nastavenie:loadSet,dotazy:loadAsks,videa:loadVids,mobil:loadMob,buffer:loadBuf,metriky:loadMet,model:loadOv,tyzden:loadOv,dennik:loadDen,audit:loadAud})[t]?.()}
 $('off').onclick=async()=>{if(!confirm('Vypnúť panel?'))return;await post('/api/vypni');document.body.innerHTML='<p style="padding:40px">Panel je vypnutý. Znova ho spustíš dvojklikom na gui.bat.</p>'};
 async function run(a,extra){const j=await post('/api/spusti',Object.assign({akcia:a},extra||{}));if(!j.ok)alert(j.sprava);poll()}
 async function poll(){const j=await get('/api/uloha');if(!j.id)return;$('job').style.display='block';$('jn').textContent=j.nazov+(j.bezi?' …':'');
@@ -1468,12 +1583,23 @@ async function shots(){const files=[...$('mshot').files];const r=MROWS[+$('mrow'
 async function saveM(){const rows=MROWS.map(r=>({platforma:r.platforma,video_id:r.video_id}));
  document.querySelectorAll('#mtab input').forEach(e=>rows[+e.dataset.i][e.dataset.k]=e.value);
  const j=await post('/api/metriky',{riadky:rows,spracuj:true});$('msaved').textContent=j.spustene?'Uložené, model sa učí (vpravo dole).':'Uložené. Model sa naučí, keď dobehne aktuálna úloha.';poll()}
+async function audBadge(){const j=await get('/api/audit');const b=$('na');b.hidden=!j.odznak;b.textContent=j.odznak;return j}
+async function loadAud(){const j=await audBadge();
+ $('aciel').innerHTML='<tr><th>metrika</th><th>teraz</th><th>cieľ</th><th>do</th><th></th></tr>'+j.ciel.map(c=>`<tr><td>${esc(c.metrika)}</td><td>${esc(c.teraz||'–')}</td><td><b>${esc(c.ciel)}</b></td><td>${esc(c.termin)}</td><td class="mut">${esc(c.poznamka)}</td></tr>`).join('');
+ const nv=j.navrhy.filter(n=>n.stav==='navrh');
+ $('anav').innerHTML=nv.length?nv.map(n=>`<div class="card ask"><b>${esc(n.nazov)}</b><p>${esc(n.preco)}</p><p class="mut">Čo sa stane: ${esc(n.dosledok)}</p>
+  <div class="row"><button class="btn yes" onclick="audR('${esc(n.id)}',true)">Použiť zmenu</button><button class="btn no" onclick="audR('${esc(n.id)}',false)">Zamietnuť</button></div></div>`).join(''):'<div class="card">Žiadne nové návrhy. 🙂</div>';
+ $('aold').innerHTML=j.navrhy.filter(n=>n.stav!=='navrh').reverse().map(n=>`<tr><td>${n.stav==='prijate'?'✅':'✖️'}</td><td>${esc(n.nazov)}</td><td class="mut">${esc(n.vybavene.replace('T',' '))}</td></tr>`).join('')||'<tr><td class="mut">Zatiaľ nič.</td></tr>';
+ const a=j.audity[0];$('adat').textContent=a?'Audit '+a.datum:'Zatiaľ žiadny audit';$('atext').textContent=a?a.text:'';
+ $('ahist').innerHTML=j.audity.slice(1).map(x=>`<details><summary>${esc(x.datum)}</summary><div class="pop" style="max-height:none">${esc(x.text)}</div></details>`).join('')||'<p class="mut">Zatiaľ žiadne.</p>';
+ if(a&&j.novy_audit){await post('/api/audit/videne',{datum:a.datum});audBadge()}}
+async function audR(id,ok){const j=await post('/api/audit',{id:id,prijat:ok});if(j.chyba)alert(j.chyba);loadAud();poll()}
 async function loadDen(){const j=await get('/api/dennik');const ic={ok:'✅',pozor:'⚠️',chyba:'❌',info:'·'};
  $('dzdr').innerHTML=j.zdravie.map(z=>`<p>${ic[z.stav]} ${esc(z.text)}</p>`).join('');$('dsum').innerHTML=j.suhrn.map(x=>`<p>${esc(x)}</p>`).join('');
  const f=$('dfil').value;const rows=j.zaznamy.filter(r=>!f||(f==='chyba'?r.vysledok==='chyba':r.typ===f));
  $('dtab').innerHTML=rows.map(r=>`<tr><td style="white-space:nowrap">${esc(r.cas.replace('T',' '))}</td><td>${ic[r.vysledok]||''}</td><td><b>${esc(r.udalost)}</b><div class="mut">${esc(r.detail)}</div></td></tr>`).join('')||'<tr><td class="mut">Zatiaľ prázdne.</td></tr>';
  $('dgit').innerHTML=j.zmeny.map(c=>`<tr><td style="white-space:nowrap">${esc(c.cas)}</td><td>${esc(c.text)}</td></tr>`).join('')||'<tr><td class="mut">Synchronizácia s projektom nie je zapnutá.</td></tr>'}
-get('/api/nastavenie').then(j=>tab(j.zostava.length?'nastavenie':'dotazy'));loadOv();poll();
+get('/api/nastavenie').then(j=>tab(j.zostava.length?'nastavenie':'dotazy'));loadOv();poll();audBadge();setInterval(audBadge,600000);
 const zije=()=>fetch('/api/zije').catch(()=>{});zije();setInterval(zije,4000);
 addEventListener('pagehide',()=>navigator.sendBeacon('/api/zatvorene'));addEventListener('pageshow',zije);
 </script></html>"""

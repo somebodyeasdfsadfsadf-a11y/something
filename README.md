@@ -256,3 +256,11 @@ Týždenný beh pridá do `strategy/metriky-rucne.csv` riadok pre každé TikTok
 - **Instagram automaticky cez API (zadarmo):** oficiálne API vie zverejniť Reel z vlastného profesionálneho účtu bez App Review, ale video musí byť na verejnej HTTPS adrese (Meta si ho stiahne). Vyžadovalo by to verejné úložisko videí. Úspora je ~1 min na video, preto to zatiaľ nie je zapnuté; dá sa doplniť, ak bude ručné zverejňovanie zdržovať.
 - **TikTok priame zverejnenie (Direct Post)**: verejné príspevky vyžadujú audit (web, zásady ochrany súkromia, demo video) a Sandbox ich nepovoľuje; súkromné len pri súkromnom účte. Neoplatí sa. Metriky (Display API) a koncepty do schránky (Upload) idú aj v Sandboxe, pozri vyššie.
 - **Postiz** (cloud je platený; self-host je zadarmo, ale potrebuje server a tie isté vlastné aplikácie s auditom): kód ostáva, zapneš ho `publish.mode: postiz` a `POSTIZ_API_KEY`.
+
+## Audit (karta v paneli)
+
+Raz týždenne (pondelok) Claude v projekte prejde celý projekt a zapíše `strategy/audit/<dátum>.md` a návrhy do `strategy/audit-navrhy.csv`. Panel ich každé 3 hodiny stiahne z GitHubu (aj tlačidlom **Stiahnuť novinky**) a pri novom audite ukáže odznak na karte **Audit**. Každý návrh má zdôvodnenie, čo sa stane, a tlačidlá **Použiť zmenu** (napr. prepne hodnotu v `config.yaml`) a **Zamietnuť**. Rozhodnutie sa hneď pošle na GitHub. Úlohy, ktoré vie urobiť len kapela (smart link, bio účtov, pitch singla, kliky), sú v okne **Čo potrebujem od teba**. Karta ukazuje aj cieľ na 6 mesiacov (`strategy/ciel.csv`) s aktuálnym stavom zo Spotify dát.
+
+- **Rozdelenie medzi účty:** `publish.buffer.krizovy_podiel` (0 až 1) pošle daný podiel videí každej niky na iný TikTok účet, aby sa dal oddeliť efekt niky od efektu účtu.
+- **TikTok -> Spotify:** `odkazy.smart_link` + `tools/odkazy.py`: odkaz pre každý účet (utm_campaign = názov účtu), týždenné kliky do `strategy/kliky.csv`, prehľad `strategy/odkazy-prehlad.md` (kliky na 1 000 zhliadnutí). Spúšťa ho týždenný beh.
+- **Pitch:** `dalsie_vydanie` v `config.yaml`; panel 4 týždne pred vydaním pripomenie pitch (najneskôr 7 dní vopred).

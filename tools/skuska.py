@@ -104,7 +104,7 @@ def main() -> int:
             meta = {r["video_id"]: {"nika": r.get("nika", ""), "styl": r.get("styl", "")} for r in rows if r.get("video_id")}
             tz = ZoneInfo((cfg.get("schedule") or {}).get("timezone", "Europe/Bratislava"))
             res = pub.bf_fill(requests, env["BUFFER_API_KEY"], folder, bc["platforms"], tz, bc["limit"],
-                              accounts=bc["ucty"], meta=meta, dry=True)
+                              accounts=bc["ucty"], meta=meta, dry=True, krizovy=bc["krizovy"])
             print(f"  i naplánovalo by sa: {sum(res['odoslane'].values())} príspevkov "
                   f"({', '.join(f'{k} {v}' for k, v in res['odoslane'].items())})")
 
