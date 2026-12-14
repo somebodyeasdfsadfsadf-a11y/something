@@ -33,13 +33,13 @@ ZAMOK_MAX_H = 8  # starší zámok = spadnutý beh, ignoruje sa
 ULOHY: dict[str, dict] = {
     "buffer": {"nazov": "Doplnenie Buffera", "kedy": "denne 6:00, 12:00, 16:00, 22:00",
                "casy": ["06:00", "12:00", "16:00", "22:00"], "interval_h": 6,
-               "popis": "Schválené videá pripraví na zverejnenie a doplní frontu Buffera (Free drží 10 na účet)."},
+               "popis": "Zruší videá s NIE, zaradí videá, ktoré prešli oknom na veto (alebo majú ÁNO), a doplní frontu Buffera (Free drží 10 na účet). Účet s potlačeným dosahom dostane pauzu."},
     "metriky": {"nazov": "Metriky", "kedy": "denne 5:30", "casy": ["05:30"], "interval_h": 24,
                 "popis": "Stiahne čísla z Bufferu, prepočíta váhy a štatistiku."},
     "model": {"nazov": "Týždenný model", "kedy": "nedeľa 8:00", "den": "Sunday", "casy": ["08:00"], "interval_h": 168,
               "popis": "Krok modelu (fázy, bandit, dosah) a report."},
     "tyzden": {"nazov": "Týždenná dávka", "kedy": "nedeľa 9:00", "den": "Sunday", "casy": ["09:00"], "interval_h": 168,
-               "popis": "Vyrobí dávku na ďalší týždeň. Čaká na tvoje ÁNO v karte Videá, nič nezverejní sama."},
+               "popis": "Vyrobí dávku na ďalší týždeň. Máš okno na NIE v karte Videá, potom ide von samo (alebo podľa režimu čaká na ÁNO)."},
 }
 DOBEHNI = "dobehni"
 
@@ -151,7 +151,8 @@ def kroky(uloha: str, gui) -> tuple[str, list[tuple]]:
     nazov = "Automatika: " + ULOHY[uloha]["nazov"]
     if uloha == "buffer":
         steps = []
-        if ws:  # schválené videá do zložky na zverejnenie; keď nič nové nie je, nevadí
+        if ws:  # najprv zruš zamietnuté (NIE), potom do zložky na zverejnenie to, čo prešlo oknom na veto
+            steps.append(("Ruším zamietnuté videá v pláne a v Bufferi", [sys.executable, "lavide.py", "zrus", ws], True))
             steps += [(l, c, True) for l, c, _ in gui.job_steps("zverejni", ws)[1]]
         return nazov, steps + gui.job_steps("buffer")[1]
     if uloha == "tyzden":
@@ -300,7 +301,13 @@ def prehlad() -> dict:
         ulohy.append({"id": k, "nazov": u["nazov"], "kedy": u["kedy"], "popis": u["popis"],
                       "zapnuta": bool((pl.get(k) or {}).get("zapnuta")), "dalsi": (pl.get(k) or {}).get("dalsi", ""),
                       "posledny": s.get("posledny", ""), "vysledok": s.get("vysledok", ""), "sprava": s.get("sprava", "")})
+    try:
+        import yaml
+        pc = (yaml.safe_load((ROOT / "config.yaml").read_text(encoding="utf-8")) or {}).get("publish") or {}
+    except Exception:  # noqa: BLE001
+        pc = {}
     return {"windows": sys.platform.startswith("win"), "ulohy": ulohy, "bezi": zamok_drzi(),
+            "rezim": "ano" if str(pc.get("schvalovanie") or "auto").lower() == "ano" else "auto",
             "chyby": sum(1 for u in ulohy if u["vysledok"] == "chyba")}
 
 

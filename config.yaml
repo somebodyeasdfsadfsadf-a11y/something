@@ -117,6 +117,8 @@ publish:
   mode: manual
   folder: output/na-publikovanie   # daj sem synchronizovaný priečinok (Google Drive, OneDrive), nech ho máš v mobile
   platforms: [tiktok]   # 2026-12-14: zatiaľ len TikTok (3 účty cez Buffer); neskôr pridaj instagram, youtube
+  schvalovanie: auto   # auto = predvolene schválené: video bez hlasu ide von po okne na veto, NIE ho zastaví; ano = len s ÁNO
+  veto_okno_h: 20      # koľko hodín po výrobe môžeš dať NIE, kým automatika zaradí video do Buffera
   youtube_channel_id: "DOPLN_UC..."   # YouTube Studio -> Nastavenia -> Kanál -> Rozšírené (ID začína UC)
   instagram_api_version: v23.0
   # Buffer (zadarmo): videá zo zložky sa naplánujú v Bufferi a zverejnia sa samé, verejne, bez mobilu.

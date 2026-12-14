@@ -356,6 +356,7 @@ def videos_for_review(cfg: dict, song: str) -> list[dict]:
         cap = lambda v, i: (v.get("caption_row") or {}).get("caption", "")  # noqa: E731
     ap = read_approval(cfg, song)["hlasy"]
     done = published_ids()
+    rezim, okno = schvalovanie(cfg)
     out = []
     for i, v in enumerate(latest_variants(cfg, song)):
         f = Path(v.get("file", ""))
@@ -366,8 +367,15 @@ def videos_for_review(cfg: dict, song: str) -> list[dict]:
         out.append({"video_id": v["video_id"], "batch": v.get("batch", ""), "subor": rel_url(f) if f.exists() else "",
                     "text": v.get("overlay", ""), "popis": text, "styl": (v.get("style") or {}).get("name", ""),
                     "nika": (v.get("caption_row") or {}).get("niche", ""), "hlas": ap.get(v["video_id"]),
-                    "naplanovane": v["video_id"] in done})
+                    "naplanovane": v["video_id"] in done,
+                    "ide_od": (dt.datetime.fromtimestamp(f.stat().st_mtime) + dt.timedelta(hours=okno)).isoformat(timespec="minutes")
+                    if rezim == "auto" and f.exists() else ""})
     return out
+
+
+def schvalovanie(cfg: dict) -> tuple[str, float]:
+    pc = cfg.get("publish") or {}
+    return ("ano" if str(pc.get("schvalovanie") or "auto").lower() == "ano" else "auto"), float(pc.get("veto_okno_h", 20))
 
 
 def rel_url(f: Path) -> str:
@@ -848,6 +856,9 @@ def job_steps(akcia: str, piesen: str = "") -> tuple[str, list[tuple]]:
             raise ValueError("neznáme video")
         return "Do TikTok schránky", [("Posielam koncept do TikTok schránky",
                                        py("tools/tiktok_schranka.py", str(publish_folder(cfg) / piesen)), False)]
+    if akcia == "zamietni":  # NIE: stiahni z plánu a Buffera (ak ešte nevyšlo), potom vyrob náhradu
+        return "Náhrada za NIE", [("Ruším zamietnuté video v pláne a v Bufferi", py("lavide.py", "zrus", piesen), False),
+                                  ("Vyrábam náhradné video za zamietnuté", py("lavide.py", "nahrad", piesen), False)]
     if akcia == "nahrad":
         return "Náhrada za NIE", [("Vyrábam náhradné video za zamietnuté", py("lavide.py", "nahrad", piesen), False)]
     if akcia == "skuska":
@@ -1041,7 +1052,8 @@ def make_server(port: int = PORT):
                     self._json({k: (v[-200:] if k == "riadky" else v) for k, v in JOB.items()})
                 elif u.path == "/api/videa":
                     s = q.get("piesen") or cfg.get("weekly_song") or ""
-                    self._json({"piesen": s, "videa": videos_for_review(cfg, s)})
+                    rz, ok_h = schvalovanie(cfg)
+                    self._json({"piesen": s, "videa": videos_for_review(cfg, s), "rezim": rz, "okno_h": ok_h})
                 elif u.path == "/api/nastavenie":
                     self._json(setup_status(cfg))
                 elif u.path == "/api/mobil":
@@ -1107,8 +1119,8 @@ def make_server(port: int = PORT):
                     return self._json({"chyba": "zlé dáta"}, 400)
                 set_approval(cfg, s, vid, body.get("hlas"))
                 nahrada = ""
-                if body.get("hlas") == 0:  # NIE: hneď vyrob náhradu (iný záber/text), nech nechýba obsah
-                    ok, msg = start_job("nahrad", s)
+                if body.get("hlas") == 0:  # NIE: stiahni z Buffera, ak ešte nevyšlo, a vyrob náhradu (iný záber/text)
+                    ok, msg = start_job("zamietni", s)
                     nahrada = "Vyrábam náhradné video." if ok else "Náhrada sa vyrobí, keď dobehne aktuálna úloha (tlačidlo Doplniť náhrady)."
                 self._json({"ok": True, "nahrada": nahrada})
             elif path == "/api/mobil/hotovo":
@@ -1170,6 +1182,13 @@ def make_server(port: int = PORT):
                 if akcia == "spusti" and uloha:
                     ok, msg = start_job("auto_" + uloha)
                     return self._json({"ok": ok, "sprava": msg})
+                if akcia == "rezim":
+                    hod = "ano" if body.get("hodnota") == "ano" else "auto"
+                    CONFIG.write_text(set_config_value(CONFIG.read_text(encoding="utf-8"), "publish", "schvalovanie", hod),
+                                      encoding="utf-8")
+                    dennik.zapis("nastavenie", "Schvaľovanie videí: " + ("čakať na ÁNO" if hod == "ano" else
+                                 "predvolene schválené, NIE ich zastaví"), "", "info")
+                    return self._json({"ok": True} | automat.prehlad())
                 if akcia not in ("zapni", "vypni"):
                     return self._json({"chyba": "neznáma akcia"}, 400)
                 chyby = (automat.zapni if akcia == "zapni" else automat.vypni)([uloha] if uloha else None)
@@ -1465,7 +1484,7 @@ td,th{padding:6px;border-bottom:1px solid var(--line);text-align:left;vertical-a
 <span class="mut" id="vsum"></span><span style="flex:1"></span>
 <button class="btn" onclick="run('nahrad',{piesen:VS})" title="Za každé video s NIE vyrobí nové (iný záber alebo text). Zamietnutý záber sa už nepoužije.">Doplniť náhrady za NIE</button>
 <button class="big" id="pub" onclick="run('zverejni',{piesen:VS})">Pripraviť schválené na mobil</button></div>
-<p class="mut">Pozri video aj popis. ÁNO = pôjde na mobil, NIE = nikdy sa nezverejní a panel hneď vyrobí náhradné video s iným záberom alebo textom.</p><div class="grid" id="vids"></div></section>
+<p class="mut" id="vrez"></p><div class="grid" id="vids"></div></section>
 
 <section id="mobil"><div class="row" style="margin-bottom:10px"><h2 style="margin:0">Na mobil</h2><span style="flex:1"></span>
 <button class="btn" onclick="post('/api/otvor',{co:'mobil'})">Otvoriť zložku</button></div>
@@ -1505,6 +1524,8 @@ Ak je TikTok pripojený (Model → Nastavenia), čísla sa stiahnu samy a nemus�
 <section id="automat"><h2>Automatika na pozadí</h2>
 <p class="mut">Tieto úlohy bežia samé cez Plánovač úloh Windows, aj keď je panel zavretý, bez čierneho okna. Keď bol počítač vypnutý, zameškané sa dobehnú pár minút po prihlásení. Každý beh je v Denníku, chyba sa ukáže tu červeno. Týždenná dávka nič nezverejní sama, čaká na tvoje ÁNO v karte Videá.</p>
 <div class="card"><div class="row"><b id="austav">Načítavam …</b><span style="flex:1"></span><button class="btn yes" onclick="auto('zapni')">Zapnúť všetko</button><button class="btn no" onclick="auto('vypni')">Vypnúť všetko</button></div><div id="auchyby" class="mut"></div></div>
+<div class="card"><b>Schvaľovanie videí</b><div class="row" style="margin-top:6px"><label><input type="radio" name="rez" value="auto" onchange="rezim('auto')"> Predvolene schválené (von ide všetko, čo do okna nezamietneš)</label></div>
+<div class="row"><label><input type="radio" name="rez" value="ano" onchange="rezim('ano')"> Čakať na moje ÁNO</label></div><div class="mut" id="rezok"></div></div>
 <div id="aulist"></div></section>
 <section id="dennik"><h2>Denník a postup</h2><p class="mut">Len na kontrolu. Čo systém robil a zlepšil, nič od teba nečaká.</p>
 <div class="card"><b>Zdravie</b><div id="dzdr"></div></div>
@@ -1570,10 +1591,11 @@ async function up(i){const d=ASKS[i];const files=[...$('a'+i).files];if(!files.l
  $('u'+i).textContent='hotovo';if(d.ciel==='vlastne'&&confirm('Nahraté. Narezať ich hneď na klipy na hlasovanie?'))run('zabery');setTimeout(loadAsks,800)}
 async function loadVids(){const j=await get('/api/videa');VS=j.piesen;const v=j.videa;
  const y=v.filter(x=>x.hlas===1&&!x.naplanovane).length,c=v.filter(x=>x.hlas==null&&!x.naplanovane).length;
- $('vsum').textContent=v.length?`${v.length} videí · ${y} schválených · ${c} čaká`:'';$('pub').disabled=!y;$('pub').textContent=`Pripraviť schválené na mobil (${y})`;
+ $('vsum').textContent=v.length?`${v.length} videí · ${y} schválených · ${c} `+(j.rezim==='auto'?'pôjde von samo':'čaká'):'';
+ $('vrez').textContent=j.rezim==='auto'?`Predvolene schválené: video bez hlasu ide von samo ${j.okno_h} h po výrobe (automatika ho zaradí do Buffera). NIE ho kedykoľvek pred zverejnením stiahne, aj z Buffera, a vyrobí náhradu s iným záberom alebo textom. Režim zmeníš v karte Automatika.`:'Čaká sa na tvoje ÁNO: von ide len to, čo schváliš. NIE = nikdy sa nezverejní a hneď sa vyrobí náhrada. Režim zmeníš v karte Automatika.';$('pub').disabled=!y;$('pub').textContent=`Pripraviť schválené na mobil (${y})`;
  if(!v.length){$('vids').innerHTML='<div class="card">Zatiaľ tu nie sú žiadne videá. Vyrob ich v karte Týždenná dávka.</div>';return}
  $('vids').innerHTML=v.map(x=>`<div class="vid ${x.hlas===1?'y':x.hlas===0?'n':''}">${x.subor?`<video src="${esc(x.subor)}" controls preload="metadata" playsinline></video>`:'<p class="mut">video chýba</p>'}
-  <div class="mut">${esc(x.styl)} · ${esc(x.nika)} ${x.naplanovane?' · už v pláne':''}</div><div><b>${esc(x.text)}</b></div><div class="pop">${esc(x.popis)}</div>
+  <div class="mut">${esc(x.styl)} · ${esc(x.nika)} ${x.naplanovane?' · už v pláne':x.hlas==null&&x.ide_od?' · ide von od '+esc(x.ide_od.replace('T',' ')):''}</div><div><b>${esc(x.text)}</b></div><div class="pop">${esc(x.popis)}</div>
   <div class="row"><button class="btn no" onclick="sch('${esc(x.video_id)}',0)">✗ NIE</button><button class="btn yes" onclick="sch('${esc(x.video_id)}',1)">✓ ÁNO</button>${x.hlas!=null?`<button class="btn" onclick="sch('${esc(x.video_id)}',null)">↶</button>`:''}</div></div>`).join('')}
 async function sch(id,h){const j=await post('/api/schval',{piesen:VS,video_id:id,hlas:h});loadVids();refreshBadge();if(j.nahrada)poll()}
 async function loadMob(){const j=await get('/api/mobil');
@@ -1640,7 +1662,9 @@ function auRow(u){const st=u.vysledok==='chyba'?'❌':u.vysledok==='ok'?'✅':'�
 async function auBadge(j){j=j||await get('/api/automat');const b=$('nau');b.hidden=!j.chyby;b.textContent=j.chyby;return j}
 async function loadAuto(j){j=await auBadge(j);const z=j.ulohy.filter(u=>u.zapnuta).length;
  $('austav').textContent=!j.windows?'Plánovač úloh je len na Windows.':(z?`Zapnuté ${z} z ${j.ulohy.length} úloh`:'Automatika je vypnutá')+(j.bezi?' · práve beží: '+j.bezi:'');
+ document.querySelectorAll('input[name=rez]').forEach(e=>e.checked=e.value===j.rezim);
  $('aulist').innerHTML=j.ulohy.map(auRow).join('')}
+async function rezim(h){const j=await post('/api/automat',{akcia:'rezim',hodnota:h});$('rezok').textContent=j.ok?'Uložené.':(j.chyba||'');}
 async function auto(akcia,uloha){$('auchyby').textContent=akcia==='spusti'?'':'Nastavujem Plánovač úloh …';
  const j=await post('/api/automat',{akcia:akcia,uloha:uloha||''});
  if(akcia==='spusti'){$('auchyby').textContent=j.sprava||'';poll();return loadAuto()}

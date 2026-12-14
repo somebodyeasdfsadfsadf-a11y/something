@@ -39,6 +39,22 @@ def api_key() -> str:
     return os.environ.get("BUFFER_API_KEY") or read_env(ENV).get("BUFFER_API_KEY", "")
 
 
+def paused_accounts(ucty: list[dict], log=print, stavy: dict | None = None) -> tuple[list[dict], list[str]]:
+    """Kontrola dosahu (tools/dosah.py): účet s pravdepodobne potlačeným dosahom dostane pauzu,
+    nové videá naň nejdú, kým sa čísla nespravia. Vráti (účty na plnenie, pozastavené)."""
+    if stavy is None:
+        try:
+            import dosah
+            stavy = dosah.run(dry=True)["ucty"]
+        except Exception as e:  # noqa: BLE001 – kontrola nesmie zastaviť celé postovanie
+            log(f"  ! kontrola dosahu zlyhala: {e}")
+            stavy = {}
+    stop = [n for n, s in stavy.items() if s.get("stav") == "potlacenie"]
+    for n in stop:
+        log(f"  ! účet {n}: pravdepodobne potlačený dosah, nové videá naň teraz nejdú (pauza, kým sa čísla nespravia)")
+    return [u for u in ucty if str(u.get("nazov")) not in stop], stop
+
+
 def run(cfg: dict, rq, log=print) -> dict:
     import lavide
 
@@ -50,8 +66,13 @@ def run(cfg: dict, rq, log=print) -> dict:
     tz = ZoneInfo((cfg.get("schedule") or {}).get("timezone", "Europe/Bratislava"))
     rows = lavide.read_log(cfg)
     meta = {r["video_id"]: {"nika": r.get("nika", ""), "styl": r.get("styl", "")} for r in rows if r.get("video_id")}
-    res = pub.bf_fill(rq, key, folder, bc["platforms"], tz, bc["limit"], log=log, accounts=bc["ucty"], meta=meta,
-                       krizovy=bc["krizovy"])
+    ucty, stop = paused_accounts(bc["ucty"], log)
+    if bc["ucty"] and not ucty:
+        log("  ! všetky účty majú pozastavené postovanie (potlačený dosah), nič nové sa nenaplánuje")
+        return {"odoslane": {}, "vo_fronte": {}, "chyba_kanal": [], "pozastavene": stop}
+    res = pub.bf_fill(rq, key, folder, bc["platforms"], tz, bc["limit"], log=log, accounts=ucty, meta=meta,
+                      krizovy=bc["krizovy"])
+    res["pozastavene"] = stop
     skip = pub.bf_done_keys(folder)
     pub.write_plan(folder / "PLAN.md", rows, skip=skip)
     pub.write_plan(lavide.p(cfg, "log_csv").with_name("na-zverejnenie.md"), rows, skip=skip)
