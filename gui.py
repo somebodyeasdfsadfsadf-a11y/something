@@ -1069,6 +1069,13 @@ def make_server(port: int = PORT):
                     self._json(audit.stav() | {"ciel": ciel_stav()})
                 elif u.path == "/api/automat":
                     self._json(automat.prehlad())
+                elif u.path == "/api/zabery-model":
+                    zb = importlib.import_module("zabery")
+                    con = zb.connect()
+                    try:
+                        self._json(zb.model_stats(con))
+                    finally:
+                        con.close()
                 elif u.path == "/api/bezpecnost":
                     self._json(bezpecnost.prehlad(cfg))
                 elif u.path == "/subor":
@@ -1475,6 +1482,9 @@ td,th{padding:6px;border-bottom:1px solid var(--line);text-align:left;vertical-a
 <button class="btn" onclick="run('zabery')">Nájsť nové zábery</button>
 <button class="btn" onclick="post('/api/otvor',{co:'vlastne'})">Otvoriť zložku s mojimi videami</button></div>
 <p class="mut">Platí pre všetky zábery: tvoje z mobilu, stock aj z internetu. „Nájsť nové zábery“ nareže tvoje videá a stiahne nových kandidátov. Šípky: → ÁNO, ← NIE.</p>
+<details class="card" id="zmodel" ontoggle="if(this.open)loadZm()"><summary><b>Model záberov: čo sa oplatí sťahovať</b> <span class="mut" id="zmsum"></span></summary>
+<p class="mut">Každý klip má skóre z tvojich ÁNO/NIE a z výkonu videí na TikToku, ktoré podobné zábery použili ((zdieľania + uloženia) na 1000 zhliadnutí). Na začiatku rozhodujú tvoje hlasy, s pribúdajúcimi metrikami rastie váha TikToku (najviac 70 %). Hľadania, ktoré dávajú schválené a úspešné zábery, idú dopredu; opakovane zamietané sa zrežú a kandidáti so slabým odhadom sa vôbec nestiahnu.</p>
+<div id="zmstah" class="mut"></div><table><tbody id="zmzdr"></tbody></table><table><tbody id="zmdot"></tbody></table></details>
 <iframe id="zf" src="about:blank"></iframe></section>
 
 <section id="tyzden"><h2>Týždenná dávka</h2><div class="card">
@@ -1672,6 +1682,11 @@ async function loadAuto(j){j=await auBadge(j);const z=j.ulohy.filter(u=>u.zapnut
  $('austav').textContent=!j.windows?'Plánovač úloh je len na Windows.':(z?`Zapnuté ${z} z ${j.ulohy.length} úloh`:'Automatika je vypnutá')+(j.bezi?' · práve beží: '+j.bezi:'');
  document.querySelectorAll('input[name=rez]').forEach(e=>e.checked=e.value===j.rezim);
  $('aulist').innerHTML=j.ulohy.map(auRow).join('')}
+async function loadZm(){const j=await get('/api/zabery-model');const st=j.stahovanie;const pc=x=>x==null?'–':Math.round(x*100)+' %';
+ $('zmsum').textContent=`· ${j.hlasov} hlasov, ${j.zmeranych_klipov} klipov zmeraných na TikToku, váha TikToku ${pc(j.vaha_tiktok)}`;
+ $('zmstah').textContent=`Za 30 dní: stiahnutých ${st.stiahnute}, preskočených predfiltrom ${st.preskocene}`+(st.s_na_klip?`, ${st.s_na_klip} s na klip (${st.mb_s} MB/s)`:'')+(st.predfilter?'':' · predfilter sa zapne po 20 hlasoch');
+ $('zmzdr').innerHTML='<tr><th>zdroj</th><th>ÁNO</th><th>NIE</th><th>úspešnosť</th></tr>'+j.zdroje.map(z=>`<tr><td>${esc(z.zdroj)}</td><td>${z.ano}</td><td>${z.nie}</td><td>${pc(z.podiel)}</td></tr>`).join('');
+ $('zmdot').innerHTML='<tr><th>hľadanie</th><th>ÁNO / NIE</th><th>TikTok dobré / slabé</th><th>odhad</th></tr>'+j.dotazy.map(d=>`<tr><td>${esc(d.hladanie)}${d.zrezane?' <span class="mut">(zrezané)</span>':''}</td><td>${d.ano} / ${d.nie}</td><td>${d.tt_ok} / ${d.tt_zle}</td><td>${pc(d.podiel)}</td></tr>`).join('')}
 async function loadBz(){const j=await get('/api/bezpecnost');const kat=Object.fromEntries(j.kategorie.map(k=>[k.id,k.popis]));
  $('bzkat').innerHTML=j.kategorie.map(k=>`<tr><td>🚫</td><td>${esc(k.popis)}</td><td class="mut">${k.vzorov} pravidiel</td></tr>`).join('');
  $('bznik').textContent='Zakázané niky: '+j.zakazane_niky.join(', ')+(j.pravdive_fakty?` · overené pravdivé tvrdenia: ${j.pravdive_fakty}`:'');
