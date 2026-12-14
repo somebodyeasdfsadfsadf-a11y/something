@@ -286,7 +286,8 @@ def platform_rows(log: list[dict], metrics: list[dict]) -> list[dict]:
         if r and c.get("views", 0) > 0:
             out.append({"video_id": vid, "platform": pl, **c, "hook": r.get("hook_id", ""),
                         "format": f"{r.get('zdroj_zaberu', '')}|{r.get('styl', '')}", "nika": r.get("nika", "") or "?",
-                        "batch": r.get("batch", "") or "?"})
+                        "batch": r.get("batch", "") or "?",
+                        "caption_styl": r.get("caption_styl", "") or "?", "tag_set": r.get("tag_set", "") or "?"})
     return out
 
 
@@ -317,6 +318,7 @@ def pooled_creatives(rows: list[dict]) -> tuple[dict[str, dict], dict]:
         if r["views"] < MIN_VIEWS:
             continue
         c = cre.setdefault(r["video_id"], {"hook": r["hook"], "format": r["format"], "nika": r["nika"], "batch": r["batch"],
+                                           "caption_styl": r["caption_styl"], "tag_set": r["tag_set"],
                                            "common": [], "shsv": [], "platforms": set()})
         c["platforms"].add(r["platform"])
         for mk in common:
@@ -382,7 +384,8 @@ def tiktok(log: list[dict], metrics: list[dict]) -> tuple[list[dict], list[str],
                              "metoda": "bootstrap po videách", "key": f"plat_{pl}_shsv", "value": statistics.fmean(sh)})
     # pooled: zmenšený efekt + permutačný test na úrovni kreatív
     ntests = 0
-    for dim, title in (("hook", "háčik"), ("format", "formát (zdroj|štýl)"), ("nika", "nika")):
+    for dim, title in (("hook", "háčik"), ("format", "formát (zdroj|štýl)"), ("nika", "nika"),
+                       ("caption_styl", "štýl popisu"), ("tag_set", "sada hashtagov")):
         for score, sname in (("score", "spoločné skóre (log, všetky platformy)"), ("shsv_score", "zdieľania+uloženia (log, TikTok+IG)")):
             eff = shrunk_effects(cre, dim, score)
             for g, (sh, n, raw) in sorted(eff.items()):
@@ -461,7 +464,7 @@ def write_analyza(f: Path, today: dt.date, changes: list[str], notes: list[str],
             L.append(f"- {s['dim']} **{s['grp']}**, {s['metric']}: {fmt(s['mean'], 2)} vs. {fmt(s['rest'], 2)} ostatné, "
                      f"n = {s['n']} videí, p = {pfmt(s['p'])}")
     else:
-        L.append("- žiadny rozdiel medzi háčikmi, formátmi ani nikami nie je významný (p < 0,05)" if tt_rows
+        L.append("- žiadny rozdiel medzi háčikmi, formátmi, nikami, štýlmi popisu ani sadami hashtagov nie je významný (p < 0,05)" if tt_rows
                  else "- zatiaľ nie sú TikTok dáta, nie je čo testovať")
     L += ["", "## Čo dáta nepodporia", ""]
     L += [f"- {n}" for n in notes] or ["- nič"]
