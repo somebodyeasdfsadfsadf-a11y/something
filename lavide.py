@@ -7,7 +7,7 @@ Subcommands (all read config.yaml):
   render   <song>   render N distinct 9:16 variants (hook x clip x on-screen text)
   publish  <song>   publish.mode manual: folder with MP4 + captions to post from the phone (free);
                     publish.mode postiz: upload to Postiz drafts. Appends to videa-log.csv
-  metrics           manual: YouTube Data API + Instagram API + strategy/metriky-rucne.csv (TikTok);
+  metrics           manual: YouTube Data API + Instagram API + TikTok Display API + strategy/metriky-rucne.csv (zvyšok);
                     postiz: Postiz analytics. Writes strategy/metriky.csv
   stock    <song>   download portrait stock clips (Pexels/Pixabay official APIs) for faceless variants
   release  <song>   align + hooks + render + publish in one go
@@ -1444,7 +1444,8 @@ def _past(iso: str, limit: dt.datetime) -> bool:
 
 
 def cmd_metrics_free(cfg: dict) -> None:
-    """Metriky bez Postizu: YouTube Data API (API kľúč), Instagram API (token), zvyšok z strategy/metriky-rucne.csv.
+    """Metriky bez Postizu: YouTube Data API (API kľúč), Instagram API (token), TikTok Display API (Sandbox aplikácia),
+    zvyšok z strategy/metriky-rucne.csv (pri pripojenom TikToku z neho idú len čísla, ktoré API nedá, t. j. uloženia).
     Príspevky sa k video_id priradia podľa času a popisu; id a odkaz sa zapíšu do logu (stav publikovane)."""
     import requests
 
@@ -1460,6 +1461,7 @@ def cmd_metrics_free(cfg: dict) -> None:
     now = dt.datetime.now(dt.timezone.utc)
     out: list[dict] = []
     manual_pl = ["tiktok"]
+    from_api: dict[tuple[str, str], set] = {}
 
     def apply(pl: str, posts: list[dict]) -> None:
         mine = [r for r in rows if r["platforma"] == pl]
@@ -1474,11 +1476,22 @@ def cmd_metrics_free(cfg: dict) -> None:
             r.update({"postiz_post_id": po["id"], "video_url": po["url"], "stav": "publikovane"})
             for k, val in po["metrics"].items():
                 if val not in (None, ""):
+                    from_api.setdefault((pl, r["video_id"]), set()).add(k)
                     out.append({"stiahnute": stamp, "batch": r.get("batch", ""), "video_id": r["video_id"], "platforma": pl,
                                 "postiz_post_id": po["id"], "metrika": k, "hodnota": val, "sucet_za_obdobie": val})
         due = [r for r in mine if r.get("stav") == "rucne" and _past(r.get("datum", ""), now - dt.timedelta(hours=6))]
         print(f"  {pl}: spárovaných {len(hit)} z {len(mine)}" + (f", {len(due)} zatiaľ nenájdených (nezverejnené?)" if due else ""))
 
+    if "tiktok" in enabled_platforms(cfg):
+        tk = {k: os.environ.get(f"TIKTOK_{k}", "").strip() for k in ("CLIENT_KEY", "CLIENT_SECRET", "REFRESH_TOKEN")}
+        if all(tk.values()):
+            try:
+                tok = pub.tiktok_access_token(requests, tk["CLIENT_KEY"], tk["CLIENT_SECRET"], tk["REFRESH_TOKEN"], ROOT / ".env")
+                apply("tiktok", pub.tiktok_posts(requests, tok))
+            except (RuntimeError, requests.RequestException) as e:
+                print(f"  ! TikTok: {e} (ak obnovovací token vypršal, spusti znova: python tools/tiktok_login.py)")
+        else:
+            print("  TikTok: API nepripojené (python tools/tiktok_login.py), čísla zapíš do metriky-rucne.csv")
     if "youtube" in enabled_platforms(cfg):
         key, ch = os.environ.get("YOUTUBE_API_KEY"), pc.get("youtube_channel_id") or os.environ.get("YOUTUBE_CHANNEL_ID")
         if key and ch and not str(ch).upper().startswith("DOPLN"):
@@ -1508,6 +1521,8 @@ def cmd_metrics_free(cfg: dict) -> None:
         if r and m["url"]:
             r.update({"video_url": m["url"], "postiz_post_id": r.get("postiz_post_id") or m["post_id"], "stav": "publikovane"})
         for k, val in m["metrics"].items():
+            if k in from_api.get((m["platforma"], m["video_id"]), ()):
+                continue  # API dalo čerstvejšie číslo
             out.append({"stiahnute": stamp, "batch": (r or {}).get("batch", ""), "video_id": m["video_id"],
                         "platforma": m["platforma"], "postiz_post_id": (r or {}).get("postiz_post_id", "") or m["post_id"],
                         "metrika": k, "hodnota": val, "sucet_za_obdobie": val})

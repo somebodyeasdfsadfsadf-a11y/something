@@ -65,6 +65,16 @@ class TestConfigEdit(unittest.TestCase):
             shutil.rmtree(d)
 
 
+class TestTikTok(unittest.TestCase):
+    def test_connected_and_job(self):
+        full = {"TIKTOK_CLIENT_KEY": "a", "TIKTOK_CLIENT_SECRET": "b", "TIKTOK_REFRESH_TOKEN": "c"}
+        self.assertTrue(gui.tiktok_connected(full))
+        self.assertFalse(gui.tiktok_connected({**full, "TIKTOK_REFRESH_TOKEN": ""}))
+        nazov, steps = gui.job_steps("tiktok")
+        self.assertIn("tools/tiktok_login.py", steps[0][1])
+        self.assertIn("tiktok", gui.JOB_TYP)
+
+
 class TestDotazy(unittest.TestCase):
     def test_add_answer_cancel(self):
         d = Path(tempfile.mkdtemp())
@@ -174,6 +184,9 @@ class TestServer(unittest.TestCase):
         o = self.get("/api/prehlad")
         self.assertEqual(o["piesne"][0]["nazov"], "Špaky")
         self.assertTrue(o["model"]["vety"])
+        self.assertIn("tiktok", o["nastavenia"])
+        self.assertIn("Pripojiť TikTok", html)
+        self.assertFalse(self.post("/api/tiktok", {})["ok"])  # bez Client key/secret sa nič nespustí
         self.assertEqual(self.get("/api/front")["stav"]["spolu"], 0)
 
     def test_review_and_approve(self):

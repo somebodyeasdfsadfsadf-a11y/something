@@ -15,3 +15,6 @@ Internet Archive (`--ia prelinger`) je len doplnok (licencie nahráva používat
 # tools/fazy.py
 Štart modelu na malej množine ramien (háčik, nika, popis, hashtagy, vizuálny preset, zábery) a postupné rozširovanie.
 Beží samo v týždennom behu. Ručne: `python tools/fazy.py stav` (len výpis), `python tools/fazy.py krok`. Popis v `strategy/model-prehlad.md`.
+
+# tools/tiktok_login.py
+Jednorazové pripojenie TikTok účtu (Display API, Sandbox aplikácia) pre automatické metriky. Návod v README (Metriky → TikTok automaticky). `--test` vypíše posledné videá s číslami.

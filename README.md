@@ -183,9 +183,9 @@ Nič netreba zapisovať. Metriky si príspevok nájdu samé podľa času (±3 dn
 | --- | --- | --- |
 | YouTube Shorts | YouTube Data API v3 (zadarmo, 10 000 jednotiek denne, beh spotrebuje cca 5) | `YOUTUBE_API_KEY` do `.env`, `youtube_channel_id` do `config.yaml` |
 | Instagram Reels | Instagram API s prihlásením cez Instagram (zadarmo) | `IG_ACCESS_TOKEN` do `.env` |
-| TikTok | ručne z TikTok Studia, cca 5 min týždenne | čísla do `strategy/metriky-rucne.csv` |
+| TikTok | TikTok Display API cez vlastnú aplikáciu v režime Sandbox (zadarmo, bez auditu): zhliadnutia, lajky, komentáre, zdieľania | raz pripojiť (nižšie), potom už len **uloženia** do `strategy/metriky-rucne.csv`; bez pripojenia všetkých 5 čísel ručne |
 
-Bez kľúča pre YouTube alebo Instagram sa tá platforma tiež presunie do `metriky-rucne.csv`.
+Bez kľúča pre YouTube, Instagram alebo TikTok sa tá platforma presunie do `metriky-rucne.csv` (celá). Pri pripojenom TikToku má prednosť číslo z API, z ručného súboru sa berú len chýbajúce (uloženia).
 
 **YouTube API kľúč (raz, 5 min)**
 1. console.cloud.google.com → vytvor projekt (napr. „lavide“).
@@ -201,11 +201,21 @@ API kľúč číta len verejné čísla (zhliadnutia, lajky, komentáre). Nič n
 4. Token vlož do `.env` ako `IG_ACCESS_TOKEN=`. Aplikácia môže ostať v režime vývoja, App Review netreba, lebo ide o tvoj vlastný účet s rolou v aplikácii.
 Token platí 60 dní. Týždenný beh ho sám obnoví a zapíše do `.env`. Ak počítač nebeží viac ako 60 dní, zopakuj krok 3.
 
+**TikTok automaticky (raz, cca 15 min)**
+1. developers.tiktok.com → prihlás sa → Manage apps → Connect an app (typ Desktop). Názov napr. „LaVide metriky“; ak pýta web, stačí profil kapely.
+2. Hore prepni na **Sandbox** (Create sandbox). Sandbox nepotrebuje audit ani schválenie, stačí na vlastné účty (max. 10).
+3. Products → pridaj **Login Kit** (Desktop, Redirect URI `http://127.0.0.1:3455/callback/`) a **Display API**. Scopes: `user.info.basic`, `video.list`.
+4. Sandbox settings → Target users → pridaj TikTok účet kapely (môže to trvať do hodiny).
+5. Ovládací panel → Model → Nastavenia → vlož Client key a Client secret → **Pripojiť TikTok** (alebo `python tools/tiktok_login.py`). Otvorí sa prehliadač, prihlás sa účtom kapely a povoľ prístup.
+Do `.env` sa uložia `TIKTOK_CLIENT_KEY`, `TIKTOK_CLIENT_SECRET` a `TIKTOK_REFRESH_TOKEN` (platí 365 dní, týždenný beh ho obnovuje). Overenie: `python tools/tiktok_login.py --test`.
+Videá sa k `video_id` priradia podľa času a popisu (alebo podľa odkazu v `metriky-rucne.csv`). API vracia len verejné videá a nedáva uloženia, priemerný čas pozerania, dopozeranie ani zdroje návštevnosti; uloženia preto dopĺňaš ručne (panel sa pýta len na ne).
+Export „Stiahnuť tvoje údaje“ (Nastavenia → Účet → Stiahnuť tvoje údaje) na metriky nepomôže: pri vlastných príspevkoch obsahuje len počet lajkov, nie zhliadnutia, zdieľania ani uloženia.
+
 **TikTok (ručne)**
 Týždenný beh pridá do `strategy/metriky-rucne.csv` riadok pre každé TikTok video, ktoré už malo byť zverejnené. V TikTok Studiu (appka: Profil → ☰ → TikTok Studio → Analytika → príspevok) prepíš zhliadnutia, lajky, komentáre, zdieľania a uloženia do stĺpcov `views, likes, comments, shares, saves` (napr. `1,2k` sa prepočíta na 1200). Stačí raz, cca 7 dní po zverejnení; neskoršie prepísanie sa uloží ako nová snímka. Prázdne riadky sa preskočia. Otvoríš ho v Exceli alebo Google Tabuľkách, ukladaj ako CSV (UTF-8).
 
 ## Iné cesty (nie sú nastavené)
 
 - **Instagram automaticky cez API (zadarmo):** oficiálne API vie zverejniť Reel z vlastného profesionálneho účtu bez App Review, ale video musí byť na verejnej HTTPS adrese (Meta si ho stiahne). Vyžadovalo by to verejné úložisko videí. Úspora je ~1 min na video, preto to zatiaľ nie je zapnuté; dá sa doplniť, ak bude ručné zverejňovanie zdržovať.
-- **TikTok Display API** (automatické metriky TikToku bez saves) a **TikTok Content Posting API**: vyžadujú schválenú vývojársku aplikáciu s webom a zásadami ochrany súkromia, verejné príspevky aj audit. Neoplatí sa.
+- **TikTok Content Posting API** (verejné príspevky): vyžaduje schválenú aplikáciu s webom, zásadami ochrany súkromia a auditom; Sandbox ho nepovoľuje. Neoplatí sa. (Display API na metriky ide aj v Sandboxe, pozri vyššie.)
 - **Postiz** (cloud je platený; self-host je zadarmo, ale potrebuje server a tie isté vlastné aplikácie s auditom): kód ostáva, zapneš ho `publish.mode: postiz` a `POSTIZ_API_KEY`.
