@@ -22,5 +22,5 @@ Skip rate Spotify umelcom priamo nedáva; náhrada je streamy na poslucháča a 
 
 ## Dáta z automatizácie (nahráva kapela raz týždenne z PC)
 - `strategy/videa-log.csv` – 1 riadok = 1 zverejnené video; kľúč `video_id`, háčik `hook_id` (= lyric_ref v hooky.csv), `format` = "zdroj|styl|format".
-- `strategy/metriky.csv` – dlhý formát z Postiz: stiahnute,video_id,platforma,postiz_post_id,metrika,hodnota,sucet_za_obdobie. Join s logom cez video_id.
+- `strategy/metriky.csv` – dlhý formát (YouTube API, Instagram API, `metriky-rucne.csv`; predtým Postiz): stiahnute,video_id,platforma,postiz_post_id,metrika,hodnota,sucet_za_obdobie. Join s logom cez video_id.
 - Časy úryvkov (cas_od/cas_do) sú v logu, nie v hooky.csv. vaha 0 v hooky.csv = háčik sa nepoužije.

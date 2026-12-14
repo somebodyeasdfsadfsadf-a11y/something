@@ -1,16 +1,18 @@
 #!/usr/bin/env python3
-"""LaVide release pipeline: lyric alignment -> hook cuts -> 9:16 variants -> Postiz -> metrics.
+"""LaVide release pipeline: lyric alignment -> hook cuts -> 9:16 variants -> publish folder (or Postiz) -> metrics.
 
 Subcommands (all read config.yaml):
   align    <song>   Whisper word timestamps aligned to the known lyrics (or a .lrc file)
   hooks    <song>   resolve hook time ranges (strategy/hooky.csv, else auto from the chorus)
   render   <song>   render N distinct 9:16 variants (hook x clip x on-screen text)
-  publish  <song>   upload to Postiz and create drafts/scheduled posts, append to videa-log.csv
-  metrics           pull per-post analytics from Postiz into strategy/metriky.csv
+  publish  <song>   publish.mode manual: folder with MP4 + captions to post from the phone (free);
+                    publish.mode postiz: upload to Postiz drafts. Appends to videa-log.csv
+  metrics           manual: YouTube Data API + Instagram API + strategy/metriky-rucne.csv (TikTok);
+                    postiz: Postiz analytics. Writes strategy/metriky.csv
   stock    <song>   download portrait stock clips (Pexels/Pixabay official APIs) for faceless variants
   release  <song>   align + hooks + render + publish in one go
 
-Compliance by design: one real account per platform, official APIs only (via Postiz),
+Compliance by design: one real account per platform, posting by hand in the official apps or via official APIs,
 no likes/follows/comments/DMs, every variant differs in clip, hook or text.
 """
 from __future__ import annotations
@@ -1006,6 +1008,40 @@ def platform_settings(cfg: dict, platform: str, v: dict, cap: str) -> dict:
     return {"__type": t}
 
 
+def publish_mode(cfg: dict) -> str:
+    """manual = bezplatná zložka na zverejnenie z mobilu; postiz = pôvodný plánovač. Bez sekcie publish ostáva postiz."""
+    return (cfg.get("publish") or {}).get("mode", "postiz" if "postiz" in cfg else "manual")
+
+
+def enabled_platforms(cfg: dict) -> list[str]:
+    if publish_mode(cfg) == "manual":
+        return list((cfg.get("publish") or {}).get("platforms") or ["tiktok", "instagram", "youtube"])
+    return [k for k, v in cfg["postiz"]["platforms"].items() if v.get("enabled", True)]
+
+
+def is_planned(r: dict) -> bool:
+    return bool(r.get("postiz_post_id")) or r.get("stav") in ("rucne", "publikovane")
+
+
+def log_row(v: dict, t: dt.datetime, pl: str, cap: str, pid: str, stav: str, stamp: str) -> dict:
+    cr = v.get("caption_row") or {}
+    return {"datum": t.isoformat(), "platforma": pl, "piesen": v["title"], "uryvok_text": v["uryvok_text"],
+            "format": v["format"], "video_url": "", "video_id": v["video_id"], "hook_id": v["hook_id"],
+            "zdroj_zaberu": v.get("zdroj", ""), "styl": v["style"].get("name", ""),
+            "nika": cr.get("niche", ""), "caption_id": cr.get("hook_id", ""),
+            "cta_type": cr.get("cta_type", ""), "slot": cr.get("slot", ""),
+            **{k: cr.get(k, "") for k in ("screen_tpl", "caption_tpl", "caption_styl", "tag_set")},
+            "text_na_obrazovke": v["overlay"], "klip": Path(v["clip"]).name,
+            "cas_od": v["start"], "cas_do": v["end"], "popis": cap.replace("\n", " "),
+            "postiz_post_id": pid, "stav": stav, "vytvorene": stamp,
+            "batch": v.get("batch", ""), "typ": v.get("typ", "")}
+
+
+def publish_folder(cfg: dict) -> Path:
+    v = Path(os.path.expandvars(os.path.expanduser((cfg.get("publish") or {}).get("folder") or "output/na-publikovanie")))
+    return v if v.is_absolute() else (cfg["_dir"] / v).resolve()
+
+
 def cmd_publish(cfg: dict, song: str, start: str | None, confirm: bool) -> None:
     outdir = p(cfg, "output") / song
     vf = outdir / "variants.json"
@@ -1013,8 +1049,9 @@ def cmd_publish(cfg: dict, song: str, start: str | None, confirm: bool) -> None:
         sys.exit("Najprv spusti render.")
     variants = json.loads(vf.read_text(encoding="utf-8"))
     log = read_log(cfg)
-    done = {(r["video_id"], r["platforma"]) for r in log if r.get("postiz_post_id")}
-    platforms = [k for k, v in cfg["postiz"]["platforms"].items() if v.get("enabled", True)]
+    done = {(r["video_id"], r["platforma"]) for r in log if is_planned(r)}
+    manual = publish_mode(cfg) == "manual"
+    platforms = enabled_platforms(cfg)
     todo = [v for v in variants if any((v["video_id"], pl) not in done for pl in platforms)]
     if not todo:
         print("  všetko už je v pláne")
@@ -1024,12 +1061,16 @@ def cmd_publish(cfg: dict, song: str, start: str | None, confirm: bool) -> None:
     when = assign_times(cfg, order, dt.date.fromisoformat(start) if start else None, taken)
     pairs = sorted(zip(when, order), key=lambda x: x[0])
     when, order = [w for w, _ in pairs], [o for _, o in pairs]
-    mode = cfg["postiz"].get("post_type", "draft")
-    print(f"  dávka {todo[0].get('batch', '?')}: {len(order)} videí × {len(platforms)} platformy, režim Postiz: {mode}")
+    mode = "rucne" if manual else cfg["postiz"].get("post_type", "draft")
+    print(f"  dávka {todo[0].get('batch', '?')}: {len(order)} videí × {len(platforms)} platformy, "
+          + ("zverejníš z mobilu (zložka na publikovanie)" if manual else f"režim Postiz: {mode}"))
     for v, t in zip(order, when):
         print(f"   {t:%a %d.%m. %H:%M}  {v.get('batch', '')} {v['video_id']}  {v['overlay'][:40]}")
     if not confirm:
-        print("\n  Suchý beh. Pridaj --confirm, keď chceš nahrať do Postizu.")
+        print("\n  Suchý beh. Pridaj --confirm, keď chceš " + ("pripraviť zložku na zverejnenie." if manual else "nahrať do Postizu."))
+        return
+    if manual:
+        publish_manual(cfg, order, when, platforms, done, log)
         return
     missing = [pl for pl in platforms if str(cfg["postiz"]["platforms"][pl].get("integration_id", "")).upper().startswith("DOPLN")]
     if missing:
@@ -1053,27 +1094,42 @@ def cmd_publish(cfg: dict, song: str, start: str | None, confirm: bool) -> None:
         res = pz.post(body)
         ids = extract_post_ids(res, len(pls))
         for pl, pid in zip(pls, ids):
-            log.append({"datum": t.isoformat(), "platforma": pl, "piesen": v["title"], "uryvok_text": v["uryvok_text"],
-                        "format": v["format"], "video_url": "", "video_id": v["video_id"], "hook_id": v["hook_id"],
-                        "zdroj_zaberu": v.get("zdroj", ""), "styl": v["style"].get("name", ""),
-                        "nika": (v.get("caption_row") or {}).get("niche", ""),
-                        "caption_id": (v.get("caption_row") or {}).get("hook_id", ""),
-                        "cta_type": (v.get("caption_row") or {}).get("cta_type", ""),
-                        "slot": (v.get("caption_row") or {}).get("slot", ""),
-                        **{k: (v.get("caption_row") or {}).get(k, "") for k in ("screen_tpl", "caption_tpl", "caption_styl", "tag_set")},
-                        "text_na_obrazovke": v["overlay"], "klip": Path(v["clip"]).name,
-                        "cas_od": v["start"], "cas_do": v["end"], "popis": cap.replace("\n", " "),
-                        "postiz_post_id": pid, "stav": mode, "vytvorene": stamp,
-                        "batch": v.get("batch", ""), "typ": v.get("typ", "")})
+            log.append(log_row(v, t, pl, cap, pid, mode, stamp))
         write_log(cfg, log)  # after every video, so a crash loses nothing
         print(f"  ✓ {v['video_id']} -> {', '.join(pls)}")
     print(f"  -> log: {p(cfg, 'log_csv')}")
     write_tiktok_captions(cfg, log)
 
 
+def publish_manual(cfg: dict, order: list[dict], when: list[dt.datetime], platforms: list[str],
+                   done: set, log: list[dict]) -> None:
+    """Bezplatná cesta: MP4 + popisy do zložky na zverejnenie (synchronizuj ju do mobilu), plán do PLAN.md
+    a strategy/na-zverejnenie.md (týždenný beh ho pushne, otvoríš ho aj v GitHub appke)."""
+    import publikovanie as pub
+
+    folder = publish_folder(cfg)
+    stamp = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
+    items = []
+    for i, (v, t) in enumerate(zip(order, when)):
+        cap = caption(cfg, v, i)
+        pls = [pl for pl in platforms if (v["video_id"], pl) not in done]
+        items.append({"when": t, "video_id": v["video_id"], "file": v["file"], "caption": cap,
+                      "title": v["title"], "overlay": v["overlay"]})
+        for pl in pls:
+            log.append(log_row(v, t, pl, cap, "", "rucne", stamp))
+    pub.prepare_folder(folder, items, platforms)
+    write_log(cfg, log)
+    n = pub.write_plan(folder / "PLAN.md", log)
+    pub.write_plan(p(cfg, "log_csv").with_name("na-zverejnenie.md"), log)
+    print(f"  -> {len(items)} videí v {folder} ({n} čaká na zverejnenie, prehľad v PLAN.md)")
+    print(f"  -> log: {p(cfg, 'log_csv')}")
+
+
 def write_tiktok_captions(cfg: dict, log: list[dict], now: dt.datetime | None = None) -> None:
     """Pri TikTok UPLOAD príde video do schránky bez popisu (TikTok ho v tomto režime zahodí).
     Zapíše strategy/tiktok-popisy.md: čas, video a popis na skopírovanie v appke (týždenný beh ho pushne na GitHub)."""
+    if publish_mode(cfg) == "manual":
+        return  # popisy sú v zložke na zverejnenie
     tc = cfg["postiz"]["platforms"].get("tiktok", {})
     if not tc.get("enabled", True) or tc.get("content_posting_method", "UPLOAD") != "UPLOAD":
         return
@@ -1242,6 +1298,8 @@ METRIC_FIELDS = ["stiahnute", "batch", "video_id", "platforma", "postiz_post_id"
 
 
 def cmd_metrics(cfg: dict, days: int) -> None:
+    if publish_mode(cfg) == "manual":
+        return cmd_metrics_free(cfg)
     log = read_log(cfg)
     rows = [r for r in log if r.get("postiz_post_id")]
     if not rows:
@@ -1279,6 +1337,103 @@ def cmd_metrics(cfg: dict, days: int) -> None:
                             "postiz_post_id": r["postiz_post_id"], "metrika": m.get("label", ""),
                             "hodnota": last if last != "" else total, "sucet_za_obdobie": total})
     print(f"  -> {out}")
+
+
+def append_metrics(cfg: dict, rows: list[dict]) -> None:
+    out = p(cfg, "metrics_csv")
+    new = not out.exists()
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with open(out, "a", newline="", encoding="utf-8") as fh:
+        w = csv.DictWriter(fh, fieldnames=METRIC_FIELDS)
+        if new:
+            w.writeheader()
+        w.writerows(rows)
+
+
+def _past(iso: str, limit: dt.datetime) -> bool:
+    try:
+        t = dt.datetime.fromisoformat(iso)
+    except ValueError:
+        return False
+    return (t if t.tzinfo else t.replace(tzinfo=dt.timezone.utc)) < limit
+
+
+def cmd_metrics_free(cfg: dict) -> None:
+    """Metriky bez Postizu: YouTube Data API (API kľúč), Instagram API (token), zvyšok z strategy/metriky-rucne.csv.
+    Príspevky sa k video_id priradia podľa času a popisu; id a odkaz sa zapíšu do logu (stav publikovane)."""
+    import requests
+
+    import publikovanie as pub
+
+    log = read_log(cfg)
+    rows = [r for r in log if is_planned(r)]
+    if not rows:
+        print("  log je prázdny, nie je čo sťahovať")
+        return
+    pc = cfg.get("publish") or {}
+    stamp = dt.date.today().isoformat()
+    now = dt.datetime.now(dt.timezone.utc)
+    out: list[dict] = []
+    manual_pl = ["tiktok"]
+
+    def apply(pl: str, posts: list[dict]) -> None:
+        mine = [r for r in rows if r["platforma"] == pl]
+        by_id = {po["id"]: po for po in posts}
+        hit = {r["video_id"]: by_id[r["postiz_post_id"]] for r in mine if r.get("postiz_post_id") in by_id}
+        rest = [r for r in mine if r["video_id"] not in hit and not r.get("postiz_post_id")]
+        hit.update(pub.match_posts(rest, [po for po in posts if po["id"] not in {h["id"] for h in hit.values()}]))
+        for r in mine:
+            po = hit.get(r["video_id"])
+            if not po:
+                continue
+            r.update({"postiz_post_id": po["id"], "video_url": po["url"], "stav": "publikovane"})
+            for k, val in po["metrics"].items():
+                if val not in (None, ""):
+                    out.append({"stiahnute": stamp, "batch": r.get("batch", ""), "video_id": r["video_id"], "platforma": pl,
+                                "postiz_post_id": po["id"], "metrika": k, "hodnota": val, "sucet_za_obdobie": val})
+        due = [r for r in mine if r.get("stav") == "rucne" and _past(r.get("datum", ""), now - dt.timedelta(hours=6))]
+        print(f"  {pl}: spárovaných {len(hit)} z {len(mine)}" + (f", {len(due)} zatiaľ nenájdených (nezverejnené?)" if due else ""))
+
+    if "youtube" in enabled_platforms(cfg):
+        key, ch = os.environ.get("YOUTUBE_API_KEY"), pc.get("youtube_channel_id") or os.environ.get("YOUTUBE_CHANNEL_ID")
+        if key and ch and not str(ch).upper().startswith("DOPLN"):
+            try:
+                apply("youtube", pub.youtube_posts(requests, key, ch))
+            except (RuntimeError, requests.RequestException) as e:
+                print(f"  ! YouTube: {e}")
+        else:
+            print("  YouTube: chýba YOUTUBE_API_KEY alebo youtube_channel_id, čísla zapíš do metriky-rucne.csv")
+            manual_pl.append("youtube")
+    if "instagram" in enabled_platforms(cfg):
+        tok = os.environ.get("IG_ACCESS_TOKEN")
+        if tok:
+            try:
+                tok = pub.refresh_instagram_token(requests, tok, ROOT / ".env")
+                apply("instagram", pub.instagram_posts(requests, tok, pc.get("instagram_api_version", "v23.0")))
+            except (RuntimeError, requests.RequestException) as e:
+                print(f"  ! Instagram: {e}")
+        else:
+            print("  Instagram: chýba IG_ACCESS_TOKEN, čísla zapíš do metriky-rucne.csv")
+            manual_pl.append("instagram")
+    mf = p(cfg, "log_csv").with_name("metriky-rucne.csv")
+    man = pub.manual_metrics(pub.sync_manual(mf, rows, [x for x in manual_pl if x in enabled_platforms(cfg)], now))
+    idx = {(r["platforma"], r["video_id"]): r for r in rows}
+    for m in man:
+        r = idx.get((m["platforma"], m["video_id"]))
+        if r and m["url"]:
+            r.update({"video_url": m["url"], "postiz_post_id": r.get("postiz_post_id") or m["post_id"], "stav": "publikovane"})
+        for k, val in m["metrics"].items():
+            out.append({"stiahnute": stamp, "batch": (r or {}).get("batch", ""), "video_id": m["video_id"],
+                        "platforma": m["platforma"], "postiz_post_id": (r or {}).get("postiz_post_id", "") or m["post_id"],
+                        "metrika": k, "hodnota": val, "sucet_za_obdobie": val})
+    print(f"  ručné metriky: {len(man)} vyplnených riadkov v {mf.name}")
+    write_log(cfg, log)
+    append_metrics(cfg, out)
+    folder = publish_folder(cfg)
+    if folder.exists():
+        pub.write_plan(folder / "PLAN.md", log)
+    pub.write_plan(p(cfg, "log_csv").with_name("na-zverejnenie.md"), log)
+    print(f"  -> {len(out)} hodnôt do {p(cfg, 'metrics_csv')}")
 
 
 # --------------------------------------------------------------------------- weights (Thompson sampling)
@@ -1486,7 +1641,7 @@ def main() -> None:
             s.add_argument("--realign", action="store_true", help="znova spustiť Whisper aj keď je aligned.json aktuálny")
         if c in ("publish", "release"):
             s.add_argument("--start", help="prvý deň YYYY-MM-DD")
-            s.add_argument("--confirm", action="store_true", help="naozaj nahrať do Postizu")
+            s.add_argument("--confirm", action="store_true", help="naozaj pripraviť zložku na zverejnenie (alebo nahrať do Postizu)")
     st = sub.add_parser("stock", help="stiahne stock zábery (Pexels/Pixabay API)")
     st.add_argument("song")
     st.add_argument("--per-query", type=int, default=4)
@@ -1533,6 +1688,8 @@ def main() -> None:
     elif a.cmd == "weights":
         cmd_weights(cfg)
     elif a.cmd == "channels":
+        if publish_mode(cfg) == "manual":
+            sys.exit("channels je len pre Postiz (publish.mode: postiz).")
         for i in Postiz(cfg).integrations():
             print(f"  {i.get('identifier') or i.get('providerIdentifier')}: {i.get('name')}  id={i.get('id')}")
 
