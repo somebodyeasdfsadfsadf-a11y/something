@@ -1,6 +1,6 @@
 # Denník – report
 
-_Automaticky z `dennik.py`, 2026-12-14 14:42. Zdroj: `strategy/dennik.csv`._
+_Automaticky z `dennik.py`, 2026-12-14 15:06. Zdroj: `strategy/dennik.csv`._
 
 ## Zdravie
 
@@ -10,10 +10,10 @@ _Automaticky z `dennik.py`, 2026-12-14 14:42. Zdroj: `strategy/dennik.csv`._
 
 ## Posledných 7 dní
 
-- Záznamy za posledných 7 dní: 17, chyby: 1.
+- Záznamy za posledných 7 dní: 18, chyby: 1.
 - Projekt: 2×, naposledy 2026-12-14 07:42 – Rozhodnutie: týždenný beh nezverejňuje bez schválenia (tyzden.bat aj tlačidlo v paneli len vyrobia dávku; na mobil idú iba videá s ÁNO v karte Videá. Dôvod: zadanie chce ÁNO/N)
 - Nastavenia: 5×, naposledy 2026-12-14 13:43 – Skúšobný beh (i TikTok čísla idú z Buffera (pre zverejnené príspevky, 30 dní) · i TikTok tt-noc priamo: nepripojený (nepovinné) · i Ti)
-- Príprava na mobil: 6×, naposledy 2026-12-14 14:12 – Buffer (-> Buffer: 0 nových príspevkov naplánovaných. Vo fronte: tt-noc 1, tt-vnutro 1, tt-hudba 0.)
+- Príprava na mobil: 7×, naposledy 2026-12-14 15:06 – Automatika: Doplnenie Buffera (katalóg záberov: 43 videí, 0 s vlastným záberom, strihy {'jeden': 16, 'dva': 14, 'rytmus': 13} · -> 1 náhradných videí, )
 - Dávky videí: 1×, naposledy 2026-12-14 13:56 – Týždenná dávka (-> dávka R01: 16 videí v C:\Users\matej\Music\Marketing\lavide-video\output\spaky (súbory R01_*.mp4) · -> dávka čaká na )
 - Zábery: 2×, naposledy 2026-12-14 14:21 – Hľadám nové zábery (-> vlastné: 0 nových klipov z 0 videí · náhľadové listy: 24 klipov -> C:\Users\matej\Music\Marketing\lavide-video\footag)
 - Metriky: 1×, naposledy 2026-12-14 14:42 – Automatika: Metriky (-> 0 hodnôt do C:\Users\matej\Music\Marketing\lavide-video\strategy\metriky.csv · -> C:\Users\matej\Music\Marketing\lavi)
@@ -22,6 +22,7 @@ _Automaticky z `dennik.py`, 2026-12-14 14:42. Zdroj: `strategy/dennik.csv`._
 
 | čas | typ | udalosť | výsledok | detail |
 |---|---|---|---|---|
+| 2026-12-14 15:06 | zverejnenie | Automatika: Doplnenie Buffera | ok | katalóg záberov: 43 videí, 0 s vlastným záberom, strihy {'jeden': 16, 'dva': 14, 'rytmus': 13} · -> 1 náhradných videí, čakajú na ÁNO/NIE v  |
 | 2026-12-14 14:42 | metriky | Automatika: Metriky | ok | -> 0 hodnôt do C:\Users\matej\Music\Marketing\lavide-video\strategy\metriky.csv · -> C:\Users\matej\Music\Marketing\lavide-video\strategy\ty |
 | 2026-12-14 14:21 | zabery | Hľadám nové zábery | ok | -> vlastné: 0 nových klipov z 0 videí · náhľadové listy: 24 klipov -> C:\Users\matej\Music\Marketing\lavide-video\footage\archive/sheet-*.jp |
 | 2026-12-14 14:12 | zverejnenie | Buffer | ok | -> Buffer: 0 nových príspevkov naplánovaných. Vo fronte: tt-noc 1, tt-vnutro 1, tt-hudba 0. |
