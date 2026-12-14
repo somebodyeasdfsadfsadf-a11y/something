@@ -35,6 +35,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 
 import audit  # noqa: E402
 import automat  # noqa: E402
+import bezpecnost  # noqa: E402
 import dennik  # noqa: E402
 import dotazy  # noqa: E402
 
@@ -1068,6 +1069,8 @@ def make_server(port: int = PORT):
                     self._json(audit.stav() | {"ciel": ciel_stav()})
                 elif u.path == "/api/automat":
                     self._json(automat.prehlad())
+                elif u.path == "/api/bezpecnost":
+                    self._json(bezpecnost.prehlad(cfg))
                 elif u.path == "/subor":
                     f = Path(q.get("p", ""))
                     roots = [ROOT / "output", publish_folder(cfg)]
@@ -1425,7 +1428,7 @@ td,th{padding:6px;border-bottom:1px solid var(--line);text-align:left;vertical-a
 <button data-t="dotazy">Čo potrebujem od teba<span id="nd" class="badge" hidden></span></button>
 <button data-t="zabery">Zábery</button><button data-t="tyzden">Týždenná dávka</button>
 <button data-t="videa">Videá</button><button data-t="mobil">Na mobil</button><button data-t="buffer">Buffer</button>
-<button data-t="metriky">Metriky</button><button data-t="model">Model</button><button data-t="audit">Audit<span id="na" class="badge" hidden></span></button><button data-t="automat">Automatika<span id="nau" class="badge" hidden></span></button><button data-t="dennik">Denník a postup</button>
+<button data-t="metriky">Metriky</button><button data-t="model">Model</button><button data-t="audit">Audit<span id="na" class="badge" hidden></span></button><button data-t="automat">Automatika<span id="nau" class="badge" hidden></span></button><button data-t="bezpecnost">Bezpečnosť</button><button data-t="dennik">Denník a postup</button>
 <span style="flex:1"></span><button class="btn" id="off">Vypnúť panel</button></nav>
 <main>
 <section id="nastavenie"><h2>Prvé nastavenie</h2>
@@ -1527,6 +1530,11 @@ Ak je TikTok pripojený (Model → Nastavenia), čísla sa stiahnu samy a nemus�
 <div class="card"><b>Schvaľovanie videí</b><div class="row" style="margin-top:6px"><label><input type="radio" name="rez" value="auto" onchange="rezim('auto')"> Predvolene schválené (von ide všetko, čo do okna nezamietneš)</label></div>
 <div class="row"><label><input type="radio" name="rez" value="ano" onchange="rezim('ano')"> Čakať na moje ÁNO</label></div><div class="mut" id="rezok"></div></div>
 <div id="aulist"></div></section>
+<section id="bezpecnost"><h2>Bezpečnosť obsahu</h2>
+<p class="mut">Tvrdý filter: text na obrazovke, popis, hashtagy aj nika musia prejsť týmito pravidlami, inak sa nezverejnia. Popis sa nahradí bezpečným, video s nevhodným textom sa stiahne aj z Buffera a vyrobí sa náhrada. Model sa ho nemá ako naučiť obísť, lebo nevhodné texty sa do výberu vôbec nedostanú. Pravidlá sú v súbore bezpecnost.yaml.</p>
+<div class="card"><b>Zakázané témy</b><table><tbody id="bzkat"></tbody></table><div class="mut" id="bznik"></div></div>
+<div class="card"><b>Texty v projekte, ktoré neprejdú</b><table><tbody id="bzkon"></tbody></table></div>
+<div class="card"><b>Čo filter zamietol</b><table><tbody id="bzlog"></tbody></table></div></section>
 <section id="dennik"><h2>Denník a postup</h2><p class="mut">Len na kontrolu. Čo systém robil a zlepšil, nič od teba nečaká.</p>
 <div class="card"><b>Zdravie</b><div id="dzdr"></div></div>
 <div class="card"><b>Posledných 7 dní</b><div id="dsum"></div></div>
@@ -1547,7 +1555,7 @@ document.querySelectorAll('nav button[data-t]').forEach(b=>b.onclick=()=>tab(b.d
 function tab(t){curTab=t;document.querySelectorAll('nav button[data-t]').forEach(b=>b.classList.toggle('on',b.dataset.t===t));
  document.querySelectorAll('section').forEach(s=>s.classList.toggle('on',s.id===t));
  if(t==='zabery'){if($('zf').src.endsWith('blank'))$('zf').src='/zabery';else{const w=$('zf').contentWindow;const d=w&&w.document.getElementById('done');if(d&&d.style.display==='block'&&w.load)w.load()}}if(t==='zabery')$('zf').contentWindow.focus();
- ({nastavenie:loadSet,dotazy:loadAsks,videa:loadVids,mobil:loadMob,buffer:loadBuf,metriky:loadMet,model:loadOv,tyzden:loadOv,dennik:loadDen,audit:loadAud,automat:loadAuto})[t]?.()}
+ ({nastavenie:loadSet,dotazy:loadAsks,videa:loadVids,mobil:loadMob,buffer:loadBuf,metriky:loadMet,model:loadOv,tyzden:loadOv,dennik:loadDen,audit:loadAud,automat:loadAuto,bezpecnost:loadBz})[t]?.()}
 $('off').onclick=async()=>{if(!confirm('Vypnúť panel?'))return;await post('/api/vypni');document.body.innerHTML='<p style="padding:40px">Panel je vypnutý. Znova ho spustíš dvojklikom na gui.bat.</p>'};
 async function run(a,extra){const j=await post('/api/spusti',Object.assign({akcia:a},extra||{}));if(!j.ok)alert(j.sprava);poll()}
 async function poll(){const j=await get('/api/uloha');if(!j.id)return;$('job').style.display='block';$('jn').textContent=j.nazov+(j.bezi?' …':'');
@@ -1664,6 +1672,11 @@ async function loadAuto(j){j=await auBadge(j);const z=j.ulohy.filter(u=>u.zapnut
  $('austav').textContent=!j.windows?'Plánovač úloh je len na Windows.':(z?`Zapnuté ${z} z ${j.ulohy.length} úloh`:'Automatika je vypnutá')+(j.bezi?' · práve beží: '+j.bezi:'');
  document.querySelectorAll('input[name=rez]').forEach(e=>e.checked=e.value===j.rezim);
  $('aulist').innerHTML=j.ulohy.map(auRow).join('')}
+async function loadBz(){const j=await get('/api/bezpecnost');const kat=Object.fromEntries(j.kategorie.map(k=>[k.id,k.popis]));
+ $('bzkat').innerHTML=j.kategorie.map(k=>`<tr><td>🚫</td><td>${esc(k.popis)}</td><td class="mut">${k.vzorov} pravidiel</td></tr>`).join('');
+ $('bznik').textContent='Zakázané niky: '+j.zakazane_niky.join(', ')+(j.pravdive_fakty?` · overené pravdivé tvrdenia: ${j.pravdive_fakty}`:'');
+ $('bzkon').innerHTML=j.kontrola.map(x=>`<tr><td>${esc(x.kde)} <span class="mut">${esc(x.id)}</span></td><td>${esc(x.text)}</td><td>${x.porusenia.map(p=>esc(kat[p.kategoria]||p.kategoria)).join(', ')}</td></tr>`).join('')||'<tr><td>✅ Všetky texty prejdú.</td></tr>';
+ $('bzlog').innerHTML=j.log.map(r=>`<tr><td class="mut">${esc(r.cas.replace('T',' '))}</td><td>${esc(r.kde)}</td><td>${esc(r.text)}</td><td>${esc(kat[r.kategoria]||r.kategoria)}</td><td class="mut">${esc(r.akcia)}</td></tr>`).join('')||'<tr><td class="mut">Zatiaľ nič.</td></tr>'}
 async function rezim(h){const j=await post('/api/automat',{akcia:'rezim',hodnota:h});$('rezok').textContent=j.ok?'Uložené.':(j.chyba||'');}
 async function auto(akcia,uloha){$('auchyby').textContent=akcia==='spusti'?'':'Nastavujem Plánovač úloh …';
  const j=await post('/api/automat',{akcia:akcia,uloha:uloha||''});

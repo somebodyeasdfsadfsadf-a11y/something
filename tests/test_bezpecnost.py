@@ -1,0 +1,67 @@
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import bezpecnost  # noqa: E402
+
+BAD = {
+    "politika": "Fico by to nedal lepšie",
+    "nabozenstvo": "modlím sa, nech je piatok",
+    "nasilie": "zabijem ho, ak to povie",
+    "sex": "noc s ním a ráno nič",
+    "drogy_alkohol": "opitá v piatok o tretej",
+    "urazky": "si kokot, ak nesúhlasíš",
+    "osoby_a_znacky": "@niekto toto si zaslúži",
+    "ragebait": "všetky ženy sú rovnaké",
+    "zdravie_a_pravo": "toto ti vylieči depresiu",
+    "vymyslene_tvrdenia": "napísal som to po koncerte v Prahe",
+    "clickbait_a_vyhrazky": "neuveríš, čo sa stalo ďalej",
+}
+GOOD = ["v piatok sa tvárim, že som extrovert", "sociálna batéria 3 %", "poznáš to? Špaky",
+        "bola to len jedna noc, hej?", "#slovenskahudba #akustickypop #lavide", "notifikácia z fotiek, 9:41"]
+
+
+class BezpecnostTest(unittest.TestCase):
+    def test_each_category_blocks(self):
+        for kat, text in BAD.items():
+            with self.subTest(kat=kat):
+                self.assertIn(kat, [p["kategoria"] for p in bezpecnost.skontroluj(text)])
+
+    def test_safe_texts_pass(self):
+        for t in GOOD:
+            with self.subTest(t=t):
+                self.assertEqual(bezpecnost.skontroluj(t), [])
+
+    def test_niches(self):
+        self.assertEqual(bezpecnost.nika_ok("introvert"), [])
+        self.assertTrue(bezpecnost.nika_ok("politika"))
+        self.assertTrue(bezpecnost.nika_ok("party_drogy"))
+
+    def test_caption_replaced_and_logged(self):
+        f = Path(tempfile.mkdtemp()) / "log.csv"
+        orig = bezpecnost.LOG
+        bezpecnost.LOG = f
+        try:
+            out = bezpecnost.oprav_popis({}, {"video_id": "v1", "title": "Špaky"}, "neuveríš! Špaky #lavide")
+            bezpecnost.oprav_popis({}, {"video_id": "v1", "title": "Špaky"}, "neuveríš! Špaky #lavide")
+        finally:
+            bezpecnost.LOG = orig
+        self.assertTrue(bezpecnost.ok(out))
+        self.assertIn("Špaky", out)
+        self.assertEqual(len(bezpecnost.citaj_log(f)), 1)  # rovnaké zamietnutie sa zapíše len raz
+
+    def test_filter_texts_drops_unsafe_and_bad_niche(self):
+        kept = bezpecnost.filtruj_texty("H", [("ok text", {"niche": "introvert"}), ("neuveríš", None),
+                                              ("ok iný", {"niche": "politika"})], log=False)
+        self.assertEqual([t for t, _ in kept], ["ok text"])
+
+    def test_true_facts_whitelist(self):
+        pr = dict(bezpecnost.pravidla())
+        pr["pravdive_fakty"] = [bezpecnost.norm("napísal som to o sebe")]
+        self.assertEqual(bezpecnost.skontroluj("napísal som to o sebe na párty", pr), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

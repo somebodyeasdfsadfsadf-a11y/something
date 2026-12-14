@@ -1,0 +1,218 @@
+"""PR-bezpečnosť obsahu: tvrdý filter textov na obrazovke, popisov, hashtagov a ník (pravidlá v bezpecnost.yaml).
+
+    python bezpecnost.py kontrola    # prejde všetky texty projektu a vypíše, čo neprejde a prečo
+
+Nie je to váha modelu: čo neprejde, do výberu sa nedostane, takže sa model nemá ako naučiť filter obchádzať.
+- text na obrazovke neprejde -> video sa nevyrobí / nezverejní (automatika ho stiahne a vyrobí náhradu)
+- popis alebo hashtagy neprejdú -> nahradia sa bezpečným popisom z bezpecnost.yaml
+Každé zamietnutie sa zapíše do strategy/bezpecnost-log.csv (karta Bezpečnosť v paneli).
+"""
+from __future__ import annotations
+
+import csv
+import datetime as dt
+import re
+import sys
+import unicodedata
+from functools import lru_cache
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+PRAVIDLA = ROOT / "bezpecnost.yaml"
+LOG = ROOT / "strategy" / "bezpecnost-log.csv"
+LOG_FIELDS = ["cas", "kde", "video_id", "text", "kategoria", "vzor", "akcia"]
+
+
+def norm(s: str) -> str:
+    s = unicodedata.normalize("NFKD", (s or "").lower())
+    return "".join(c for c in s if not unicodedata.combining(c))
+
+
+@lru_cache(maxsize=4)
+def _load(path: str, mtime: float) -> dict:
+    import yaml
+    d = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
+    kat = {}
+    for k, v in (d.get("kategorie") or {}).items():
+        kat[k] = {"popis": (v or {}).get("popis", k), "vzory": [(p, re.compile(p)) for p in (v or {}).get("vzory") or []]}
+    return {"kategorie": kat, "zakazane_niky": {norm(x) for x in d.get("zakazane_niky") or []},
+            "pravdive_fakty": [norm(x) for x in d.get("pravdive_fakty") or [] if x],
+            "bezpecne_popisy": list(d.get("bezpecne_popisy") or ["{title} od LaVide"]),
+            "bezpecne_hashtagy": str(d.get("bezpecne_hashtagy") or "#lavide")}
+
+
+def pravidla(path: Path | None = None) -> dict:
+    path = path or PRAVIDLA
+    if not path.exists():  # bez súboru pravidiel by filter nič nechránil: radšej chyba
+        raise FileNotFoundError(f"Chýba {path.name}: bez pravidiel bezpečnosti sa nič nezverejní.")
+    return _load(str(path), path.stat().st_mtime)
+
+
+def skontroluj(text: str, pr: dict | None = None) -> list[dict]:
+    """[{kategoria, popis, vzor}] porušení; prázdne = text je v poriadku."""
+    pr = pr or pravidla()
+    t = norm(text)
+    for f in pr["pravdive_fakty"]:  # overené pravdivé vety neblokujú pravidlo o vymyslených tvrdeniach
+        t = t.replace(f, " ")
+    out = []
+    for k, c in pr["kategorie"].items():
+        for p, rx in c["vzory"]:
+            if rx.search(t):
+                out.append({"kategoria": k, "popis": c["popis"], "vzor": p})
+                break
+    return out
+
+
+def ok(text: str, pr: dict | None = None) -> bool:
+    return not skontroluj(text, pr)
+
+
+def nika_ok(nika: str, pr: dict | None = None) -> list[dict]:
+    pr = pr or pravidla()
+    n = norm(nika).replace("_", " ")
+    out = skontroluj(n, pr)
+    if norm(nika) in pr["zakazane_niky"] or n.replace(" ", "_") in pr["zakazane_niky"]:
+        out.append({"kategoria": "zakazana_nika", "popis": "nika je na zozname zakázaných", "vzor": nika})
+    return out
+
+
+def bezpecny_popis(title: str, i: int = 0, pr: dict | None = None) -> str:
+    pr = pr or pravidla()
+    cands = [c.format(title=title) for c in pr["bezpecne_popisy"]]
+    cands = [c for c in cands if ok(c, pr)] or [f"{title} od LaVide"]
+    tags = pr["bezpecne_hashtagy"] if ok(pr["bezpecne_hashtagy"], pr) else "#lavide"
+    return f"{cands[i % len(cands)]}\n\n{tags}"
+
+
+def zapis(kde: str, video_id: str, text: str, porusenia: list[dict], akcia: str, f: Path | None = None) -> None:
+    """Zápis do logu, každá kombinácia (kde, video/text, kategória) len raz."""
+    f = f or LOG
+    old = set()
+    if f.exists():
+        with open(f, encoding="utf-8-sig", newline="") as fh:
+            old = {(r["kde"], r["video_id"], r["text"], r["kategoria"]) for r in csv.DictReader(fh)}
+    rows = [{"cas": dt.datetime.now().isoformat(timespec="minutes"), "kde": kde, "video_id": video_id,
+             "text": " ".join(text.split())[:200], "kategoria": p["kategoria"], "vzor": p["vzor"], "akcia": akcia}
+            for p in porusenia]
+    rows = [r for r in rows if (r["kde"], r["video_id"], r["text"], r["kategoria"]) not in old]
+    if not rows:
+        return
+    f.parent.mkdir(parents=True, exist_ok=True)
+    new = not f.exists()
+    with open(f, "a", encoding="utf-8", newline="") as fh:
+        w = csv.DictWriter(fh, fieldnames=LOG_FIELDS)
+        if new:
+            w.writeheader()
+        w.writerows(rows)
+
+
+def citaj_log(f: Path | None = None) -> list[dict]:
+    f = f or LOG
+    if not f.exists():
+        return []
+    with open(f, encoding="utf-8-sig", newline="") as fh:
+        return list(csv.DictReader(fh))
+
+
+# ------------------------------------------------------------------ použitie v reťazci
+
+
+def filtruj_texty(hook_id: str, texty: list[tuple[str, dict | None]], pr: dict | None = None,
+                  log: bool = True) -> list[tuple[str, dict | None]]:
+    """Pri plánovaní dávky: texty na obrazovke, ktoré neprejdú, vypadnú; popis riadku, ktorý neprejde, sa
+    označí (nahradí sa pri zverejnení). Nika riadku musí prejsť, inak vypadne celý riadok."""
+    pr = pr or pravidla()
+    out = []
+    for text, row in texty:
+        por = skontroluj(text, pr) + (nika_ok((row or {}).get("niche", ""), pr) if row else [])
+        if por:
+            if log:
+                zapis("text na obrazovke", hook_id, text, por, "vyradené z dávky")
+            continue
+        out.append((text, row))
+    return out
+
+
+def oprav_popis(cfg: dict, v: dict, cap: str, i: int = 0, pr: dict | None = None) -> str:
+    """Pri zverejnení: popis + hashtagy, ktoré neprejdú, nahradí bezpečným (a zapíše prečo)."""
+    pr = pr or pravidla()
+    por = skontroluj(cap, pr)
+    if not por:
+        return cap
+    nove = bezpecny_popis(v.get("title", "LaVide"), i, pr)
+    zapis("popis", v.get("video_id", ""), cap, por, "nahradené bezpečným popisom")
+    return nove
+
+
+def video_ok(v: dict, pr: dict | None = None, log: bool = True) -> list[dict]:
+    """Text na obrazovke a nika hotového videa (záchranná kontrola pred zverejnením)."""
+    pr = pr or pravidla()
+    nika = (v.get("caption_row") or {}).get("niche", "")
+    por = skontroluj(v.get("overlay", ""), pr) + (nika_ok(nika, pr) if nika else [])
+    if por and log:
+        zapis("hotové video", v.get("video_id", ""), v.get("overlay", ""), por, "nezverejní sa, vyrobí sa náhrada")
+    return por
+
+
+def kontrola_projektu(cfg: dict) -> list[dict]:
+    """Všetky texty projektu: captions.csv, caption-sablony.csv, popisy v config.yaml, niky účtov."""
+    pr = pravidla()
+    S = ROOT / "strategy"
+    out = []
+
+    def add(kde: str, ident: str, text: str, por: list[dict]) -> None:
+        if por:
+            out.append({"kde": kde, "id": ident, "text": text[:200], "porusenia": por})
+
+    for f, cols in ((S / "captions.csv", ("on_screen_text", "caption", "hashtags", "niche")),
+                    (S / "caption-sablony.csv", ("text", "niche"))):
+        if f.exists():
+            with open(f, encoding="utf-8-sig", newline="") as fh:
+                for i, r in enumerate(csv.DictReader(fh), 2):
+                    for c in cols:
+                        t = r.get(c) or ""
+                        if t:
+                            add(f"{f.name} ({c})", r.get("hook_id") or r.get("id") or f"riadok {i}", t,
+                                nika_ok(t, pr) if c == "niche" else skontroluj(t, pr))
+    for i, c in enumerate(cfg.get("captions") or []):
+        add("config.yaml (captions)", str(i + 1), c, skontroluj(c, pr))
+    add("config.yaml (hashtags)", "", str(cfg.get("hashtags") or ""), skontroluj(str(cfg.get("hashtags") or ""), pr))
+    for u in ((cfg.get("publish") or {}).get("buffer") or {}).get("ucty") or []:
+        for n in u.get("niky") or []:
+            add("zameranie účtu", str(u.get("nazov")), str(n), nika_ok(str(n), pr))
+    # dedup podľa (kde, id, text)
+    seen, uniq = set(), []
+    for x in out:
+        k = (x["kde"], x["id"], x["text"])
+        if k not in seen:
+            seen.add(k)
+            uniq.append(x)
+    return uniq
+
+
+def prehlad(cfg: dict) -> dict:
+    """Pre panel: pravidlá, posledné zamietnutia, kontrola textov a ník."""
+    pr = pravidla()
+    return {"kategorie": [{"id": k, "popis": c["popis"], "vzorov": len(c["vzory"])} for k, c in pr["kategorie"].items()],
+            "zakazane_niky": sorted(pr["zakazane_niky"]), "pravdive_fakty": len(pr["pravdive_fakty"]),
+            "log": list(reversed(citaj_log()[-150:])), "kontrola": kontrola_projektu(cfg)}
+
+
+def main(argv: list[str]) -> None:
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError):
+            pass
+    if not argv or argv[0] != "kontrola":
+        sys.exit(__doc__)
+    sys.path.insert(0, str(ROOT))
+    import lavide
+    hits = kontrola_projektu(lavide.load_config(ROOT / "config.yaml"))
+    for h in hits:
+        print(f"  ! {h['kde']} {h['id']}: {', '.join(p['kategoria'] for p in h['porusenia'])} · {h['text'][:90]}")
+    print(f"  bezpečnosť: {len(hits)} textov neprejde (pri zverejnení sa nahradia alebo vyradia)")
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

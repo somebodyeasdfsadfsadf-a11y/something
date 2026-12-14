@@ -35,6 +35,9 @@ from zoneinfo import ZoneInfo
 
 import yaml
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import bezpecnost  # noqa: E402  PR-bezpečnosť obsahu (bezpecnost.yaml)
+
 ROOT = Path(__file__).resolve().parent
 VIDEO_EXT = {".mp4", ".mov", ".m4v", ".webm", ".mkv"}
 IMAGE_EXT = {".jpg", ".jpeg", ".png", ".webp"}
@@ -716,6 +719,7 @@ def plan_variants(cfg: dict, song: str, hooks: list[dict], n: int, seed: str, qu
             extra += [o.format(title=meta["title"]) for o in meta.get("overlays_all", [])]
         t += [(o, None) for o in extra]
         t = [x for x in t if (h["hook_id"], x[0]) not in bad_texts] or t
+        t = bezpecnost.filtruj_texty(h["hook_id"], t, log=not quiet)  # PR-bezpečnosť: tvrdé pravidlo, nie váha
         texts[h["hook_id"]] = t or [("", None)]
     # smooth weighted round robin: weight = hook weight x number of its texts, so every caption gets used
     live = [h for h in hooks if h["vaha"] > 0] or hooks
@@ -1170,6 +1174,11 @@ def slots(cfg: dict, n: int, start: dt.date | None, taken: set[str]) -> list[dt.
 
 
 def caption(cfg: dict, v: dict, i: int) -> str:
+    """Popis + hashtagy; čo neprejde PR-bezpečnosťou (bezpecnost.yaml), nahradí sa bezpečným."""
+    return bezpecnost.oprav_popis(cfg, v, _caption(cfg, v, i), i)
+
+
+def _caption(cfg: dict, v: dict, i: int) -> str:
     cr = v.get("caption_row")
     if cr and (cr.get("caption") or "").strip():
         tags = (cr.get("hashtags") or "").strip()
@@ -1284,6 +1293,19 @@ def load_approval(cfg: dict, song: str) -> dict[str, int]:
         return {}
 
 
+def set_votes(cfg: dict, song: str, votes: dict[str, int]) -> None:
+    f = p(cfg, "output") / song / "schvalenie.json"
+    try:
+        d = json.loads(f.read_text(encoding="utf-8"))
+        if not isinstance(d.get("hlasy"), dict):
+            d = {"hlasy": {}}
+    except (OSError, ValueError, AttributeError):
+        d = {"hlasy": {}}
+    d["hlasy"].update(votes)
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(json.dumps(d, ensure_ascii=False, indent=1), encoding="utf-8")
+
+
 def approval_mode(cfg: dict) -> tuple[str, float]:
     """(režim, okno na veto v h): auto = video bez hlasu ide von po okne (NIE ho zastaví), ano = len s ÁNO."""
     pc = cfg.get("publish") or {}
@@ -1327,6 +1349,11 @@ def cmd_publish(cfg: dict, song: str, start: str | None, confirm: bool, only_app
         sys.exit("Najprv spusti render.")
     variants = json.loads(vf.read_text(encoding="utf-8"))
     ap = load_approval(cfg, song)
+    unsafe = [v for v in variants if ap.get(v["video_id"]) != 0 and bezpecnost.video_ok(v)]
+    if unsafe:  # text na obrazovke alebo nika neprejde: ako NIE (automatika stiahne z plánu a vyrobí náhradu)
+        set_votes(cfg, song, {v["video_id"]: 0 for v in unsafe})
+        ap = load_approval(cfg, song)
+        print(f"  ! PR-bezpečnosť: {len(unsafe)} videí sa nezverejní (dôvod v karte Bezpečnosť), vyrobí sa náhrada")
     before = len(variants)
     variants, waiting = publishable(cfg, variants, ap, only_approved)
     if before != len(variants):
