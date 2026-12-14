@@ -16,13 +16,23 @@ import requests
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "footage" / "archive"
 CLIPS, LIC, REJ = OUT / "clips", OUT / "LICENSES.csv", OUT / "rejected.txt"
-UA = {"User-Agent": "lavide-footage-tool/0.1 (hobby music project; polite, low rate)"}
+import os
+_c = os.environ.get("LAVIDE_CONTACT", "")
+UA = {"User-Agent": "lavide-footage-tool/0.2 (personal, non-commercial" + (f"; {_c}" if _c else "") + ") python-requests"}
 COMMONS = "https://commons.wikimedia.org/w/api.php"
 IA_SEARCH, IA_META = "https://archive.org/advancedsearch.php", "https://archive.org/metadata/"
 # obsah, ktorý nechceme (značky, ľudia v popredí, alkohol/cigarety, titulky, zvieratá/mapy/animácie...)
-BAD = re.compile(r"logo|brand|advert|commercial|trailer|interview|speech|press|conference|portrait|selfie|smok|cigar|beer|wine|"
-                 r"alcohol|vodka|bar\b|party|concert|animation|simulation|map|globe|satellite|screencast|lecture|news|"
-                 r"war|army|military|police|protest|nude|sex|baby|child|school", re.I)
+BAD = re.compile(
+    r"logo|brand|advert|commercial|trailer|bumper|promo|interview|speech|press|conference|portrait|selfie|smok|cigar|beer|wine|"
+    r"alcohol|vodka|\bbar\b|party|concert|animation|simulation|\bmap\b|globe|satellite|screencast|lecture|news|tutorial|training|"
+    r"how to|steps? to|walkthrough|covid|hiv|health|clinical|patient|care\b|supervision|"
+    r"war|army|navy|air force|military|soldier|marine|kfor|nato|anglico|exercise|march\b|police|officer|tased|taser|arrest|"
+    r"shoot|shootout|crash|impact|dashcam|bodycam|body cam|security camera|suspect|kidnap|secuestro|"
+    r"president|minister|senator|politic|first lady|white house|ceremony|mission|artemis|orion|nasa|space|moon|earth at night|"
+    r"hurricane|protest|nude|sex|baby|child|kids|school|wedding|funeral|zoo|animal|\b1[0-9]{3}\b|colori[sz]ed|b-roll|\bsvs\b",
+    re.I)
+BAD_META = re.compile(r"army|navy|air force|marine corps|department of|white house|nasa|ministry|government|police|"
+                      r"military|congress|senate|u\.s\.|unodc|who\b|united nations", re.I)
 QUERIES = ["tram", "tram ride", "bus window", "train window", "street walking", "empty street", "night street", "night city",
            "rain window", "rain street", "puddle", "stairs", "corridor", "elevator", "room", "window curtain", "kitchen",
            "hands", "feet walking", "bicycle", "underground station", "escalator", "parking lot", "highway night",
@@ -32,15 +42,20 @@ PD_RE = re.compile(r"^(cc0|cc-zero|public domain|pd\b)", re.I)
 BY_RE = re.compile(r"^cc[ -]by( |-)(\d|$)", re.I)       # CC BY x.y (NIE -SA / -NC / -ND)
 
 
+class RateLimited(Exception):
+    pass
+
+
 def get(url, **kw):
-    for _ in range(8):
+    """Slušne: rešpektuje Retry-After; pri dlhom limite hodí RateLimited (beh sa dá bezpečne zopakovať, hotové sa nesťahuje znova)."""
+    for attempt in range(3):
         r = requests.get(url, headers=UA, timeout=60, **kw)
         if r.status_code in (429, 503):
-            wait = int(r.headers.get("retry-after", 10))
-            if wait > 90: raise RuntimeError(f"server žiada čakať {wait}s (limit) - skús neskôr: {url[:80]}")
-            time.sleep(wait + 2); continue
+            wait = int(r.headers.get("retry-after", 30) or 30)
+            if wait > 900 or attempt == 2: raise RateLimited(f"Wikimedia žiada čakať {wait}s")
+            print(f"  ... limit servera, čakám {wait}s"); r.close(); time.sleep(wait + 3); continue
         r.raise_for_status(); return r
-    raise RuntimeError(f"príliš veľa pokusov: {url}")
+    raise RateLimited("príliš veľa pokusov")
 
 
 def licence_ok(name: str, allow_by: bool) -> bool:
@@ -56,24 +71,32 @@ def strip_html(s): return re.sub(r"<[^>]+>", "", s or "").strip()
 def commons_candidates(queries, allow_by, min_h, per_q):
     seen = {}
     for q in queries:
-        p = {"action": "query", "format": "json", "generator": "search", "gsrsearch": f"filetype:video {q}",
-             "gsrnamespace": 6, "gsrlimit": per_q, "prop": "imageinfo", "iiprop": "url|size|extmetadata|mime"}
-        try: pages = get(COMMONS, params=p).json().get("query", {}).get("pages", {})
+        p = {"action": "query", "format": "json", "formatversion": 2, "generator": "search", "gsrsearch": f"filetype:video {q}",
+             "gsrnamespace": 6, "gsrlimit": per_q, "prop": "videoinfo", "viprop": "url|size|derivatives|extmetadata"}
+        try: pages = get(COMMONS, params=p).json().get("query", {}).get("pages", [])
         except Exception as e: print("  ! hľadanie", q, e); continue
-        for pg in pages.values():
-            ii = (pg.get("imageinfo") or [{}])[0]; m = ii.get("extmetadata", {})
+        for pg in pages:
+            ii = (pg.get("videoinfo") or [{}])[0]; m = ii.get("extmetadata", {})
+            if not ii: continue
             lic = m.get("LicenseShortName", {}).get("value", "")
             title = pg["title"].removeprefix("File:")
+            meta = " ".join(strip_html(m.get(k, {}).get("value", "")) for k in ("Artist", "Credit", "Categories"))
             w, h, dur = ii.get("width", 0), ii.get("height", 0), ii.get("duration", 0) or 0
-            if not licence_ok(lic, allow_by) or BAD.search(title) or max(w, h) < min_h or dur < 5 or ii.get("size", 0) > 400e6:
+            if not licence_ok(lic, allow_by) or BAD.search(title) or BAD_META.search(meta) or dur < 5:
                 continue
-            if h < min_h and w < min_h * 9 // 16 + 1: continue
+            # zdroje na stiahnutie: transkódy (menšie) od najväčšieho po najmenší s výškou >= min_h, nakoniec originál (ak nie je obrovský)
+            short = lambda d: min(d.get("width", 0), d.get("height", 0))
+            ders = sorted((d for d in ii.get("derivatives", []) if "webm" in d.get("type", "") and short(d) >= min_h),
+                          key=lambda d: d["width"])
+            urls = [d["src"] for d in ders]
+            if min(w, h) >= min_h and ii.get("size", 0) <= 120e6: urls.append(ii["url"].split("?")[0])
+            if not urls: continue
             cid = f"cm-{pg['pageid']}"
-            seen[cid] = dict(id=cid, source="wikimedia-commons", title=title, url=ii["descriptionurl"], file=ii["url"], w=w, h=h,
+            seen[cid] = dict(id=cid, source="wikimedia-commons", title=title, url=ii["descriptionurl"], file=urls[0], files=urls, w=w, h=h,
                              dur=float(dur), licence=lic, licence_url=strip_html(m.get("LicenseUrl", {}).get("value", "")),
                              author=strip_html(m.get("Artist", {}).get("value", ""))[:120],
                              attribution=("ano" if BY_RE.match(lic) else "nie"))
-        time.sleep(1.5)
+        time.sleep(2)
     return list(seen.values())
 
 
@@ -134,6 +157,8 @@ def write_lic(rows):
     cols = ["clip_id", "file", "source", "title", "url", "licence", "licence_url", "author", "attribution_required", "download_date", "segment_start_s"]
     with LIC.open("w", newline="", encoding="utf-8") as f:
         w = csv.DictWriter(f, cols); w.writeheader(); w.writerows(rows)
+    by = sorted({f'{r["title"]} / {r["author"]} / {r["licence"]} / {r["url"]}' for r in rows if r["attribution_required"] == "ano"})
+    (OUT / "ATTRIBUTION.txt").write_text("\n".join(by) + ("\n" if by else ""), encoding="utf-8")
 
 
 def sheet():
@@ -171,9 +196,17 @@ def run(a):
         if len(lic) >= a.target: break
         src = tmpdir / (c["id"] + Path(c["file"]).suffix)
         try:
-            with get(c["file"], stream=True) as r, src.open("wb") as f:
-                for ch in r.iter_content(1 << 20): f.write(ch)
+            for u in c.get("files", [c["file"]]):
+                try:
+                    with get(u, stream=True) as r, src.open("wb") as f:
+                        for ch in r.iter_content(1 << 20): f.write(ch)
+                    break
+                except requests.HTTPError as e:
+                    print("   (zdroj nejde, skúšam ďalší)", e.response.status_code); continue
             pr = probe(src); dur = float(pr[-1]) if pr else 0
+        except RateLimited as e:
+            print(f"\n!! {e}. Hotové klipy sú uložené ({len(lic)}). Spusti ten istý príkaz znova o ~15 minút, nadviaže a nič sa nesťahuje dvakrát.")
+            src.unlink(missing_ok=True); break
         except Exception as e:
             print("  ! preskočené", c["id"], e); src.unlink(missing_ok=True); continue
         today = dt.date.today().isoformat()
@@ -181,7 +214,7 @@ def run(a):
             lic.append(dict(clip_id=out.stem, file=str(out.relative_to(ROOT)), source=c["source"], title=c["title"], url=c["url"],
                             licence=c["licence"], licence_url=c["licence_url"], author=c["author"], attribution_required=c["attribution"],
                             download_date=today, segment_start_s=f"{ss:.1f}"))
-        src.unlink(missing_ok=True); write_lic(lic); print("  +", c["id"], c["title"][:50], c["licence"]); time.sleep(1)
+        src.unlink(missing_ok=True); write_lic(lic); print("  +", c["id"], c["title"][:50], c["licence"]); time.sleep(a.pause)
     write_lic(lic); sheet()
 
 
@@ -190,8 +223,12 @@ if __name__ == "__main__":
     ap.add_argument("cmd", choices=["run", "sheet"])
     ap.add_argument("--target", type=int, default=80, help="cieľový počet klipov")
     ap.add_argument("--per-file", type=int, default=2); ap.add_argument("--seg", type=float, default=6.0)
-    ap.add_argument("--min-height", type=int, default=1000, help="min. rozlíšenie zdroja (nízke by po crope 9:16 bolo rozmazané)")
+    ap.add_argument("--min-height", type=int, default=720, help="min. kratšia strana zdroja (px) (nízke by po crope 9:16 bolo rozmazané)")
     ap.add_argument("--per-query", type=int, default=30); ap.add_argument("--queries", nargs="*")
+    ap.add_argument("--pause", type=float, default=8.0, help="pauza medzi sťahovaniami (s)")
+    ap.add_argument("--contact", help="e-mail/URL do User-Agent (Wikimedia o to žiada); alebo premenná LAVIDE_CONTACT")
     ap.add_argument("--allow-by", action="store_true", help="povoliť CC BY (uvádzať autora podľa LICENSES.csv)")
     ap.add_argument("--ia", nargs="*", metavar="KOLEKCIA", help="pridať Internet Archive kolekcie (napr. prelinger)")
-    a = ap.parse_args(); sheet() if a.cmd == "sheet" else run(a)
+    a = ap.parse_args()
+    if a.contact: UA["User-Agent"] = f"lavide-footage-tool/0.2 (personal, non-commercial; {a.contact}) python-requests"
+    sheet() if a.cmd == "sheet" else run(a)
