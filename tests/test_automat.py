@@ -58,8 +58,10 @@ class AutomatTest(unittest.TestCase):
 
     def test_steps(self):
         _, st = automat.kroky("buffer", FakeGui())
-        self.assertEqual([s[0] for s in st][1:], ["zverejni spaky", "buffer"])
-        self.assertTrue(st[0][2] and st[1][2])  # príprava schválených je nepovinná
+        self.assertEqual([s[0] for s in st][0], "zverejni spaky")
+        self.assertEqual(st[-1][0], "buffer")
+        self.assertEqual(len(st), 4)
+        self.assertTrue(all(x[2] for x in st[:3]))  # príprava, zrušenie a náhrady sú nepovinné
         self.assertEqual(automat.kroky("tyzden", FakeGui())[1][0][0], "tyzden spaky")
         self.assertEqual(len(automat.kroky("buffer", FakeGui(ws=""))[1]), 1)
 

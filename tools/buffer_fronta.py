@@ -39,6 +39,32 @@ def api_key() -> str:
     return os.environ.get("BUFFER_API_KEY") or read_env(ENV).get("BUFFER_API_KEY", "")
 
 
+def unsafe_items(folder: Path, tz, rows: list[dict], log=print) -> list[str]:
+    """video_id naplánovaných (ešte nezverejnených) videí, ktorých popis, text na obrazovke alebo nika neprejde
+    pravidlami bezpecnost.yaml. Text na obrazovke a nika sú z logu videí."""
+    import bezpecnost
+    by_vid = {r.get("video_id"): r for r in rows if r.get("video_id")}
+    out = []
+    for it in pub.folder_items(folder, tz, dt.datetime.now(tz)):
+        vid = it["mp4"].stem.split("_", 1)[-1]
+        r = by_vid.get(vid) or {}
+        texts = pub.read_item_texts(it["txt"])
+        por = []
+        for kde, t in (("popis vo fronte", texts.get("tiktok", "")), ("text na obrazovke vo fronte", r.get("text_na_obrazovke", ""))):
+            p = bezpecnost.skontroluj(t)
+            if p:
+                bezpecnost.zapis(kde, vid, t, p, "stiahnuté z Buffera, vyrobí sa náhrada")
+                por += p
+        if r.get("nika"):
+            p = bezpecnost.nika_ok(r["nika"])
+            if p:
+                bezpecnost.zapis("nika vo fronte", vid, r["nika"], p, "stiahnuté z Buffera, vyrobí sa náhrada")
+                por += p
+        if por and vid not in out:
+            out.append(vid)
+    return out
+
+
 def paused_accounts(ucty: list[dict], log=print, stavy: dict | None = None) -> tuple[list[dict], list[str]]:
     """Kontrola dosahu (tools/dosah.py): účet s pravdepodobne potlačeným dosahom dostane pauzu,
     nové videá naň nejdú, kým sa čísla nespravia. Vráti (účty na plnenie, pozastavené)."""
@@ -66,6 +92,20 @@ def run(cfg: dict, rq, log=print) -> dict:
     tz = ZoneInfo((cfg.get("schedule") or {}).get("timezone", "Europe/Bratislava"))
     rows = lavide.read_log(cfg)
     meta = {r["video_id"]: {"nika": r.get("nika", ""), "styl": r.get("styl", "")} for r in rows if r.get("video_id")}
+    bad = unsafe_items(folder, tz, rows, log)
+    if bad:  # záchranná kontrola PR-bezpečnosti: stiahni z Buffera aj zo zložky, označ ako NIE (vyrobí sa náhrada)
+        gone, errs = pub.zrus_videa(folder, set(bad), tz, rq, key)
+        for e in errs:
+            log(f"  ! {e}")
+        by_song: dict[str, dict[str, int]] = {}
+        for vid in bad:
+            by_song.setdefault(vid.split("-", 1)[0], {})[vid] = 0
+        for song, votes in by_song.items():
+            lavide.set_votes(cfg, song, votes)
+        log(f"  ! PR-bezpečnosť: {len(gone)} videí stiahnutých z plánu (dôvod v karte Bezpečnosť)")
+        rows = lavide.read_log(cfg)
+        lavide.write_log(cfg, [r for r in rows if r.get("video_id") not in gone or r.get("stav") == "publikovane"])
+        rows = lavide.read_log(cfg)
     ucty, stop = paused_accounts(bc["ucty"], log)
     if bc["ucty"] and not ucty:
         log("  ! všetky účty majú pozastavené postovanie (potlačený dosah), nič nové sa nenaplánuje")

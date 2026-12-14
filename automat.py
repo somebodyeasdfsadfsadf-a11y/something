@@ -151,9 +151,10 @@ def kroky(uloha: str, gui) -> tuple[str, list[tuple]]:
     nazov = "Automatika: " + ULOHY[uloha]["nazov"]
     if uloha == "buffer":
         steps = []
-        if ws:  # najprv zruš zamietnuté (NIE), potom do zložky na zverejnenie to, čo prešlo oknom na veto
-            steps.append(("Ruším zamietnuté videá v pláne a v Bufferi", [sys.executable, "lavide.py", "zrus", ws], True))
+        if ws:  # do plánu to, čo prešlo oknom na veto a PR-bezpečnosťou; potom zruš NIE a vyrob za ne náhrady
             steps += [(l, c, True) for l, c, _ in gui.job_steps("zverejni", ws)[1]]
+            steps.append(("Ruším zamietnuté videá v pláne a v Bufferi", [sys.executable, "lavide.py", "zrus", ws], True))
+            steps.append(("Vyrábam náhrady za zamietnuté", [sys.executable, "lavide.py", "nahrad", ws], True))
         return nazov, steps + gui.job_steps("buffer")[1]
     if uloha == "tyzden":
         return nazov, gui.job_steps("tyzden", ws)[1]

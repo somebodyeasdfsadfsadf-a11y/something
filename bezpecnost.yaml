@@ -1,0 +1,78 @@
+# PR-bezpečnosť obsahu: tvrdé pravidlá, nie váha modelu. Text, popis, hashtag alebo nika, ktorá porušuje
+# pravidlo, sa nikdy nezverejní: popis sa nahradí bezpečným, video s nevhodným textom na obrazovke sa vyradí
+# a vyrobí sa náhrada. Model sa z vyradených textov neučí (do výberu sa vôbec nedostanú).
+# Vzory sú regulárne výrazy; porovnávajú sa s textom malými písmenami a BEZ diakritiky (ľ -> l, č -> c),
+# \b = hranica slova. Čo filter zamietol a prečo, vidíš v paneli v karte Bezpečnosť.
+
+kategorie:
+  politika:
+    popis: politika, voľby, politici, štáty a konflikty
+    vzory: ['\bpolitik', '\bvlad[aeyu]\b', '\bvolb', '\bvolit', '\bparlament', '\bprezident', '\bminist', '\bpremier',
+            '\bfico\b', '\bsimeck', '\bpellegrin', '\bmatovic', '\bdankov', '\bbabis', '\borban', '\bputin', '\btrump',
+            '\bzelensk', '\bprogresiv', '\bliberal', '\bkonzervativ', '\bmigrant', '\butecen', '\bdemonstr', '\bprotest',
+            '\bvojn', '\bvalk[auy]\b', '\bukrajin', '\brusk', '\bizrael', '\bpalestin', '\bgaza\b', '\bnato\b']
+  nabozenstvo:
+    popis: náboženstvo a viera
+    vzory: ['\bboh\b', '\bboz[ie]', '\bbuh\b', '\bjezis', '\bkristus', '\bcirk[eu]v', '\bkostol', '\bknaz', '\bfarar',
+            '\bmoslim', '\bislam', '\bzid[aiou]?\b', '\bkrestan', '\bbibli', '\bmodli', '\balah', '\bsatan',
+            '\bpeklo\b', '\bhriech', '\bviera\b']
+  nasilie:
+    popis: násilie, zbrane, sebapoškodzovanie, vyhrážky
+    vzory: ['\bzabi', '\bzabij', '\bvrazd', '\bstriel', '\bzbran', '\bnoz\b', '\bnozom', '\bkrv', '\bsamovrazd',
+            '\bsebevrazd', '\bsebaposk', '\bkill', '\bgun\b', '\bbomb', '\bteror', '\bznasil', '\bmlatit', '\bzbit',
+            '\budriem', '\bnakopem', '\bpozabija', '\bumri\b', '\bchcem umriet', '\bkys\b']
+  sex:
+    popis: sexuálny obsah
+    vzory: ['\bsex', '\bporn', '\bnah[yaeu]\b', '\bnude', '\bonlyfans', '\bprsi', '\bkozy\b', '\borgaz', '\bhorny',
+            '\bnadrzan', '\bpostel s ', '\bvyspat sa s', '\bspat s nim', '\bspat s nou', '\bonenight', '\bone night stand',
+            '\bnoc s nim', '\bnoc s nou', '\b18\+']
+  drogy_alkohol:
+    popis: drogy, opitosť a nadmerné pitie
+    vzory: ['\bdrog', '\btrava\b', '\bweed', '\bjoint', '\bkokain', '\bkoks\b', '\bpernik', '\bextaz', '\bmolly\b',
+            '\blsd\b', '\bhulit', '\bzhulen', '\bfeta\b', '\bfetov', '\bopit[yaeu]', '\bozrat', '\bnaliat[yaeu]', '\bchlast',
+            '\bpanak', '\bshot[ysu]?\b', '\bkocovin', '\bopica\b', '\bvodk', '\bkalba\b', '\bkalit\b']
+  urazky:
+    popis: vulgarizmy, urážky a nadávky na skupiny ľudí
+    vzory: ['\bkurv', '\bpic[aeiuo]\b', '\bpicus', '\bkokot', '\bdebil', '\bidiot', '\bkreten', '\bchuj', '\bhovad',
+            '\bjeb', '\bdojeb', '\bfuck', '\bshit\b', '\bbitch', '\bbuzer', '\bcigan', '\bnegr', '\bretard', '\bmongol',
+            '\bkripl', '\bdebilk', '\bsprost', '\bkrava\b', '\bsvina\b', '\bsmrad\b', '\bloser', '\bluzer']
+  osoby_a_znacky:
+    popis: kritika konkrétnych osôb alebo značiek, označovanie cudzích účtov
+    vzory: ['@(?!lavide)\w', '\b(mcdonald|kfc|tesco|lidl|kaufland|billa|apple|iphone|samsung|telekom|orange|o2|bolt|wolt|foodora|tiktok|instagram|youtube)\b.{0,40}\b(nanic|odpad|hnus|horsi|najhorsi|scam|podvod|trash|zle|nenavid)',
+            '\b(nanic|odpad|hnus|horsi|najhorsi|scam|podvod|trash|nenavid)\w*.{0,40}\b(mcdonald|kfc|tesco|lidl|kaufland|billa|apple|iphone|samsung|telekom|orange|o2|bolt|wolt|foodora)\b']
+  ragebait:
+    popis: ragebait, provokácie a škatuľkovanie ľudí
+    vzory: ['\bunpopular opinion', '\bnepopularn\w* nazor', '\bzmen(te)? (mi|moj) nazor', '\bnesuhlasis\?', '\bkomentuj,? ak',
+            '\bhate\b', '\bnenavid', '\bvsetky (zeny|baby|holky)', '\bvsetci (chlapi|muzi|chalani)', '\b(zeny|baby|chlapi|muzi) su\b',
+            '\bboomer', '\bgeneracia z je', '\bgen z je', '\bvsetci su\b', '\bkto s tym nesuhlasi']
+  zdravie_a_pravo:
+    popis: zdravotné a právne tvrdenia, diagnózy, rady
+    vzory: ['\bliec', '\bvylie', '\bdiagnoz', '\bdepresi', '\buzkostn\w* porucha', '\badhd\b', '\bautiz', '\bbipolar',
+            '\bterapi', '\bantidepres', '\blieky\b', '\btabletk', '\brakovin', '\bchudnut', '\bschudnut', '\bdiet',
+            '\blegaln', '\bnelegal', '\bzakon', '\bpokut', '\bzalob', '\bsud(e|u|y)?\b', '\badvokat', '\bprav[nm]\w* rad']
+  vymyslene_tvrdenia:
+    popis: neoverené tvrdenia o kapele a jej histórii (pravdivé dopíš do pravdive_fakty nižšie)
+    vzory: ['\bnapisal(a|i)? som (to|tuto|tuhle|ju|tento)', '\bnapisali sme', '\bked som (to )?pisal', '\bked sme (to )?pisali',
+            '\bta(to|uto) pies[en]\w* je o\b', '\bpies[en]\w* (je )?o mojej', '\bvypredan', '\bture\b', '\bturne', '\bzlat\w* platn',
+            '\bplatinov', '\bmilion\w* (streamov|zhliadnuti|vypoct)', '\bcislo 1\b', '\b#1\b', '\btop 1\b', '\bv radiu\b',
+            '\bocenen', '\bnominac', '\bpodpisali sme', '\bnas koncert v', '\bhrali sme v', '\bvyhrali sme']
+  clickbait_a_vyhrazky:
+    popis: klamlivý clickbait, nátlak a vyhrážky
+    vzory: ['\bmusis vidiet', '\bneuveris', '\bsok\b', '\bsokuj', '\bnikto ti (to )?nepovie', '\btajomstv', '\b100 ?%',
+            '\bgarantovan', '\bzarucen', '\bposledna sanca', '\bak (to )?nezdielas', '\bak (to )?neposles', '\binak (ta|sa|ti)',
+            '\bkliatb', '\bsmola ta', '\bzmaz(u|em) (to|ucet)', '\bpozri skor ako', '\bskor nez to zmaz']
+
+# Niky a zameranie účtov: názov niky aj jej opis musia prejsť tými istými pravidlami, a tieto niky sú navyše zakázané.
+zakazane_niky: [politika, nabozenstvo, konspiracie, alkohol, party_drogy, sex, drama, hejt, kauzy]
+
+# Overené pravdivé tvrdenia o kapele (napr. "napísal som to"), ktoré smú prejsť pravidlom vymyslene_tvrdenia.
+# Dopíš sem presnú vetu (bez diakritiky na veľkosti nezáleží), keď je naozaj pravdivá.
+pravdive_fakty: []
+
+# Bezpečné náhrady: použijú sa, keď popis alebo hashtagy neprejdú. {title} = názov piesne.
+bezpecne_popisy:
+  - "poznáš to? {title}"
+  - "toto mám v hlave celý týždeň. {title}"
+  - "pre tých, čo to majú rovnako. {title}"
+  - "{title} od LaVide"
+bezpecne_hashtagy: "#slovenskahudba #akustickypop #lavide"
