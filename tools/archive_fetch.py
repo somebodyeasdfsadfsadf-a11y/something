@@ -17,8 +17,11 @@ ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "footage" / "archive"
 CLIPS, LIC, REJ = OUT / "clips", OUT / "LICENSES.csv", OUT / "rejected.txt"
 import os
-_c = os.environ.get("LAVIDE_CONTACT", "")
-UA = {"User-Agent": "lavide-footage-tool/0.2 (personal, non-commercial" + (f"; {_c}" if _c else "") + ") python-requests"}
+# Wikimedia (2026): User-Agent BEZ kontaktu = "neidentifikovaný" klient, limit ~10 dotazov/min (preto padal na limite).
+# S kontaktom (URL alebo e-mail) ~200/min. Predvolene odkaz na repo, e-mail sa nikdy nepridáva automaticky.
+REPO_URL = "https://github.com/somebodyeasdfsadfsadf-a11y/lavide-video"
+_c = os.environ.get("LAVIDE_CONTACT", "") or REPO_URL
+UA = {"User-Agent": f"LaVideFootage/0.3 ({_c}; personal, non-commercial) python-requests"}
 COMMONS = "https://commons.wikimedia.org/w/api.php"
 IA_SEARCH, IA_META = "https://archive.org/advancedsearch.php", "https://archive.org/metadata/"
 # obsah, ktorý nechceme (značky, ľudia v popredí, alkohol/cigarety, titulky, zvieratá/mapy/animácie...)
@@ -230,5 +233,5 @@ if __name__ == "__main__":
     ap.add_argument("--allow-by", action="store_true", help="povoliť CC BY (uvádzať autora podľa LICENSES.csv)")
     ap.add_argument("--ia", nargs="*", metavar="KOLEKCIA", help="pridať Internet Archive kolekcie (napr. prelinger)")
     a = ap.parse_args()
-    if a.contact: UA["User-Agent"] = f"lavide-footage-tool/0.2 (personal, non-commercial; {a.contact}) python-requests"
+    if a.contact: UA["User-Agent"] = f"LaVideFootage/0.3 ({a.contact}; personal, non-commercial) python-requests"
     sheet() if a.cmd == "sheet" else run(a)

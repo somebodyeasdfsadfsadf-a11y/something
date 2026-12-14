@@ -799,6 +799,11 @@ def cmd_render(cfg: dict, song: str, n: int | None = None, typ: str = "test", pr
     n = n or (3 if preview else song_meta(cfg, song).get("videos", cfg.get("render", {}).get("videos_per_song", 15)))
     batch = "P" if preview else next_batch_id(cfg, typ)
     variants = plan_variants(cfg, song, hooks, n, seed=f"{song}-{batch}")
+    try:  # katalóg záberov (zabery.py): schválené a vlastné zábery majú prednosť, zamietnuté sa nepoužijú
+        import zabery
+        variants = zabery.apply_to_variants(cfg, variants, record=not preview)
+    except ImportError:
+        pass
     print(f"=== dávka {batch} ({'NÁHĽAD 540x960' if preview else 'TEST' if typ == 'test' else 'VYDANIE'}) · {song} ===")
     outdir = p(cfg, "output") / song / ("preview" if preview else "")
     outdir.mkdir(parents=True, exist_ok=True)
