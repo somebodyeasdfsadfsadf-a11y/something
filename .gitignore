@@ -27,3 +27,4 @@ footage/archive/sheet-*.jpg
 
 # katalóg záberov (zabery.py): klipy a databáza ostávajú len na PC
 footage/katalog/
+buffer.log
