@@ -2,7 +2,7 @@
 
 ## Ovládací panel (najjednoduchšie, bez terminálu)
 
-**Dvojklik na `gui.bat`** (Mac: `gui.command`, Linux: `./gui.sh`). Otvorí sa prehliadač s panelom. Pri prvom spustení sa všetko samo nainštaluje (pár minút); chýba len Python, ak ho nemáš, `gui.bat` otvorí stránku na stiahnutie (pri inštalácii zaškrtni „Add python.exe to PATH“). Čierne okno nechaj otvorené (môžeš ho minimalizovať), panel vypneš tlačidlom **Vypnúť panel**.
+**Dvojklik na `gui.bat`** (Mac: `gui.command`, Linux: `./gui.sh`). Na Windows sa panel otvorí ako aplikácia vo vlastnom okne (bez čierneho okna) a na ploche aj v ponuke Štart pribudne ikona **LaVide**, odteraz stačí klik na ňu. Pri prvom spustení sa všetko samo nainštaluje (pár minút); chýba len Python, ak ho nemáš, `gui.bat` otvorí stránku na stiahnutie (pri inštalácii zaškrtni „Add python.exe to PATH“). Aplikáciu vypneš zavretím okna; ak práve beží úloha, dobehne potichu na pozadí. Výpisy sú v `app.log`. Ikonu znova vytvoríš príkazom `powershell -ExecutionPolicy Bypass -File tools\zastupca.ps1`. Mac a Linux: panel sa otvorí v prehliadači.
 
 | Karta | Čo tam robíš |
 | --- | --- |
