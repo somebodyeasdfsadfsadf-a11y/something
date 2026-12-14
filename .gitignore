@@ -24,3 +24,6 @@ footage/archive/clips/
 footage/archive/.dl/
 footage/archive/sheet-*.jpg
 !footage/archive/LICENSES.csv
+
+# katalóg záberov (zabery.py): klipy a databáza ostávajú len na PC
+footage/katalog/
