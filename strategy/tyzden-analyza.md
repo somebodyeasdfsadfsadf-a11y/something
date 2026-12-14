@@ -1,4 +1,4 @@
-# Týždenná analýza 2026-12-13
+# Týždenná analýza 2026-12-14
 
 Automaticky z `tools/analyza.py`. Tabuľky s odhadmi a intervalmi: `strategy/model-prehlad.md`.
 
@@ -8,7 +8,7 @@ Automaticky z `tools/analyza.py`. Tabuľky s odhadmi a intervalmi: `strategy/mod
 
 ## Čo je štatisticky významné
 
-- žiadny rozdiel medzi háčikmi, formátmi ani nikami nie je významný (p < 0,05)
+- zatiaľ nie sú TikTok dáta, nie je čo testovať
 
 ## Čo dáta nepodporia
 

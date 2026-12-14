@@ -1,6 +1,6 @@
 # Denník – report
 
-_Automaticky z `dennik.py`, 2026-12-14 13:34. Zdroj: `strategy/dennik.csv`._
+_Automaticky z `dennik.py`, 2026-12-14 13:53. Zdroj: `strategy/dennik.csv`._
 
 ## Zdravie
 
@@ -10,15 +10,20 @@ _Automaticky z `dennik.py`, 2026-12-14 13:34. Zdroj: `strategy/dennik.csv`._
 
 ## Posledných 7 dní
 
-- Záznamy za posledných 7 dní: 7, chyby: 1.
+- Záznamy za posledných 7 dní: 12, chyby: 1.
 - Projekt: 2×, naposledy 2026-12-14 07:42 – Rozhodnutie: týždenný beh nezverejňuje bez schválenia (tyzden.bat aj tlačidlo v paneli len vyrobia dávku; na mobil idú iba videá s ÁNO v karte Videá. Dôvod: zadanie chce ÁNO/N)
-- Nastavenia: 4×, naposledy 2026-12-14 13:31 – Skúšobný beh (i TikTok čísla idú z Buffera (pre zverejnené príspevky, 30 dní) · i TikTok tt-noc priamo: nepripojený (nepovinné) · i Ti)
-- Príprava na mobil: 1×, naposledy 2026-12-14 13:34 – Schválenie videí (2 ÁNO, 2 NIE)
+- Nastavenia: 5×, naposledy 2026-12-14 13:43 – Skúšobný beh (i TikTok čísla idú z Buffera (pre zverejnené príspevky, 30 dní) · i TikTok tt-noc priamo: nepripojený (nepovinné) · i Ti)
+- Príprava na mobil: 5×, naposledy 2026-12-14 13:53 – Buffer (-> Buffer: 0 nových príspevkov naplánovaných. Vo fronte: tt-noc 1, tt-vnutro 1, tt-hudba 0.)
 
 ## Posledné záznamy
 
 | čas | typ | udalosť | výsledok | detail |
 |---|---|---|---|---|
+| 2026-12-14 13:53 | zverejnenie | Buffer | ok | -> Buffer: 0 nových príspevkov naplánovaných. Vo fronte: tt-noc 1, tt-vnutro 1, tt-hudba 0. |
+| 2026-12-14 13:51 | zverejnenie | Buffer | ok | -> Buffer: 0 nových príspevkov naplánovaných. Vo fronte: tt-noc 1, tt-vnutro 1, tt-hudba 0. |
+| 2026-12-14 13:50 | zverejnenie | Buffer | ok | -> Buffer: 0 nových príspevkov naplánovaných. Vo fronte: tt-noc 1, tt-vnutro 1, tt-hudba 0. |
+| 2026-12-14 13:43 | nastavenie | Skúšobný beh | ok | i TikTok čísla idú z Buffera (pre zverejnené príspevky, 30 dní) · i TikTok tt-noc priamo: nepripojený (nepovinné) · i TikTok tt-vnutro priam |
+| 2026-12-14 13:34 | zverejnenie | Príprava na mobil | ok | -> 2 videí v C:\Users\matej\Music\Marketing\lavide-video\output\na-publikovanie (2 čaká na zverejnenie, prehľad v PLAN.md) · -> log: C:\User |
 | 2026-12-14 13:34 | zverejnenie | Schválenie videí | info | 2 ÁNO, 2 NIE |
 | 2026-12-14 13:31 | nastavenie | Skúšobný beh | ok | i TikTok čísla idú z Buffera (pre zverejnené príspevky, 30 dní) · i TikTok tt-noc priamo: nepripojený (nepovinné) · i TikTok tt-vnutro priam |
 | 2026-12-14 13:30 | nastavenie | Skúšobný beh | ok | i TikTok čísla idú z Buffera (pre zverejnené príspevky, 30 dní) · i TikTok tt-noc priamo: nepripojený (nepovinné) · i TikTok tt-vnutro priam |
