@@ -177,7 +177,7 @@ class FazyFiles(unittest.TestCase):
                                         "uryvok_text": "Mám nárok na vrátenie / No tak mám nárok na vrátenie tejto noci?"})
         self.assertTrue(caps)
         self.assertEqual({c["niche"] for c in caps}, {"rano_po"})  # silvester, muzikanti ešte nie sú v hre
-        self.assertEqual(lavide.fazy_aktivne(cfg, "styl_videa"), {"veta-vers", "len-vers", "karaoke-jemne"})
+        self.assertEqual(lavide.fazy_aktivne(cfg, "styl_videa"), {"veta-vers", "A-dennik", "B-vers"})
 
 
 if __name__ == "__main__":
