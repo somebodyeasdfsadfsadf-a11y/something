@@ -21,7 +21,7 @@ def make(first_day="2026-03-01"):
     for h, rates in spec.items():
         for i, r in enumerate(rates):
             vid = f"{h}{i}"
-            log.append({"datum": first_day, "video_id": vid, "hook_id": h})
+            log.append({"datum": first_day, "video_id": vid, "hook_id": h, "piesen": "Špaky"})
             for lab, val in (("Views", 1000), ("Shares", r * 0.5), ("Saves", r * 0.5)):
                 met.append({"stiahnute": "2026-03-29", "video_id": vid, "platforma": "tiktok", "metrika": lab, "hodnota": str(val)})
     return log, met
@@ -70,3 +70,16 @@ class BatchTest(unittest.TestCase):
             md = (t / "tyzden-sumar.md").read_text(encoding="utf-8")
             self.assertIn("| B |", md)
             self.assertIn("R01: 18", md)
+
+
+class ExploreTest(unittest.TestCase):
+    def test_explore_floor_and_new_song_equal(self):
+        log, met = make()
+        hs = hooks() + [{"lyric_ref": "N1", "piesen": "Nová", "vaha": "1.0", "stav": ""},
+                        {"lyric_ref": "N2", "piesen": "Nová", "vaha": "1.0", "stav": ""}]
+        out, _ = lavide.recompute_weights(hs, log, met, TODAY, seed="t", explore=0.2)
+        w = {h["lyric_ref"]: float(h["vaha"]) for h in out}
+        self.assertEqual((w["N1"], w["N2"]), (1.0, 1.0))  # nová pieseň bez videí: nededí nič
+        live = [w["A"], w["C"]]
+        self.assertGreaterEqual(min(live) / sum(live), 0.2 / 2 - 0.01)  # aspoň podiel skúmania
+        self.assertAlmostEqual(sum(live), 2.0, delta=0.05)

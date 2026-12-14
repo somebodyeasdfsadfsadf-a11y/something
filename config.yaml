@@ -111,3 +111,6 @@ postiz:
 
 # Pieseň, pre ktorú týždenný beh (tyzden.bat / tyzden.sh) vyrobí ďalšiu dávku. Prázdne = len metriky.
 weekly_song: spaky
+
+weights:
+  explore: 0.2   # podiel videí, ktorý ide vždy rovnomerne na všetky živé háčiky (skúmanie), nech sa neuviazne v lokálnom optime
