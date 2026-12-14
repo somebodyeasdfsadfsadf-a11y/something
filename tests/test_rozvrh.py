@@ -45,6 +45,13 @@ class PerAccountScheduleTest(unittest.TestCase):
         self.assertEqual(out[0].date(), START + dt.timedelta(days=1))
         self.assertEqual(out[1].date(), START)
 
+    def test_niche_less_goes_to_least_busy_account(self):
+        c = cfg(**PER_ACC)
+        t = {f"{START}T{h}:00+01:00": "piatok_vecer" for h in ("08:30", "17:30")}
+        t[f"{START}T09:00:00+01:00"] = ""  # bez niky, podľa posunu je to účet hudba
+        out = lavide.assign_times(c, vids("", 2), START, set(t), t)
+        self.assertEqual([w.strftime("%H:%M") for w in out], ["08:45", "17:45"])  # vnutro má v ten deň najmenej
+
     def test_old_mode_unchanged(self):
         out = lavide.assign_times(cfg(), vids("introvert", 5), START, set())
         self.assertEqual([w.date() for w in out], [START] * 2 + [START + dt.timedelta(days=1)] * 2 + [START + dt.timedelta(days=2)])
