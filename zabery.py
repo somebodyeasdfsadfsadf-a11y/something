@@ -4,7 +4,8 @@
   python zabery.py                 # všetko naraz: import vlastných, sťahovanie kandidátov, otvorí hlasovanie v prehliadači
   python zabery.py hlasuj          # len hlasovanie (http://127.0.0.1:8765), klávesy: → / A = áno, ← / N = nie, U = späť
   python zabery.py import          # nareže videá z footage/vlastne/ na krátke klipy a otaguje ich
-  python zabery.py stiahni -n 40   # stiahne kandidátov z Pixabay (hlavný zdroj) / Pexels (voliteľne) cez oficiálne API
+  python zabery.py archive         # hlavný zdroj: Internet Archive (verejná doména), viď iarchiv.py
+  python zabery.py stiahni -n 40   # ZÁLOHA: kandidáti z Pixabay / Pexels cez oficiálne API (priprav ich volá len keď Archive nestačí)
                                    # bez kľúčov: bezplatné archívy (Wikimedia Commons, len public domain / CC0)
   python zabery.py sync            # zaeviduje už stiahnuté zábery (footage/stock/zdroje.csv, footage/archive/LICENSES.csv)
   python zabery.py stav            # koľko čoho je, čo treba natočiť (zapíše footage/katalog/katalog.csv a CO-NATOCIT.md)
@@ -252,6 +253,8 @@ CREATE TABLE IF NOT EXISTS klipy(
   nalady TEXT DEFAULT '', niky TEXT DEFAULT '', tagy TEXT DEFAULT '', hladanie TEXT DEFAULT '',
   hlas INTEGER, hlas_cas TEXT, rucne INTEGER DEFAULT 0, pridane TEXT);
 CREATE TABLE IF NOT EXISTS pouzitia(klip TEXT, video_id TEXT, nika TEXT, datum TEXT);
+CREATE TABLE IF NOT EXISTS pouzitia_ucet(klip TEXT, ucet TEXT, video_id TEXT, datum TEXT);
+CREATE INDEX IF NOT EXISTS pouzitia_ucet_i ON pouzitia_ucet(ucet, klip);
 CREATE TABLE IF NOT EXISTS surove(cesta TEXT PRIMARY KEY, velkost INTEGER, mtime REAL, spracovane TEXT);
 CREATE TABLE IF NOT EXISTS hlasy_log(klip TEXT, hlas INTEGER, cas TEXT);
 CREATE TABLE IF NOT EXISTS stahovania(cas TEXT, id TEXT, hladanie TEXT, poskytovatel TEXT, bajty INTEGER, sekundy REAL,
@@ -713,6 +716,34 @@ def cmd_archivy(pridaj: int = 12, run=None) -> int:
         return 1
 
 
+ZALOHA_POD = 60   # Pixabay/Pexels sa sťahuje len keď je použiteľných klipov z Internet Archive menej než toľko
+
+
+def cmd_archiv_hlavny(con: sqlite3.Connection) -> int:
+    """Hlavný zdroj: Internet Archive (iarchiv.py), potom Wikimedia Commons. Chyba jedného nezastaví druhý."""
+    n = 0
+    try:
+        import iarchiv
+        n = iarchiv.cmd_ia(con)
+    except Exception as e:
+        print(f"  ! Internet Archive: {e}")
+    cmd_archivy()
+    return n
+
+
+def cmd_zaloha(con: sqlite3.Connection, n: int = 30) -> int:
+    """Pixabay/Pexels len ako záloha: ak je z Internet Archive dosť klipov, nesťahuje sa nič."""
+    try:
+        import iarchiv
+        mame = iarchiv.pocet_klipov(con)
+    except Exception:
+        mame = 0
+    if mame >= ZALOHA_POD:
+        print(f"  (Archive má {mame} klipov, záloha Pixabay/Pexels netreba)")
+        return 0
+    return cmd_stiahni(con, n)
+
+
 # --------------------------------------------------------------------------- výber záberu pre video
 
 
@@ -729,8 +760,10 @@ class Picker:
     nedávno použité (pouzitia) sú penalizované; dva po sebe nie z toho istého surového videa."""
 
     def __init__(self, con: sqlite3.Connection, seed: str = "", min_p: float = 0.45, exclude: set[str] | None = None,
-                 today: dt.date | None = None, potvrdit: list[str] | None = None):
+                 today: dt.date | None = None, potvrdit: list[str] | None = None, ucty: dict[str, str] | None = None,
+                 zaloha_penalta: float = 0.8):
         self.con, self.rng, self.min_p = con, random.Random(seed), min_p
+        self.ucty, self.zaloha_penalta = ucty or {}, zaloha_penalta   # nika -> TikTok účet
         pot = [x.lower() for x in potvrdit or []]
         rows = all_clips(con, exclude)
         self.model = Skore(con, rows)
@@ -749,6 +782,11 @@ class Picker:
         self.recent: dict[str, int] = {}
         for u in con.execute("SELECT klip, COUNT(*) c FROM pouzitia WHERE datum>=? GROUP BY klip", (since,)):
             self.recent[u["klip"]] = u["c"]
+        self.na_ucte: dict[str, set[str]] = {}   # klip -> účty, na ktorých už bol (navždy, nie len 21 dní)
+        for u in con.execute("SELECT klip, ucet FROM pouzitia_ucet"):
+            self.na_ucte.setdefault(u["klip"], set()).add(u["ucet"])
+        # Internet Archive je hlavný zdroj; Pixabay/Pexels (zdroj internet/stock) len ako záloha, keď archívnych klipov nestačí
+        self.mame_archiv = any(r["zdroj"] == "archive" for r, _ in self.clips)
         self.batch: dict[str, int] = {}
         self.count = self.own = 0
         self.last_parent = None
@@ -764,6 +802,8 @@ class Picker:
         return (eff_stock(r) * 0.6 + (1 - p) * 0.6 - (0.5 if r["hlas"] == 1 else 0) - 0.6 * fit
                 - (0.3 if look and vzhlad(r) == look else 0)
                 + 0.25 * self.recent.get(r["id"], 0) + 1.5 * self.batch.get(r["id"], 0)
+                + (4.0 if self.ucty.get(niche) in self.na_ucte.get(r["id"], ()) else 0)   # ten istý záber nie dvakrát na jednom účte
+                + (self.zaloha_penalta if self.mame_archiv and r["zdroj"] in ("internet", "stock") else 0)
                 + (0.4 if r["rodic"] and r["rodic"] == self.last_parent else 0) + self.rng.random() * 0.05)
 
     def _one(self, niche: str, force_own: bool, look: str = "", avoid: set[str] | None = None):
@@ -830,8 +870,9 @@ def apply_to_variants(cfg: dict, variants: list[dict], record: bool = True, db: 
     con = connect(dbp)
     zc = cfg.get("zabery") or {}
     excl = set((cfg.get("render") or {}).get("exclude_clips") or [])
+    ucty = {n: u["nazov"] for u in ((cfg.get("publish") or {}).get("buffer") or {}).get("ucty") or [] for n in u.get("niky") or []}
     pk = Picker(con, seed=variants[0].get("video_id", ""), exclude=excl, min_p=zc.get("min_p", 0.45),
-                potvrdit=zc.get("potvrdit_zdroje") or [])
+                potvrdit=zc.get("potvrdit_zdroje") or [], ucty=ucty, zaloha_penalta=zc.get("zaloha_penalta", 0.8))
     if not pk.clips:
         return variants
     strihy = [x for x in zc.get("strihy", list(STRIHY)) if x in STRIHY] or ["jeden"]
@@ -874,6 +915,8 @@ def apply_to_variants(cfg: dict, variants: list[dict], record: bool = True, db: 
         if record:
             for r in rows:
                 con.execute("INSERT INTO pouzitia VALUES(?,?,?,?)", (r["id"], v["video_id"], niche, today))
+                if ucty.get(niche):
+                    con.execute("INSERT INTO pouzitia_ucet VALUES(?,?,?,?)", (r["id"], ucty[niche], v["video_id"], today))
             zlog.append({"video_id": v["video_id"], "datum": today, "nika": niche, "strih": strih, "zaber_typ": typ,
                          "pocet_zaberov": len(rows), "zdroje": ",".join(sorted({r["zdroj"] for r in rows})),
                          "klipy": v["klipy"], "vlastny": int(any(r["zdroj"] == "vlastne" for r in rows))})
@@ -1255,6 +1298,7 @@ def main() -> None:
     s = sub.add_parser("stiahni"); s.add_argument("-n", type=int, default=30); s.add_argument("--niky", nargs="*")
     s.add_argument("--pauza", type=float, default=2.0)
     sub.add_parser("sync"); sub.add_parser("stav")
+    sub.add_parser("archive", help="Internet Archive (hlavný zdroj): dotiahne nové klipy, viď iarchiv.py")
     sub.add_parser("priprav", help="kroky 1–3 bez otvorenia hlasovania (volá ovládací panel gui.py)")
     sn = sub.add_parser("snimky", help="kontaktné listy na vizuálne hodnotenie"); sn.add_argument("--vsetky", action="store_true")
     ho = sub.add_parser("hodnotenie", help="načíta CSV s hodnotením zo snímok"); ho.add_argument("subor")
@@ -1266,6 +1310,9 @@ def main() -> None:
         cmd_import(con, a.dlzka)
     elif a.cmd == "stiahni":
         cmd_stiahni(con, a.n, a.pauza, a.niky)
+    elif a.cmd == "archive":
+        import iarchiv
+        iarchiv.cmd_ia(con); print(iarchiv.stav(con))
     elif a.cmd == "sync":
         cmd_sync(con)
     elif a.cmd == "stav":
@@ -1285,15 +1332,15 @@ def main() -> None:
             print(f"  {k + 1}. {r['id']:22s} {r['zdroj']:8s} hlas={r['hlas']} stock={r['stock_skore']} niky={r['niky']}")
     elif a.cmd == "priprav":
         print("1/4 vlastné videá"); cmd_import(con)
-        print("2/4 bezplatné archívy (Wikimedia Commons, bez kľúča)"); cmd_archivy()
+        print("2/4 Internet Archive (hlavný zdroj) a Wikimedia Commons, bez kľúča"); cmd_archiv_hlavny(con)
         print("3/4 už stiahnuté zábery"); cmd_sync(con)
-        print("4/4 noví kandidáti z Pixabay/Pexels"); cmd_stiahni(con)
+        print("4/4 záloha: Pixabay/Pexels (len ak Archive nestačí)"); cmd_zaloha(con)
         print(cmd_stav(con))
     else:  # jeden príkaz na všetko
         print("1/5 vlastné videá"); cmd_import(con)
-        print("2/5 bezplatné archívy (Wikimedia Commons, bez kľúča)"); cmd_archivy()
+        print("2/5 Internet Archive (hlavný zdroj) a Wikimedia Commons, bez kľúča"); cmd_archiv_hlavny(con)
         print("3/5 už stiahnuté zábery"); cmd_sync(con)
-        print("4/5 noví kandidáti z Pixabay/Pexels"); cmd_stiahni(con)
+        print("4/5 záloha: Pixabay/Pexels (len ak Archive nestačí)"); cmd_zaloha(con)
         print("5/5 prehľad"); print(cmd_stav(con))
         if counts(con)["zostava"]:
             cmd_hlasuj()
