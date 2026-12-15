@@ -1,4 +1,4 @@
-"""LaVide – automatika na pozadí cez Plánovač úloh Windows (bez okna panela, bez cmd okna).
+"""LaVide – automatika na pozadí: Plánovač úloh Windows (bez okna panela) alebo časovače systemd --user na Linuxe (VM).
 
     pythonw automat.py spusti <uloha>   # beh jednej úlohy (volá ho Plánovač); --hned = aj keď nie je na rade
     pythonw automat.py dobehni          # po prihlásení: spustí, čo sa zameškalo, keď bol PC vypnutý
@@ -252,8 +252,87 @@ def registruj_skript(uloha: str, exe: Path | None = None) -> str:
     ])
 
 
+# ------------------------------------------------------------------ Linux: časovače systemd --user (VM)
+
+def linux() -> bool:
+    return sys.platform.startswith("linux")
+
+
+def sctl(*args: str, timeout: int = 30) -> subprocess.CompletedProcess:
+    try:
+        return subprocess.run(["systemctl", "--user", *args], capture_output=True, text=True, timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return subprocess.CompletedProcess(args, 127, "", str(e))
+
+
+def ma_casovac(uloha: str) -> bool:
+    """Úloha má vlastný časovač lavide-<úloha>.timer. Buffer ho nemá: dopĺňa ho panel sám (štart + každých 6 h)."""
+    return uloha != "buffer"
+
+
+def _cas(txt: str) -> str:
+    """'Tue 2026-12-15 20:00:00 CET' -> '2026-12-15T20:00'; prázdne/n/a -> ''."""
+    import re
+    m = re.search(r"(\d{4}-\d\d-\d\d)[ T](\d\d:\d\d)", txt or "")
+    return f"{m.group(1)}T{m.group(2)}" if m else ""
+
+
+def casovace_stav() -> dict[str, dict]:
+    """{uloha: {zapnuta, dalsi, posledny}} z `systemctl --user show lavide-<úloha>.timer`. Chýbajúci časovač = nenainštalovaný."""
+    out: dict[str, dict] = {}
+    for u in ULOHY:
+        if not ma_casovac(u):
+            continue
+        r = sctl("show", f"lavide-{u}.timer", "-p", "LoadState", "-p", "ActiveState", "-p", "UnitFileState",
+                 "-p", "NextElapseUSecRealtime", "-p", "LastTriggerUSec")
+        kv = dict(ln.split("=", 1) for ln in (r.stdout or "").splitlines() if "=" in ln)
+        if r.returncode or kv.get("LoadState", "not-found") == "not-found":
+            out[u] = {"zapnuta": False, "nainstalovany": False, "dalsi": "", "posledny": ""}
+            continue
+        out[u] = {"zapnuta": kv.get("ActiveState") == "active", "nainstalovany": True,
+                  "dalsi": _cas(kv.get("NextElapseUSecRealtime", "")), "posledny": _cas(kv.get("LastTriggerUSec", ""))}
+    return out
+
+
+def zapni_linux(ulohy: list[str], zap: bool) -> list[str]:
+    chyby = []
+    for u in ulohy:
+        if not ma_casovac(u):
+            continue
+        r = sctl("enable" if zap else "disable", "--now", f"lavide-{u}.timer")
+        if r.returncode:
+            chyby.append(f"{u}: {(r.stderr or r.stdout).strip()[:300] or 'časovač sa nepodarilo ovládať'}")
+    return chyby
+
+
+def spusti_sluzbu(uloha: str) -> tuple[bool, str]:
+    """Linux: spustí službu lavide-<úloha>.service (ako časovač). (False, ..) ak služba neexistuje, panel spustí úlohu sám."""
+    if not ma_casovac(uloha) or sctl("cat", f"lavide-{uloha}.service").returncode:
+        return False, ""
+    r = sctl("start", "--no-block", f"lavide-{uloha}.service")
+    if r.returncode:
+        return False, (r.stderr or r.stdout).strip()[:300]
+    return True, f"Spustené: {ULOHY[uloha]['nazov']} (výsledok bude v Denníku)"
+
+
+def posledny_z_dennika(uloha: str, rows: list[dict] | None = None) -> dict:
+    """Posledný beh úlohy z strategy/dennik.csv: {posledny, vysledok, sprava} (prázdne, ak ešte nebeželo)."""
+    if rows is None:
+        import dennik
+        rows = dennik.citaj()
+    n = ULOHY[uloha]["nazov"]
+    mena = {n, "Automatika: " + n} | ({"Buffer"} if uloha == "buffer" else set())
+    best = None
+    for r in rows:
+        if r.get("udalost") in mena and (best is None or r["cas"] >= best["cas"]):
+            best = r
+    return {"posledny": best["cas"], "vysledok": best["vysledok"], "sprava": best["detail"]} if best else {}
+
+
 def zapni(ulohy: list[str] | None = None) -> list[str]:
     ulohy = ulohy or list(ULOHY)
+    if linux():
+        return zapni_linux(ulohy, True)
     chyby = []
     stav = citaj_stav()
     teraz = dt.datetime.now().isoformat(timespec="minutes")
@@ -268,6 +347,8 @@ def zapni(ulohy: list[str] | None = None) -> list[str]:
 
 
 def vypni(ulohy: list[str] | None = None) -> list[str]:
+    if linux():
+        return zapni_linux(ulohy or list(ULOHY), False)
     ulohy = ulohy or list(ULOHY) + [DOBEHNI]
     chyby = []
     for u in ulohy:
@@ -295,19 +376,37 @@ def planovac_stav() -> dict[str, dict]:
 
 def prehlad() -> dict:
     """Pre panel: úlohy, ich stav v Plánovači a posledný beh."""
-    pl, st = planovac_stav(), citaj_stav()
+    lin = linux()
+    pl, st = (casovace_stav() if lin else planovac_stav()), citaj_stav()
+    try:
+        rows = __import__("dennik").citaj() if lin else []
+    except OSError:
+        rows = []
     ulohy = []
     for k, u in ULOHY.items():
         s = st.get(k) or {}
+        p = pl.get(k) or {}
+        last = {"posledny": s.get("posledny", ""), "vysledok": s.get("vysledok", ""), "sprava": s.get("sprava", "")}
+        extra = {}
+        if lin:
+            d = posledny_z_dennika(k, rows)
+            if d and d["posledny"] >= last["posledny"]:
+                last = d
+            elif not last["posledny"] and p.get("posledny"):
+                last["posledny"] = p["posledny"]
+            if not ma_casovac(k):
+                p = {"zapnuta": True, "dalsi": ""}
+                extra = {"bez_casovaca": True, "kedy": "pri štarte panela a každých 6 h"}
+            elif not p.get("nainstalovany", True):
+                extra = {"chyba_casovaca": f"časovač lavide-{k}.timer nie je nainštalovaný"}
         ulohy.append({"id": k, "nazov": u["nazov"], "kedy": u["kedy"], "popis": u["popis"],
-                      "zapnuta": bool((pl.get(k) or {}).get("zapnuta")), "dalsi": (pl.get(k) or {}).get("dalsi", ""),
-                      "posledny": s.get("posledny", ""), "vysledok": s.get("vysledok", ""), "sprava": s.get("sprava", "")})
+                      "zapnuta": bool(p.get("zapnuta")), "dalsi": p.get("dalsi", ""), **last, **extra})
     try:
         import yaml
         pc = (yaml.safe_load((ROOT / "config.yaml").read_text(encoding="utf-8")) or {}).get("publish") or {}
     except Exception:  # noqa: BLE001
         pc = {}
-    return {"windows": sys.platform.startswith("win"), "ulohy": ulohy, "bezi": zamok_drzi(),
+    return {"windows": sys.platform.startswith("win"), "linux": lin, "ulohy": ulohy, "bezi": zamok_drzi(),
             "rezim": "ano" if str(pc.get("schvalovanie") or "auto").lower() == "ano" else "auto",
             "chyby": sum(1 for u in ulohy if u["vysledok"] == "chyba")}
 
