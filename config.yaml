@@ -72,6 +72,14 @@ render:
     margin_left: 130       # ~75 % šírky, vpravo väčšia rezerva kvôli tlačidlám
     margin_right: 190
     chars_per_line: 30
+  # Pohyb (pohyb.py): jemný zoom na dobe, prechody medzi klipmi (rýchly zoom / krátke rozmazanie / záblesk, nie na každom strihu),
+  # pomalý Ken Burns na statických záberoch, úvodný záber = klip s najlepším skóre (jas, ostrosť, kontrast).
+  pohyb:
+    pulz: true
+    pulz_sila: 0.018        # 1.8 % priblíženia, doznie za ~0.2 s
+    prechody: true
+    prechod_pravdep: 0.55   # zvyšok strihov ostane hrubých
+    uvod_podla_skore: true
   # Vizuálne presety (striedajú sa; ak existuje strategy/fazy.csv, berú sa len aktívne z dimenzie styl_videa).
   # A-dennik a B-vers = štýly vybrané 2026-12-14 (styly/README.md, nastavenie textu v styly/<name>.yaml).
   # veta-vers = pôvodný štýl ako kontrola, aby sa dalo zmerať, či A/B sú lepšie.
@@ -92,6 +100,14 @@ render:
       saturation: 0.85
       strih_klipy: 6
   # Vypnuté: A-dennik, B-vers, veta-vers (jeden klip), len-veta, len-vers (verse: false / top: false, dim: 0.35), karaoke-jemne (karaoke: true)
+
+# Typografia na účet: jeden font a umiestnenie, menší pokojný text, vždy nad spodnými ~300 px (UI TikToku; rozlozenie.safe_y).
+# Kľúč = nazov účtu z publish.buffer.ucty; _predvolene platí pre nikam nezaradené. font: Inter alebo "Inter SemiBold" (fonts/).
+typografia:
+  tt-noc:    {font: "Inter SemiBold", size: 46, x: 110, y: 360, align: left}
+  tt-vnutro: {font: "Inter",          size: 44, x: 110, y: 440, align: left}
+  tt-hudba:  {font: "Inter SemiBold", size: 46, x: 110, y: 400, align: center}
+  _predvolene: {font: "Inter", size: 46, x: 110, y: 380, align: left}
 
 stock:
   # Hľadania sa automaticky odvodia z textu piesne (vlak, dážď, auto ...). Vlastné: song.yaml -> stock_queries

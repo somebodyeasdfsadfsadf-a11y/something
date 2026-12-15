@@ -36,6 +36,7 @@ from zoneinfo import ZoneInfo
 import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import pohyb  # noqa: E402  pulz na dobe, prechody, Ken Burns, úvodný záber
 import bezpecnost  # noqa: E402  PR-bezpečnosť obsahu (bezpecnost.yaml)
 
 ROOT = Path(__file__).resolve().parent
@@ -991,6 +992,8 @@ def plan_rhythm_cut(cfg: dict, v: dict, audio: Path, dur: float) -> list[tuple[P
     for c, d0 in zip([Path(v["clip"]), *pool[:n - 1]], beats.segments(dur, cuts)):
         ln = probe_duration(c)
         out.append((c, rng.uniform(0, ln - d0 - 0.5) if ln > d0 + 1 else 0.0, d0))
+    if pohyb.settings(cfg)["uvod_podla_skore"]:  # prvá sekunda rozhoduje: najlepší klip (jas, ostrosť, kontrast) ide prvý
+        out = pohyb.best_first(out)
     return out
 
 
@@ -1007,10 +1010,8 @@ def render_one(cfg: dict, al: dict, v: dict, audio: Path, out: Path, preview: bo
     W, H = (540, 960) if preview else (1080, 1920)
     multi = None  # strih do rytmu: [(klip, ss, trvanie)] pri style.strih_klipy > 1
     if clip.suffix.lower() in IMAGE_EXT:
-        frames = int(dur * fps) + 1
         vin = ["-loop", "1", "-framerate", str(fps), "-t", f"{dur:.2f}", "-i", str(clip)]
-        vf = (f"scale={W * 2}:{H * 2}:force_original_aspect_ratio=increase,crop={W * 2}:{H * 2},"
-              f"zoompan=z='min(1.0+0.0007*on,1.15)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames}:s={W}x{H}:fps={fps},")
+        vf = pohyb.kenburns(W, H, fps, dur, v["video_id"])  # pomalý Ken Burns, smer podľa video_id
     else:
         clip_len = probe_duration(clip)
         ss = 0.0
@@ -1030,6 +1031,19 @@ def render_one(cfg: dict, al: dict, v: dict, audio: Path, out: Path, preview: bo
                 for c, s0, d0 in multi:
                     vin += ["-stream_loop", "-1", "-ss", f"{s0:.2f}", "-t", f"{d0 + 0.1:.3f}", "-i", str(c)]
                 vf = ""
+    pz = pohyb.settings(cfg)
+    if pz["pulz"] or (pz["prechody"] and multi):
+        grid = None
+        if pz["pulz"]:
+            try:
+                import beats
+                r = beats.estimate_beats(beats.onset_envelope(audio, v["start"], dur), dur)
+                grid = pohyb.beat_grid(r[0] if r else None)
+            except Exception as e:  # noqa: BLE001  pohyb nikdy nesmie zhodiť render
+                print(f"  ! detekcia dôb pre pohyb zlyhala ({e}), bez pulzu")
+        cuts = pohyb.cut_times([m[2] for m in multi], fps) if multi else []
+        kinds = pohyb.plan_transitions(len(cuts), v["video_id"], pz["prechod_pravdep"]) if pz["prechody"] else [None] * len(cuts)
+        vf += pohyb.motion_filters(W, H, grid, cuts, kinds, pz)  # pri multi sa vf obalí za concat, takže sedí aj tam
     look = v["style"].get("look") or rc.get("looks", {}).get(v.get("zdroj", ""), "")
     if look == "phone":
         # raw phone feel: handheld drift, softer focus, muted warm colour, grain, vignette
