@@ -815,6 +815,19 @@ def all_asks(cfg: dict) -> list[dict]:
 
 # ------------------------------------------------------------------ úlohy na pozadí (jedna naraz)
 
+def vypni_vm(sila: bool = False) -> tuple[bool, str]:
+    """Korektne vypne Linux VM (len v paneli vo VM). Vyžaduje sudoers pravidlo na `systemctl poweroff`, nič iné."""
+    if not sys.platform.startswith("linux"):
+        return False, "Vypnutie VM je len v paneli, ktorý beží vo VM."
+    if JOB["bezi"] and not sila:
+        return False, f"Práve beží úloha ({JOB['nazov'] or 'bez názvu'}). Počkaj, kým dobehne, alebo vypni aj tak."
+    if subprocess.run(["sudo", "-n", "-l", "/usr/bin/systemctl", "poweroff"], capture_output=True).returncode != 0:
+        return False, "Vo VM chýba povolenie na vypnutie (sudoers). Napíš to Claude."
+    dennik.zapis("nastavenie", "VM sa vypína", "tlačidlo v paneli", "info")
+    threading.Timer(3, lambda: subprocess.Popen(["sudo", "-n", "/usr/bin/systemctl", "poweroff"])).start()
+    return True, "VM sa vypína. Tento panel sa o chvíľu odpojí."
+
+
 JOB_LOCK = threading.Lock()
 JOB: dict = {"id": 0, "nazov": "", "bezi": False, "krok": "", "pokrok": None, "riadky": [], "vysledok": "", "sprava": ""}
 FRIENDLY_ERRORS = [
@@ -1096,6 +1109,8 @@ def make_server(port: int = PORT):
                     self._json(audit.stav() | {"ciel": ciel_stav()})
                 elif u.path == "/api/automat":
                     self._json(automat.prehlad())
+                elif u.path == "/api/vm":
+                    self._json({"vm": sys.platform.startswith("linux")})
                 elif u.path == "/api/zabery-model":
                     zb = importlib.import_module("zabery")
                     con = zb.connect()
@@ -1143,6 +1158,11 @@ def make_server(port: int = PORT):
                 self._json({"chyba": str(e)}, 500)
 
         def _post(self, path: str, body: dict, cfg: dict):
+            if path == "/api/vypni-vm":
+                if self.headers.get("X-LaVide") != "1":
+                    return self._json({"chyba": "chýba hlavička"}, 403)
+                ok, msg = vypni_vm(bool(body.get("sila")))
+                return self._json({"ok": ok, "sprava": msg}, 200 if ok else 409)
             if path == "/api/spusti":
                 if body.get("akcia") == "zverejni":
                     h = read_approval(cfg, body.get("piesen", ""))["hlasy"]
@@ -1593,6 +1613,7 @@ Ak je TikTok pripojený (Model → Nastavenia), čísla sa stiahnu samy a nemus�
 <div class="card"><div class="row"><b id="austav">Načítavam …</b><span style="flex:1"></span><button class="btn yes" onclick="auto('zapni')">Zapnúť všetko</button><button class="btn no" onclick="auto('vypni')">Vypnúť všetko</button></div><div id="auchyby" class="mut"></div></div>
 <div class="card"><b>Schvaľovanie videí</b><div class="row" style="margin-top:6px"><label><input type="radio" name="rez" value="auto" onchange="rezim('auto')"> Predvolene schválené (von ide všetko, čo do okna nezamietneš)</label></div>
 <div class="row"><label><input type="radio" name="rez" value="ano" onchange="rezim('ano')"> Čakať na moje ÁNO</label></div><div class="mut" id="rezok"></div></div>
+<div class="card" id="vmcard" hidden><div class="row"><b>Virtuálny stroj</b><span style="flex:1"></span><button class="btn no" onclick="vypniVm()">Vypnúť VM</button></div><div class="mut" id="vmsprava">Korektne vypne VM, v ktorej tento panel beží. Kým je vypnutá, nebežia úlohy LaVide. Zapneš ju ikonou LaVide panel na PC.</div></div>
 <div id="aulist"></div></section>
 <section id="bezpecnost"><h2>Bezpečnosť obsahu</h2>
 <p class="mut">Tvrdý filter: text na obrazovke, popis, hashtagy aj nika musia prejsť týmito pravidlami, inak sa nezverejnia. Popis sa nahradí bezpečným, video s nevhodným textom sa stiahne aj z Buffera a vyrobí sa náhrada. Model sa ho nemá ako naučiť obísť, lebo nevhodné texty sa do výberu vôbec nedostanú. Pravidlá sú v súbore bezpecnost.yaml.</p>
@@ -1775,6 +1796,11 @@ async function loadBz(){const j=await get('/api/bezpecnost');const kat=Object.fr
  $('bznik').textContent='Zakázané niky: '+j.zakazane_niky.join(', ')+(j.pravdive_fakty?` · overené pravdivé tvrdenia: ${j.pravdive_fakty}`:'');
  $('bzkon').innerHTML=j.kontrola.map(x=>`<tr><td>${esc(x.kde)} <span class="mut">${esc(x.id)}</span></td><td>${esc(x.text)}</td><td>${x.porusenia.map(p=>esc(kat[p.kategoria]||p.kategoria)).join(', ')}</td></tr>`).join('')||'<tr><td>✅ Všetky texty prejdú.</td></tr>';
  $('bzlog').innerHTML=j.log.map(r=>`<tr><td class="mut">${esc(r.cas.replace('T',' '))}</td><td>${esc(r.kde)}</td><td>${esc(r.text)}</td><td>${esc(kat[r.kategoria]||r.kategoria)}</td><td class="mut">${esc(r.akcia)}</td></tr>`).join('')||'<tr><td class="mut">Zatiaľ nič.</td></tr>'}
+async function vypniVm(sila){if(!sila&&!confirm('Vypnúť VM? Kým je vypnutá, nebežia úlohy LaVide.'))return;
+ const r=await fetch('/api/vypni-vm',{method:'POST',headers:{'Content-Type':'application/json','X-LaVide':'1'},body:JSON.stringify({sila:!!sila})});const j=await r.json();
+ $('vmsprava').textContent=j.sprava||j.chyba||'';
+ if(r.status===409&&j.sprava&&j.sprava.startsWith('Práve beží')&&confirm(j.sprava+' Vypnúť aj tak?'))return vypniVm(true)}
+get('/api/vm').then(j=>{$('vmcard').hidden=!j.vm}).catch(()=>{});
 async function rezim(h){const j=await post('/api/automat',{akcia:'rezim',hodnota:h});$('rezok').textContent=j.ok?'Uložené.':(j.chyba||'');}
 async function auto(akcia,uloha){$('auchyby').textContent=akcia==='spusti'?'':'Nastavujem Plánovač úloh …';
  const j=await post('/api/automat',{akcia:akcia,uloha:uloha||''});

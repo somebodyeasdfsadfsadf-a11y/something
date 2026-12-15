@@ -195,6 +195,24 @@ class TestServer(unittest.TestCase):
             gui.job_steps("schranka", "../../etc/passwd")
         self.assertEqual(self.get("/api/front")["stav"]["spolu"], 0)
 
+    def test_vypni_vm_je_chranene(self):
+        from unittest import mock
+        self.assertIn("vm", self.get("/api/vm"))
+
+        def volaj(hlavicky):
+            req = urllib.request.Request(self.base + "/api/vypni-vm", data=b"{}", headers={"Content-Type": "application/json", **hlavicky})
+            try:
+                return urllib.request.urlopen(req).status, None
+            except urllib.error.HTTPError as e:
+                return e.code, json.loads(e.read())
+
+        self.assertEqual(volaj({})[0], 403)  # bez vlastnej hlavičky (cudzia stránka ju nepošle) sa nič nespustí
+        fake = mock.Mock(returncode=1)
+        with mock.patch.object(gui.subprocess, "run", return_value=fake), mock.patch.object(gui.sys, "platform", "linux"):
+            kod, j = volaj({"X-LaVide": "1"})
+        self.assertEqual(kod, 409)  # chýba sudoers pravidlo => nič sa nevypne
+        self.assertFalse(j["ok"])
+
     def test_review_and_approve(self):
         v = self.get("/api/videa")["videa"]
         self.assertEqual((v[0]["video_id"], v[0]["popis"], v[0]["hlas"]), ("spaky-v1", "popis Špaky", None))
