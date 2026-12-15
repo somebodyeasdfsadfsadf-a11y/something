@@ -927,8 +927,8 @@ def cleanup_output(cfg: dict, now: dt.datetime | None = None, log=print, free_gb
             continue
         vid = Path(kluc).stem.split("_", 1)[-1]
         sent_vids.add(vid)
-        try:
-            past = all(dt.datetime.fromisoformat(x["due"]) < now for x in kanaly.values())
+        try:  # 3 dni po termíne ešte súbor drž: Buffer môže príspevok vrátiť s chybou a znova ho nahrať treba z neho
+            past = all(dt.datetime.fromisoformat(x["due"]) < now - dt.timedelta(days=3) for x in kanaly.values())
         except (KeyError, ValueError):
             continue
         f = folder / kluc
