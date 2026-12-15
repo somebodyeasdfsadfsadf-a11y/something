@@ -36,6 +36,7 @@ from zoneinfo import ZoneInfo
 import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import pohyb  # noqa: E402  pulz na dobe, prechody, Ken Burns, úvodný záber
 import bezpecnost  # noqa: E402  PR-bezpečnosť obsahu (bezpecnost.yaml)
 import kamera  # noqa: E402  letterbox + filter kamery z 2000s + kontrola kvality klipu
 
@@ -995,6 +996,10 @@ def cleanup_output(cfg: dict, now: dt.datetime | None = None, log=print, free_gb
     return freed
 
 
+class NedostZaberov(Exception):
+    """Štýl so strihom do rytmu nemá dosť rôznych záberov: video sa radšej nevyrobí, než by bolo z jedného klipu."""
+
+
 def plan_rhythm_cut(cfg: dict, v: dict, audio: Path, dur: float) -> list[tuple[Path, float, float]] | None:
     """Strih do rytmu: N rôznych videí zo stejného zdroja, strihy na každú 4. dobu (3 s prvý záber kvôli háčiku).
     Vráti [(klip, ss, trvanie)] alebo None (potom sa použije jeden klip)."""
@@ -1017,6 +1022,8 @@ def plan_rhythm_cut(cfg: dict, v: dict, audio: Path, dur: float) -> list[tuple[P
     for c, d0 in zip([Path(v["clip"]), *pool[:n - 1]], beats.segments(dur, cuts)):
         ln = probe_duration(c)
         out.append((c, rng.uniform(0, ln - d0 - 0.5) if ln > d0 + 1 else 0.0, d0))
+    if pohyb.settings(cfg)["uvod_podla_skore"]:  # prvá sekunda rozhoduje: najlepší klip (jas, ostrosť, kontrast) ide prvý
+        out = pohyb.best_first(out)
     return out
 
 
@@ -1037,10 +1044,8 @@ def render_one(cfg: dict, al: dict, v: dict, audio: Path, out: Path, preview: bo
     kam = kamera.filter_pre(lbn, v.get("ucet"))
     lb_dole = 0
     if clip.suffix.lower() in IMAGE_EXT:
-        frames = int(dur * fps) + 1
         vin = ["-loop", "1", "-framerate", str(fps), "-t", f"{dur:.2f}", "-i", str(clip)]
-        vf = (f"scale={W * 2}:{H * 2}:force_original_aspect_ratio=increase,crop={W * 2}:{H * 2},"
-              f"zoompan=z='min(1.0+0.0007*on,1.15)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames}:s={W}x{H}:fps={fps},")
+        vf = pohyb.kenburns(W, H, fps, dur, v["video_id"])  # pomalý Ken Burns, smer podľa video_id
     else:
         clip_len = probe_duration(clip)
         ss = 0.0
@@ -1052,8 +1057,13 @@ def render_one(cfg: dict, al: dict, v: dict, audio: Path, out: Path, preview: bo
             sw, sh = kamera.rozmer(clip)
             ch, lb_dole = kamera.retazec(sw, sh, W, H, lbn, kam, v["video_id"])
             vf = f"{ch},fps={fps},"
-        if int(v["style"].get("strih_klipy", 1)) > 1 and not preview:
+        nk = int(v["style"].get("strih_klipy", 1))
+        if nk > 1 and not preview and len({x for x in str(v.get("klipy", "")).split(",") if x}) >= nk:
+            pass  # katalóg už spojil nk rôznych záberov do jedného klipu (zabery.apply_to_variants)
+        elif nk > 1 and not preview:
             multi = plan_rhythm_cut(cfg, v, audio, dur)
+            if not multi:
+                raise NedostZaberov(f"strih do rytmu vyžaduje {nk} rôznych klipov")
             if multi:
                 vin = []
                 for c, s0, d0 in multi:
@@ -1061,6 +1071,21 @@ def render_one(cfg: dict, al: dict, v: dict, audio: Path, out: Path, preview: bo
                 vf = ""
                 if lb:
                     lb_dole = kamera.retazec(*kamera.rozmer(multi[0][0]), W, H, lbn, kam, v["video_id"])[1]
+    pz = pohyb.settings(cfg)
+    if lb:
+        pz = {**pz, "pulz": False}  # letterbox = zdroj bez orezu, pulz by obraz priblížil a orezal
+    if pz["pulz"] or (pz["prechody"] and multi):
+        grid = None
+        if pz["pulz"]:
+            try:
+                import beats
+                r = beats.estimate_beats(beats.onset_envelope(audio, v["start"], dur), dur)
+                grid = pohyb.beat_grid(r[0] if r else None)
+            except Exception as e:  # noqa: BLE001  pohyb nikdy nesmie zhodiť render
+                print(f"  ! detekcia dôb pre pohyb zlyhala ({e}), bez pulzu")
+        cuts = pohyb.cut_times([m[2] for m in multi], fps) if multi else []
+        kinds = pohyb.plan_transitions(len(cuts), v["video_id"], pz["prechod_pravdep"]) if pz["prechody"] else [None] * len(cuts)
+        vf += pohyb.motion_filters(W, H, grid, cuts, kinds, pz)  # pri multi sa vf obalí za concat, takže sedí aj tam
     look = v["style"].get("look") or rc.get("looks", {}).get(v.get("zdroj", ""), "")
     if lb:
         look = ""  # letterbox používa vlastný filter kamery, žiadny orez ani chvenie
@@ -1258,6 +1283,8 @@ def cmd_render(cfg: dict, song: str, n: int | None = None, typ: str = "test", pr
     variants = plan_variants(cfg, song, hooks, n, seed=f"{song}-{batch}")
     try:  # katalóg záberov (zabery.py): schválené a vlastné zábery majú prednosť, zamietnuté sa nepoužijú
         import zabery
+        if not preview:
+            zabery.auto_vstup(cfg)  # nové video vo footage/vstup sa samo nareže na klipy 5–10 s
         variants = zabery.apply_to_variants(cfg, variants, record=not preview)
     except ImportError:
         pass
@@ -1273,7 +1300,14 @@ def cmd_render(cfg: dict, song: str, n: int | None = None, typ: str = "test", pr
             print(f"  [{i}/{len(variants)}] {out.name} (už existuje)")
             continue
         print(f"  [{i}/{len(variants)}] {out.name}  {v['hook_id']} · {Path(v['clip']).name} · {v['overlay'][:40]}")
-        render_one(cfg, al, v, audio, out, preview)
+        try:
+            render_one(cfg, al, v, audio, out, preview)
+        except NedostZaberov as e:
+            print(f"  ! video sa nevyrobí: {e}")
+            out.with_suffix(".ass").unlink(missing_ok=True)
+            v["preskocene"] = True
+    if not preview:
+        variants = [v for v in variants if not v.get("preskocene")]
     if preview:
         print(f"  -> náhľad {len(variants)} videí v {outdir} (nezapisuje sa do logu ani dávok)")
         return variants
@@ -1342,11 +1376,54 @@ def tiktok_accounts(cfg: dict) -> tuple[list[str], dict[str, str]]:
     return names or ["tiktok"], by_niche
 
 
+def rozbeh_start(cfg: dict, today: dt.date | None = None, ulozit: bool = False) -> dt.date:
+    """Prvý deň rozbehu účtov: schedule.rozbeh.zaciatok (YYYY-MM-DD), inak sa zapíše do strategy/rozbeh.json pri prvom
+    plánovaní (automaticky, bez ručného zásahu)."""
+    rb = (cfg.get("schedule") or {}).get("rozbeh") or {}
+    today = today or dt.date.today()
+    if rb.get("zaciatok"):
+        return dt.date.fromisoformat(str(rb["zaciatok"]))
+    f = Path(cfg["_dir"]) / "strategy" / "rozbeh.json" if cfg.get("_dir") else None
+    if f and f.exists():
+        try:
+            return dt.date.fromisoformat(json.loads(f.read_text(encoding="utf-8"))["zaciatok"])
+        except (ValueError, KeyError, OSError):
+            pass
+    if f and ulozit:
+        try:
+            f.write_text(json.dumps({"zaciatok": today.isoformat()}), encoding="utf-8")
+        except OSError:
+            pass
+    return today
+
+
+def limit_uctu(cfg: dict, day: dt.date, idx: int, n_acc: int, zaciatok: dt.date) -> int:
+    """Koľko videí smie ten deň zverejniť účet s poradím idx. Zahriatie nových účtov (schedule.rozbeh):
+    prvé rozbeh_dni dní len start_spolu videí denne spolu na všetky účty (1–2 na účet, účet s 2 videami sa strieda),
+    potom po_rozbehu_na_ucet a každé krok_dni dní o 1 viac na účet, až do na_ucet_denne. Bez rozbehu = na_ucet_denne."""
+    sc = cfg.get("schedule") or {}
+    cil = int(sc.get("na_ucet_denne") or 0)
+    rb = sc.get("rozbeh") or {}
+    if not rb or not cil:
+        return cil
+    k = max(0, (day - zaciatok).days)
+    dni = int(rb.get("rozbeh_dni", 7))
+    if k < dni:
+        spolu = int(rb.get("start_spolu", 4))
+        base, extra = divmod(spolu, n_acc)
+        return min(cil, base + (1 if (idx - k) % n_acc < extra else 0))
+    krok = max(1, int(rb.get("krok_dni", 2)))
+    return min(cil, int(rb.get("po_rozbehu_na_ucet", 2)) + (k - dni) // krok)
+
+
 def weekly_count(cfg: dict, song: str) -> int:
-    """Veľkosť týždennej dávky: schedule.na_ucet_denne x počet TikTok účtov x 7, inak song.yaml videos."""
+    """Veľkosť týždennej dávky: súčet denných limitov účtov na 7 dní (schedule.na_ucet_denne, s rozbehom), inak song.yaml videos."""
     pa = int((cfg.get("schedule") or {}).get("na_ucet_denne") or 0)
     if pa:
-        return pa * len(tiktok_accounts(cfg)[0]) * 7
+        n = len(tiktok_accounts(cfg)[0])
+        z = rozbeh_start(cfg)
+        d0 = max(dt.date.today(), z)
+        return sum(limit_uctu(cfg, d0 + dt.timedelta(days=i), a, n, z) for i in range(7) for a in range(n))
     return song_meta(cfg, song).get("videos", cfg.get("render", {}).get("videos_per_song", 15))
 
 
@@ -1365,6 +1442,7 @@ def assign_times(cfg: dict, order: list[dict], start: dt.date | None, taken: set
     per_day = per_acc or sc.get("per_day", 2)
     accs, by_niche = tiktok_accounts(cfg)
     shift = int(sc.get("posun_uctov_min", 15))
+    zaciatok = rozbeh_start(cfg, day0, ulozit=True) if per_acc else day0
     acc_times = [dt.time.fromisoformat(t) for t in sc.get("casy_uctov") or sc.get("times", ["18:00"])]
 
     def key(d: dt.date, niche: str):
@@ -1415,7 +1493,7 @@ def assign_times(cfg: dict, order: list[dict], start: dt.date | None, taken: set
                 opts = [by_niche.get(niche, accs[0])] if niche else sorted(accs, key=lambda a: per.get((day, a), 0))
                 hit = None
                 for acc in opts:
-                    if per.get((day, acc), 0) >= per_day:
+                    if per.get((day, acc), 0) >= limit_uctu(cfg, day, accs.index(acc), len(accs), zaciatok):
                         continue
                     off = dt.timedelta(minutes=shift * accs.index(acc))
                     free = [c for c in (dt.datetime.combine(day, tm, tzinfo=tz) + off for tm in acc_times[:per_acc])

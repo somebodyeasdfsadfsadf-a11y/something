@@ -83,34 +83,42 @@ render:
     margin_left: 130       # ~75 % šírky, vpravo väčšia rezerva kvôli tlačidlám
     margin_right: 190
     chars_per_line: 30
+  # Pohyb (pohyb.py): jemný zoom na dobe, prechody medzi klipmi (rýchly zoom / krátke rozmazanie / záblesk, nie na každom strihu),
+  # pomalý Ken Burns na statických záberoch, úvodný záber = klip s najlepším skóre (jas, ostrosť, kontrast).
+  pohyb:
+    pulz: true
+    pulz_sila: 0.018        # 1.8 % priblíženia, doznie za ~0.2 s
+    prechody: true
+    prechod_pravdep: 0.55   # zvyšok strihov ostane hrubých
+    uvod_podla_skore: true
   # Vizuálne presety (striedajú sa; ak existuje strategy/fazy.csv, berú sa len aktívne z dimenzie styl_videa).
   # A-dennik a B-vers = štýly vybrané 2026-12-14 (styly/README.md, nastavenie textu v styly/<name>.yaml).
   # veta-vers = pôvodný štýl ako kontrola, aby sa dalo zmerať, či A/B sú lepšie.
   styles:
-    - name: A-dennik       # čas ako v Poznámkach + 1 veta v 1. osobe, vľavo hore, mobilný vzhľad, bez verša
-      layout: dennik
-      look: phone
-      dim: 0.20
-      saturation: 0.85
-    - name: rytmus-4       # ako A-dennik, ale 4 rôzne klipy prestrihané na dobu (prvý záber ~3 s kvôli háčiku); testovacie rameno
+    # 2026-12-15 (príkaz používateľa): všetky nové videá len so strihom viacerých rôznych klipov do rytmu. Jednoklipové štýly
+    # (A-dennik, B-vers, veta-vers ...) sú vypnuté aj vo fazy.csv. Keď niet dosť rôznych záberov, video sa nevyrobí.
+    # Toto znižuje riziko vyradenia ako neoriginálny obsah, negarantuje ho.
+    - name: rytmus-4       # 4 rôzne klipy prestrihané na dobu (prvý záber ~3 s kvôli háčiku); čas ako v Poznámkach + 1 veta
       layout: dennik
       look: phone
       dim: 0.20
       saturation: 0.85
       strih_klipy: 4
-    - name: rytmus-6       # ako rytmus-4, ale 6 klipov (agresívnejší strih); zapína sa až keď rytmus-4 nevyjde zle
+    - name: rytmus-6       # 6 klipov (agresívnejší strih)
       layout: dennik
       look: phone
       dim: 0.20
       saturation: 0.85
       strih_klipy: 6
-    - name: B-vers         # len verš v strede, riadky pomaly nabiehajú, tmavší pokojný obraz bez chvenia
-      layout: vers
-      look: none
-      dim: 0.45
-      saturation: 0.70
-    - name: veta-vers      # kontrola: veta hore + verš dole
-  # Vypnuté (po výbere štýlov): len-veta, len-vers (verse: false / top: false, dim: 0.35), karaoke-jemne (karaoke: true)
+  # Vypnuté: A-dennik, B-vers, veta-vers (jeden klip), len-veta, len-vers (verse: false / top: false, dim: 0.35), karaoke-jemne (karaoke: true)
+
+# Typografia na účet: jeden font a umiestnenie, menší pokojný text, vždy nad spodnými ~300 px (UI TikToku; rozlozenie.safe_y).
+# Kľúč = nazov účtu z publish.buffer.ucty; _predvolene platí pre nikam nezaradené. font: Inter alebo "Inter SemiBold" (fonts/).
+typografia:
+  tt-noc:    {font: "Inter SemiBold", size: 46, x: 110, y: 360, align: left}
+  tt-vnutro: {font: "Inter",          size: 44, x: 110, y: 440, align: left}
+  tt-hudba:  {font: "Inter SemiBold", size: 46, x: 110, y: 400, align: center}
+  _predvolene: {font: "Inter", size: 46, x: 110, y: 380, align: left}
 
 stock:
   # Hľadania sa automaticky odvodia z textu piesne (vlak, dážď, auto ...). Vlastné: song.yaml -> stock_queries
@@ -137,6 +145,14 @@ schedule:
   na_ucet_denne: 3           # 2026-12-14: 3 videá denne na každý TikTok účet (3 účty = 9 denne)
   casy_uctov: ["08:30", "17:30", "20:00"]   # podľa histórie: najlepšie 6-11 h a 17-20 h
   posun_uctov_min: 15        # 2. účet o 15 min neskôr, 3. o 30 min
+  # Zahriatie účtov (2026-12-15, schválené): prvý týždeň len 4 videá denne spolu na všetky účty (1–2 na účet, 2 sa strieda),
+  # potom 2 na účet a každé 2 dni o 1 viac na účet, až do na_ucet_denne (9 denne spolu). Automaticky, bez ručného zásahu.
+  rozbeh:
+    zaciatok: ""             # prvý deň rozbehu YYYY-MM-DD; prázdne = deň prvého naplánovania (zapíše sa do strategy/rozbeh.json)
+    rozbeh_dni: 7
+    start_spolu: 4           # videí denne spolu v týždni rozbehu
+    po_rozbehu_na_ucet: 2
+    krok_dni: 2
 
 # Ako sa videá dostanú na siete. manual = zadarmo: skript pripraví zložku (MP4 + popisy + PLAN.md),
 # ty zverejníš z mobilu. postiz = platený plánovač (sekcia postiz nižšie). Postup je v README.
@@ -231,3 +247,15 @@ cleanup:
 # v rýchlom hlasovaní (karta Zábery). Canvas slučky a oficiálny klip: najprv vzorka na 👍/👎, potom aktivácia.
 zabery:
   potvrdit_zdroje: [canvasdownloader, official-music-video]
+  vlastne_podiel: 0.7   # aspoň tento podiel videí má vlastný záber (TikTok vyraďuje stock ako neoriginálny obsah); 0.33 = každé 3.
+
+# Vstup: hoď dlhé video (napr. 4-minútový klip) do footage/vstup/. Pri ďalšej dávke (týždenný beh, render) sa samo
+# nareže na klipy 5–10 s na výšku 1080x1920 (bez strihov, tmy a rozmazaných kúskov) + varianty (iný výrez a rýchlosť).
+vstup:
+  min_s: 5
+  max_s: 10
+  dlzka_s: 7          # cieľová dĺžka klipu
+  max_klipov: 30      # na jedno video (disk)
+  varianty: 2         # koľko variantov k jednému kúsku (0–2)
+  blur: 0.45          # kúsky s ostrosťou pod 45 % mediánu videa sa vyradia
+  povodne: presunut   # presunut = do vstup/spracovane/; zmazat = šetrí disk

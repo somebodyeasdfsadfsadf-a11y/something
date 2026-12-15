@@ -11,6 +11,8 @@ from pathlib import Path
 
 import yaml
 
+from pohyb import safe_y, typo_for
+
 ROOT = Path(__file__).resolve().parent
 H = 1920
 EMOJI = re.compile("[\U0001F000-\U0001FAFF☀-➿️‍]")
@@ -121,16 +123,21 @@ def dennik(top: str, stamp: str, dur: float, font: str, tx: dict) -> str:
     """A: jedna veta / POV / citát v 1. osobe, vľavo hore, tenké písmo, od prvej snímky. Bez verša.
     Čas ako v Poznámkach ("piatok, 23:48") je voliteľný: text.stamp: true v styly/A-dennik.yaml."""
     x, y = tx.get("x", 110), tx.get("y", 360)
+    font = tx.get("font", font)
+    size = tx.get("size", 58)
+    lines = _wrap(_esc(top).lower(), tx.get("chars_per_line", 26)) if top else []
+    y = safe_y(y, len(lines) + (1 if tx.get("stamp", False) else 0), size)  # mimo spodných ~300 px (UI TikToku)
+    center = tx.get("align") == "center"
     ss = tx.get("stamp_size", 38)
     stamp = stamp if tx.get("stamp", False) else ""
-    st = [_style("Stamp", font, ss, False, 2, 1, 7, x, 190, y, primary=f"&H{tx.get('stamp_alpha', '60')}E6E6E6"),
-          _style("Note", font, tx.get("size", 58), tx.get("bold", False), 3, 2, 7, x, 190, y + (int(ss * 1.5) if stamp else 0))]
+    st = [_style("Stamp", font, ss, False, 2, 1, 8 if center else 7, x, 190 if not center else x, y, primary=f"&H{tx.get('stamp_alpha', '60')}E6E6E6"),
+          _style("Note", font, size, tx.get("bold", False), tx.get("outline", 3), 2, 8 if center else 7, x, 190 if not center else x,
+                 y + (int(ss * 1.5) if stamp else 0))]
     t0, ev = _t(tx.get("appear_s", 0.0)), []
     if stamp:
         ev.append(f"Dialogue: 1,{t0},{_t(dur)},Stamp,,0,0,0,,{_esc(stamp)}")
     if top:
-        ev.append(f"Dialogue: 2,{t0},{_t(dur)},Note,,0,0,0,,"
-                  + r"\N".join(_wrap(_esc(top).lower(), tx.get("chars_per_line", 26))))
+        ev.append(f"Dialogue: 2,{t0},{_t(dur)},Note,,0,0,0,," + r"\N".join(lines))
     return _head(st) + "\n".join(ev) + "\n"
 
 
@@ -172,7 +179,7 @@ def build(al: dict, v: dict, overlay: str, cfg: dict, style: dict) -> str | None
     if layout not in {"dennik", "vers", "pribeh"}:
         return None
     font = cfg.get("render", {}).get("font", "Inter")
-    tx = params(style.get("name", ""))
+    tx = {**params(style.get("name", "")), **typo_for(cfg, ((v.get("caption_row") or {}).get("niche") or "").strip())}
     dur = v["end"] - v["start"]
     steps = [x.strip() for x in (overlay or "").split("|")]
     top = steps[0] if steps else ""

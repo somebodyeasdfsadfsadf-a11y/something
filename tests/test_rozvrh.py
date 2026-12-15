@@ -81,3 +81,39 @@ class PlanPerAccountTest(unittest.TestCase):
             per[by_niche[v["caption_row"]["niche"]]] = per.get(by_niche[v["caption_row"]["niche"]], 0) + 1
         self.assertEqual(per, {"noc": 3, "vnutro": 3, "hudba": 3})
         self.assertNotIn("bad", {v["overlay"] for v in out})
+
+
+class RozbehTest(unittest.TestCase):
+    RB = {"zaciatok": "2027-01-04", "rozbeh_dni": 7, "start_spolu": 4, "po_rozbehu_na_ucet": 2, "krok_dni": 2}
+
+    def c(self):
+        return cfg(**PER_ACC, rozbeh=self.RB)
+
+    def denne(self, d):
+        return [lavide.limit_uctu(self.c(), START + dt.timedelta(days=d), a, 3, START) for a in range(3)]
+
+    def test_prvy_tyzden_4_spolu_a_ucet_s_dvoma_sa_striedaju(self):
+        for d in range(7):
+            self.assertEqual(sum(self.denne(d)), 4)
+            self.assertTrue(all(1 <= x <= 2 for x in self.denne(d)))
+        self.assertEqual({self.denne(d).index(2) for d in range(3)}, {0, 1, 2})
+
+    def test_potom_rast_o_jedno_na_ucet_kazde_2_dni_do_9(self):
+        spolu = [sum(self.denne(d)) for d in range(7, 14)]
+        self.assertEqual(spolu, [6, 6, 9, 9, 9, 9, 9])
+
+    def test_rozvrh_dodrzi_limity(self):
+        order = vids("piatok_vecer", 9) + vids("introvert", 9) + vids("muzikanti", 9)
+        out = lavide.assign_times(self.c(), order, START, set())
+        per = {}
+        for v, w in zip(order, out):
+            per[(w.date(), v["caption_row"]["niche"])] = per.get((w.date(), v["caption_row"]["niche"]), 0) + 1
+        for d in range(6):  # 27 videí = 6 plných dní po 4
+            day = START + dt.timedelta(days=d)
+            self.assertEqual(sum(n for (x, _), n in per.items() if x == day), 4, day)
+
+    def test_tyzdenna_davka_v_rozbehu_a_bez_neho(self):
+        c = self.c()
+        c["schedule"]["rozbeh"] = {**self.RB, "zaciatok": dt.date.today().isoformat()}
+        self.assertEqual(lavide.weekly_count(c, "x"), 28)
+        self.assertEqual(lavide.weekly_count(cfg(**PER_ACC), "x"), 63)
