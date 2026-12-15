@@ -965,6 +965,10 @@ def cleanup_output(cfg: dict, now: dt.datetime | None = None, log=print, free_gb
     return freed
 
 
+class NedostZaberov(Exception):
+    """Štýl so strihom do rytmu nemá dosť rôznych záberov: video sa radšej nevyrobí, než by bolo z jedného klipu."""
+
+
 def plan_rhythm_cut(cfg: dict, v: dict, audio: Path, dur: float) -> list[tuple[Path, float, float]] | None:
     """Strih do rytmu: N rôznych videí zo stejného zdroja, strihy na každú 4. dobu (3 s prvý záber kvôli háčiku).
     Vráti [(klip, ss, trvanie)] alebo None (potom sa použije jeden klip)."""
@@ -1014,8 +1018,13 @@ def render_one(cfg: dict, al: dict, v: dict, audio: Path, out: Path, preview: bo
             ss = random.Random(v["video_id"]).uniform(0, clip_len - dur - 0.5)
         vin = ["-stream_loop", "-1", "-ss", f"{ss:.2f}", "-i", str(clip)]
         vf = f"scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},fps={fps},"
-        if int(v["style"].get("strih_klipy", 1)) > 1 and not preview:
+        nk = int(v["style"].get("strih_klipy", 1))
+        if nk > 1 and not preview and len({x for x in str(v.get("klipy", "")).split(",") if x}) >= nk:
+            pass  # katalóg už spojil nk rôznych záberov do jedného klipu (zabery.apply_to_variants)
+        elif nk > 1 and not preview:
             multi = plan_rhythm_cut(cfg, v, audio, dur)
+            if not multi:
+                raise NedostZaberov(f"strih do rytmu vyžaduje {nk} rôznych klipov")
             if multi:
                 vin = []
                 for c, s0, d0 in multi:
@@ -1208,6 +1217,8 @@ def cmd_render(cfg: dict, song: str, n: int | None = None, typ: str = "test", pr
     variants = plan_variants(cfg, song, hooks, n, seed=f"{song}-{batch}")
     try:  # katalóg záberov (zabery.py): schválené a vlastné zábery majú prednosť, zamietnuté sa nepoužijú
         import zabery
+        if not preview:
+            zabery.auto_vstup(cfg)  # nové video vo footage/vstup sa samo nareže na klipy 5–10 s
         variants = zabery.apply_to_variants(cfg, variants, record=not preview)
     except ImportError:
         pass
@@ -1223,7 +1234,14 @@ def cmd_render(cfg: dict, song: str, n: int | None = None, typ: str = "test", pr
             print(f"  [{i}/{len(variants)}] {out.name} (už existuje)")
             continue
         print(f"  [{i}/{len(variants)}] {out.name}  {v['hook_id']} · {Path(v['clip']).name} · {v['overlay'][:40]}")
-        render_one(cfg, al, v, audio, out, preview)
+        try:
+            render_one(cfg, al, v, audio, out, preview)
+        except NedostZaberov as e:
+            print(f"  ! video sa nevyrobí: {e}")
+            out.with_suffix(".ass").unlink(missing_ok=True)
+            v["preskocene"] = True
+    if not preview:
+        variants = [v for v in variants if not v.get("preskocene")]
     if preview:
         print(f"  -> náhľad {len(variants)} videí v {outdir} (nezapisuje sa do logu ani dávok)")
         return variants

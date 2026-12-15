@@ -268,3 +268,13 @@ Raz týždenne (pondelok) Claude v projekte prejde celý projekt a zapíše `str
 - **Rozdelenie medzi účty:** `publish.buffer.krizovy_podiel` (0 až 1) pošle daný podiel videí každej niky na iný TikTok účet, aby sa dal oddeliť efekt niky od efektu účtu.
 - **TikTok -> Spotify:** `odkazy.smart_link` + `tools/odkazy.py`: odkaz pre každý účet (utm_campaign = názov účtu), týždenné kliky do `strategy/kliky.csv`, prehľad `strategy/odkazy-prehlad.md` (kliky na 1 000 zhliadnutí). Spúšťa ho týždenný beh.
 - **Pitch:** `dalsie_vydanie` v `config.yaml`; panel 4 týždne pred vydaním pripomenie pitch (najneskôr 7 dní vopred).
+
+## Vstup záberov: dlhé video -> klipy 5–10 s (2026-12-15)
+
+Hoď dlhé video (napr. 4-minútový klip) do `footage/vstup/kapelove/` (kapela, nástroje) alebo `footage/vstup/ambientne/` (izba, ulica, noc), alebo ich nahraj v paneli (karta Dotazy / Zábery). Pri ďalšej dávke (týždenný beh, `lavide.py render`) sa samo nareže na klipy 5–10 s na výšku 1080x1920 (bez strihov, tmy a rozmazaných kúskov) + 2 varianty (iný výrez a rýchlosť), uloží sa do katalógu (`footage/katalog/`) a originál sa presunie do `vstup/spracovane/`. Nastavenie: `vstup:` v `config.yaml`.
+
+Pravidlá výberu (`zabery.py`):
+- Všetky videá majú len štýly so strihom viacerých rôznych klipov do rytmu (`rytmus-4`, `rytmus-6`); keď nie je dosť rôznych záberov, video sa nevyrobí. Znižuje to riziko vyradenia ako neoriginálny obsah, negarantuje ho.
+- Na jednom TikTok účte sa ten istý kúsok (aj jeho variant) nepoužije znova (`zabery.ucet_znovu_po_dni: 0` = nikdy); keď nie sú čerstvé zábery, radšej menej videí. Panel ukazuje, koľko čerstvých záberov na účet ostáva.
+- Pri nedostatku čerstvých záberov sa cez oficiálne API (Pixabay/Pexels, kľúč v `.env`) stiahnu nové stock klipy (`zabery.dopln_stock`). Vlastné zábery majú prednosť (`zabery.vlastne_podiel`).
+- Kapelové zábery len pri hudobných nikách (`zabery.kapelove_niky`), texty ostávajú z pohľadu poslucháča.
