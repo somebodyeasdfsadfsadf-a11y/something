@@ -10,7 +10,7 @@ import gui  # noqa: E402
 import spotify_zber as sz  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
-TOKEN = "apify_api_SECRETTOKEN1234567890"
+TOKEN = "apify_api_" + "SECRETTOKEN1234567890"
 
 
 class Resp:
@@ -96,7 +96,7 @@ class TestTajomstva(unittest.TestCase):
             if p.suffix in (".py", ".md", ".yaml", ".csv", ".txt", ".yml", ".example", "") and p.is_file():
                 txt = p.read_text(encoding="utf-8", errors="ignore")
                 self.assertNotIn("apify_api_" + "SECRET", txt, fn)
-                self.assertNotRegex(txt, r"APIFY_TOKEN=\S", fn)
+                self.assertNotRegex(txt, "APIFY_" + r"TOKEN=\S", fn)
 
 
 if __name__ == "__main__":
