@@ -61,7 +61,7 @@ render:
     max_zoom: 2.0
     min_height: 480
     min_bright: 35
-    min_sharp: 0.8
+    min_sharp: 1.2
     default: handycam
     ucty: {tt-vnutro: handycam, tt-noc: vhs, tt-hudba: kompakt}
   min_free_gb: 2         # pod toto voľné miesto sa render zastaví s jasnou správou

@@ -17,7 +17,7 @@ DEFAULTS = {
     "max_zoom": 2.0,       # zdroj sa zväčší najviac 2x, inak sa klip preskočí
     "min_height": 480,     # výška zdroja v px (vodorovný zdroj: kratšia strana)
     "min_bright": 35.0,    # priemerný jas 0-255 (príliš tmavé klipy preskočiť)
-    "min_sharp": 0.8,      # Laplaceov odhad ostrosti (testsrc ostrý 2.6, rozmazaný 0.34)
+    "min_sharp": 1.2,      # priemer |Laplace| (testovací ostrý obraz 4.0, rozmazaný 0.9)
     "y_center": 0.46,      # stred obrazu ako podiel výšky (mierne nad stredom)
     "bottom_safe": 300,    # spodných 300 px nechať bez textu a pečiatky
     "default": "handycam",
@@ -74,16 +74,18 @@ def zoom(sw: int, sh: int, W: int, H: int) -> float:
 
 
 def merania(f: Path) -> tuple[float, float]:
-    """(priemerný jas, ostrosť) z 3 snímok za prvé 3 s. Ostrosť = priemerná odozva Laplaceovho filtra na šírke 540 px."""
-    lap = "convolution='" + ":".join(["0 1 0 1 -4 1 0 1 0"] * 4) + ":5:5:5:5'"
-    out = []
-    for vf in ("fps=1,signalstats", f"fps=1,scale=540:-2,format=gray,{lap},signalstats"):
-        r = subprocess.run(["ffmpeg", "-v", "error", "-t", "3", "-i", str(f), "-vf",
-                            vf + ",metadata=print:key=lavfi.signalstats.YAVG:file=-", "-f", "null", "-"],
-                           capture_output=True, text=True)
-        vals = [float(x.split("=")[1]) for x in r.stdout.splitlines() if "YAVG=" in x]
-        out.append(sum(vals) / len(vals) if vals else 0.0)
-    return out[0], out[1]
+    """(priemerný jas, ostrosť) z ~3 snímok za prvé 3 s, počítané v numpy (nezávisle od verzie ffmpeg).
+    Ostrosť = priemer |Laplace| na šedej snímke 540x304."""
+    import numpy as np
+    w, h = 540, 304
+    r = subprocess.run(["ffmpeg", "-v", "error", "-t", "3", "-i", str(f), "-vf", f"fps=1,scale={w}:{h},format=gray",
+                        "-f", "rawvideo", "-"], capture_output=True)
+    n = len(r.stdout) // (w * h)
+    if n == 0:
+        return 0.0, 0.0
+    fr = np.frombuffer(r.stdout[:n * w * h], dtype=np.uint8).reshape(n, h, w).astype(np.float32)
+    lap = (fr[:, :-2, 1:-1] + fr[:, 2:, 1:-1] + fr[:, 1:-1, :-2] + fr[:, 1:-1, 2:] - 4 * fr[:, 1:-1, 1:-1])
+    return float(fr.mean()), float(np.abs(lap).mean())
 
 
 def kvalita_ok(f: Path, nast: dict, W: int = 1080, H: int = 1920, cache: dict | None = None) -> tuple[bool, str]:
