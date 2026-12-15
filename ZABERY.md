@@ -18,7 +18,7 @@ Urobí 4 kroky:
 
 ## Hlasovanie
 
-Klip hrá na výšku ako na TikToku. **→ alebo A = ÁNO, ← alebo N = NIE, U = späť, medzerník = pauza.**
+Klip hrá na výšku v slučke. Jednou rukou vľavo: **D = ÁNO, A = NIE, S = preskočiť, W = späť, Q = znova, E alebo medzerník = pauza, 1–9 = niky** (šípky → áno, ← nie tiež fungujú). Pomaly nemusíš: pár stoviek klipov za pár minút. Hlasy aj čas rozhodnutia a príznaky klipu sa ukladajú; `python zabery.py export-hlasy` ich vyexportuje do CSV na budúci klasifikátor.
 Pod videom sú niky (introvert, piatok_vecer …): predvybrané sú tie, ktoré skript odhadol. Klikni (alebo 1–9) a oprav, potom hlasuj. Ručne nastavené niky sa už neprepíšu.
 Pár minút klikania na 30 klipov stačí. Ukončíš Ctrl+C v okne príkazu.
 
