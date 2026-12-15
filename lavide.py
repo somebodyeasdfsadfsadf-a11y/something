@@ -38,6 +38,7 @@ import yaml
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import pohyb  # noqa: E402  pulz na dobe, prechody, Ken Burns, úvodný záber
 import bezpecnost  # noqa: E402  PR-bezpečnosť obsahu (bezpecnost.yaml)
+import kamera  # noqa: E402  letterbox + filter kamery z 2000s + kontrola kvality klipu
 
 ROOT = Path(__file__).resolve().parent
 VIDEO_EXT = {".mp4", ".mov", ".m4v", ".webm", ".mkv"}
@@ -580,6 +581,7 @@ def list_clips(cfg: dict, song: str) -> dict[str, list[Path]]:
                     continue
                 seen.add(key)
                 groups.setdefault(clip_source(f), []).append(f)
+    groups = filter_kvalita(cfg, groups)
     if not groups:
         cover = [f for f in song_dir(cfg, song).iterdir() if f.stem.lower() in {"cover", "obal"} and f.suffix.lower() in IMAGE_EXT]
         if cover:
@@ -652,6 +654,34 @@ def load_captions(cfg: dict, song: str, hook: dict) -> list[dict]:
                 r[k] = t
             if ok:
                 out.append(r)
+    return out
+
+
+def filter_kvalita(cfg: dict, groups: dict[str, list[Path]]) -> dict[str, list[Path]]:
+    """Pri zapnutom letterboxe preskočí videoklipy s nízkym rozlíšením, veľkým zväčšením, tmavé a rozmazané.
+    Obrázky sa nekontrolujú. Výsledok sa pamätá v output/.kvalita-klipov.json."""
+    if not kamera.aktivne(cfg):
+        return groups
+    nast = kamera.nastavenie(cfg)
+    cf = p(cfg, "output") / ".kvalita-klipov.json"
+    cache = kamera.nacitaj_cache(cf)
+    n0 = len(cache)
+    out: dict[str, list[Path]] = {}
+    for src, fl in groups.items():
+        keep = []
+        for f in fl:
+            if f.suffix.lower() not in VIDEO_EXT:
+                keep.append(f)
+                continue
+            ok, why = kamera.kvalita_ok(f, nast, cache=cache)
+            if ok:
+                keep.append(f)
+            else:
+                print(f"  ! klip {f.name} preskočený: {why}")
+        if keep:
+            out[src] = keep
+    if len(cache) != n0:
+        kamera.uloz_cache(cf, cache)
     return out
 
 
@@ -739,7 +769,7 @@ def plan_variants_ucty(cfg: dict, song: str, live: list[dict], texts: dict, accs
         v = {"song": song, "title": meta["title"], "hook_id": hid, "uryvok_text": h["uryvok_text"],
              "start": h["start"], "end": h["end"],
              "format": f"{src}|{st.get('name', 'lyric')}" + (f"|{crow['format']}" if crow and crow.get("format") else ""),
-             "zdroj": src, "overlay": overlay, "caption_row": crow, "clip": str(clip), "style": st}
+             "zdroj": src, "overlay": overlay, "caption_row": crow, "clip": str(clip), "style": st, "ucet": a}
         key = f"{song}|{hid}|{v['clip']}|{overlay}|{st.get('name')}"
         v["video_id"] = f"{song}-{hid}-{hashlib.sha1(key.encode()).hexdigest()[:6]}"
         variants.append(v)
@@ -1009,6 +1039,10 @@ def render_one(cfg: dict, al: dict, v: dict, audio: Path, out: Path, preview: bo
     fps = rc.get("fps", 30)
     W, H = (540, 960) if preview else (1080, 1920)
     multi = None  # strih do rytmu: [(klip, ss, trvanie)] pri style.strih_klipy > 1
+    lbn = kamera.nastavenie(cfg)
+    lb = kamera.aktivne(cfg) and clip.suffix.lower() not in IMAGE_EXT  # obrázky ostávajú v pôvodnom štýle
+    kam = kamera.filter_pre(lbn, v.get("ucet"))
+    lb_dole = 0
     if clip.suffix.lower() in IMAGE_EXT:
         vin = ["-loop", "1", "-framerate", str(fps), "-t", f"{dur:.2f}", "-i", str(clip)]
         vf = pohyb.kenburns(W, H, fps, dur, v["video_id"])  # pomalý Ken Burns, smer podľa video_id
@@ -1019,6 +1053,10 @@ def render_one(cfg: dict, al: dict, v: dict, audio: Path, out: Path, preview: bo
             ss = random.Random(v["video_id"]).uniform(0, clip_len - dur - 0.5)
         vin = ["-stream_loop", "-1", "-ss", f"{ss:.2f}", "-i", str(clip)]
         vf = f"scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},fps={fps},"
+        if lb:
+            sw, sh = kamera.rozmer(clip)
+            ch, lb_dole = kamera.retazec(sw, sh, W, H, lbn, kam, v["video_id"])
+            vf = f"{ch},fps={fps},"
         nk = int(v["style"].get("strih_klipy", 1))
         if nk > 1 and not preview and len({x for x in str(v.get("klipy", "")).split(",") if x}) >= nk:
             pass  # katalóg už spojil nk rôznych záberov do jedného klipu (zabery.apply_to_variants)
@@ -1031,7 +1069,11 @@ def render_one(cfg: dict, al: dict, v: dict, audio: Path, out: Path, preview: bo
                 for c, s0, d0 in multi:
                     vin += ["-stream_loop", "-1", "-ss", f"{s0:.2f}", "-t", f"{d0 + 0.1:.3f}", "-i", str(c)]
                 vf = ""
+                if lb:
+                    lb_dole = kamera.retazec(*kamera.rozmer(multi[0][0]), W, H, lbn, kam, v["video_id"])[1]
     pz = pohyb.settings(cfg)
+    if lb:
+        pz = {**pz, "pulz": False}  # letterbox = zdroj bez orezu, pulz by obraz priblížil a orezal
     if pz["pulz"] or (pz["prechody"] and multi):
         grid = None
         if pz["pulz"]:
@@ -1045,22 +1087,32 @@ def render_one(cfg: dict, al: dict, v: dict, audio: Path, out: Path, preview: bo
         kinds = pohyb.plan_transitions(len(cuts), v["video_id"], pz["prechod_pravdep"]) if pz["prechody"] else [None] * len(cuts)
         vf += pohyb.motion_filters(W, H, grid, cuts, kinds, pz)  # pri multi sa vf obalí za concat, takže sedí aj tam
     look = v["style"].get("look") or rc.get("looks", {}).get(v.get("zdroj", ""), "")
+    if lb:
+        look = ""  # letterbox používa vlastný filter kamery, žiadny orez ani chvenie
     if look == "phone":
         # raw phone feel: handheld drift, softer focus, muted warm colour, grain, vignette
         vf += ("crop=iw*0.94:ih*0.94:(iw-iw*0.94)/2+sin(t*1.3)*iw*0.012+sin(t*3.1)*iw*0.004:"
                "(ih-ih*0.94)/2+cos(t*1.1)*ih*0.010+sin(t*2.7)*ih*0.003,"
                f"scale={W}:{H},gblur=sigma=0.8,eq=contrast=0.94:saturation=0.78:gamma=1.04,"
                "colorbalance=rs=0.04:bs=-0.04:rh=0.03:bh=-0.03,noise=alls=14:allf=t,vignette=PI/4.5,")
+    if lb:
+        font = ff_path(cfg["_dir"] / (rc.get("fonts_dir") or "fonts") / "Inter-Bold.otf")
+        vf += kamera.peciatka(kam, v["video_id"], W, H, lbn, lb_dole, font) + ","
     dim = v["style"].get("dim", 0.25)
     fontsdir = rc.get("fonts_dir")
     sub = f"ass='{ff_path(ass)}'" + (f":fontsdir='{ff_path(cfg['_dir'] / fontsdir)}'" if fontsdir else "")
     vf += f"eq=brightness={-dim * 0.3:.3f}:saturation={v['style'].get('saturation', 1.0)},{sub},format=yuv420p"
     if multi:
         # segmenty sa zrežú presne na snímky a spoja PRED vzhľadom a titulkami, takže strihy ich neposunú
+        def _seg_in(c: Path) -> str:
+            if not lb:
+                return f"scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H}"
+            sw, sh = kamera.rozmer(c)
+            return kamera.retazec(sw, sh, W, H, lbn, kam, v["video_id"])[0]
         seg = ";".join(
-            f"[{i}:v]scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},fps={fps},setsar=1,"
+            f"[{i}:v]{_seg_in(c)},fps={fps},setsar=1,"
             f"trim=end_frame={max(1, round(d0 * fps))},setpts=PTS-STARTPTS[s{i}]"
-            for i, (_c, _s, d0) in enumerate(multi))
+            for i, (c, _s, d0) in enumerate(multi))
         vf = seg + ";" + "".join(f"[s{i}]" for i in range(len(multi))) + f"concat=n={len(multi)}:v=1:a=0[vc];[vc]" + vf.rstrip(",") + "[vout]"
     fade_out = min(0.6, dur / 4)
     af = f"afade=t=in:st=0:d=0.05,afade=t=out:st={dur - fade_out:.2f}:d={fade_out:.2f},loudnorm=I=-14:TP=-1.0:LRA=11"
