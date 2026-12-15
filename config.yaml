@@ -118,6 +118,14 @@ schedule:
   na_ucet_denne: 3           # 2026-12-14: 3 videá denne na každý TikTok účet (3 účty = 9 denne)
   casy_uctov: ["08:30", "17:30", "20:00"]   # podľa histórie: najlepšie 6-11 h a 17-20 h
   posun_uctov_min: 15        # 2. účet o 15 min neskôr, 3. o 30 min
+  # Zahriatie účtov (2026-12-15, schválené): prvý týždeň len 4 videá denne spolu na všetky účty (1–2 na účet, 2 sa strieda),
+  # potom 2 na účet a každé 2 dni o 1 viac na účet, až do na_ucet_denne (9 denne spolu). Automaticky, bez ručného zásahu.
+  rozbeh:
+    zaciatok: ""             # prvý deň rozbehu YYYY-MM-DD; prázdne = deň prvého naplánovania (zapíše sa do strategy/rozbeh.json)
+    rozbeh_dni: 7
+    start_spolu: 4           # videí denne spolu v týždni rozbehu
+    po_rozbehu_na_ucet: 2
+    krok_dni: 2
 
 # Ako sa videá dostanú na siete. manual = zadarmo: skript pripraví zložku (MP4 + popisy + PLAN.md),
 # ty zverejníš z mobilu. postiz = platený plánovač (sekcia postiz nižšie). Postup je v README.
