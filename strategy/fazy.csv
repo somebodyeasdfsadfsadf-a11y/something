@@ -29,6 +29,8 @@ styl_videa,,len-veta,caka,veta-vers,0,,
 styl_videa,,A-dennik,aktivne,,1,,vybraný 2026-12-14
 styl_videa,,B-vers,aktivne,,1,,vybraný 2026-12-14
 styl_videa,,C-pribeh,vyradene,,0,,vynechaný používateľom
+styl_videa,,rytmus-4,caka,A-dennik,0,,strih 4 klipov na dobu (testovacie rameno)
+styl_videa,,rytmus-6,caka,rytmus-4,0,,strih 6 klipov na dobu (testovacie rameno)
 zaber,,archive,aktivne,,1,,štart
 zaber,,stock,aktivne,,1,,štart
 zaber,,vlastne,caka,,0,,

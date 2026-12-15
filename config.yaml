@@ -81,6 +81,18 @@ render:
       look: phone
       dim: 0.20
       saturation: 0.85
+    - name: rytmus-4       # ako A-dennik, ale 4 rôzne klipy prestrihané na dobu (prvý záber ~3 s kvôli háčiku); testovacie rameno
+      layout: dennik
+      look: phone
+      dim: 0.20
+      saturation: 0.85
+      strih_klipy: 4
+    - name: rytmus-6       # ako rytmus-4, ale 6 klipov (agresívnejší strih); zapína sa až keď rytmus-4 nevyjde zle
+      layout: dennik
+      look: phone
+      dim: 0.20
+      saturation: 0.85
+      strih_klipy: 6
     - name: B-vers         # len verš v strede, riadky pomaly nabiehajú, tmavší pokojný obraz bez chvenia
       layout: vers
       look: none
