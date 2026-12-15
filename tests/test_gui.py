@@ -203,6 +203,20 @@ class TestServer(unittest.TestCase):
         f = urllib.request.urlopen(urllib.request.Request(self.base + v[0]["subor"], headers={"Range": "bytes=2-4"}))
         self.assertEqual((f.status, f.read()), (206, b"234"))
 
+    def test_quick_vote_mode_and_vote_validation(self):
+        html = urllib.request.urlopen(self.base + "/").read().decode()
+        for marker in ("Rýchle hlasovanie", "ArrowRight", "ArrowLeft", "e.repeat", 'id="rvcnt"', "rvUndo"):
+            self.assertIn(marker, html)
+        for bad in (2, "1", True, -1, 0.5):
+            with self.assertRaises(urllib.error.HTTPError) as e:
+                self.post("/api/schval", {"piesen": "spaky", "video_id": "spaky-v1", "hlas": bad})
+            self.assertEqual(e.exception.code, 400)
+        self.assertEqual(self.get("/api/videa")["videa"][0]["hlas"], None)
+        self.post("/api/schval", {"piesen": "spaky", "video_id": "spaky-v1", "hlas": 1})
+        self.assertEqual(self.get("/api/videa")["videa"][0]["hlas"], 1)
+        self.post("/api/schval", {"piesen": "spaky", "video_id": "spaky-v1", "hlas": None})  # Z = späť
+        self.assertEqual(self.get("/api/videa")["videa"][0]["hlas"], None)
+
     def test_file_guard(self):
         for p in ("/subor?p=" + str(self.tmp / "secret.mp4"), "/subor?p=/etc/passwd"):
             with self.assertRaises(urllib.error.HTTPError) as e:
