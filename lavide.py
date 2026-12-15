@@ -965,6 +965,31 @@ def cleanup_output(cfg: dict, now: dt.datetime | None = None, log=print, free_gb
     return freed
 
 
+def plan_rhythm_cut(cfg: dict, v: dict, audio: Path, dur: float) -> list[tuple[Path, float, float]] | None:
+    """Strih do rytmu: N rôznych videí zo stejného zdroja, strihy na každú 4. dobu (3 s prvý záber kvôli háčiku).
+    Vráti [(klip, ss, trvanie)] alebo None (potom sa použije jeden klip)."""
+    import beats
+    n = int(v["style"]["strih_klipy"])
+    rng = random.Random(v["video_id"] + "|strih")
+    pool = [f for f in list_clips(cfg, v["song"]).get(v.get("zdroj", ""), [])
+            if f.suffix.lower() in VIDEO_EXT and str(f) != v["clip"]]
+    rng.shuffle(pool)
+    if len(pool) < n - 1:
+        print(f"  ! strih do rytmu: málo klipov ({len(pool) + 1}), video ostane z jedného klipu")
+        return None
+    try:
+        r = beats.estimate_beats(beats.onset_envelope(audio, v["start"], dur), dur)
+    except Exception as e:  # noqa: BLE001  detekcia nikdy nesmie zhodiť render
+        print(f"  ! detekcia dôb zlyhala ({e}), pevné strihy")
+        r = None
+    cuts = beats.plan_cuts(dur, n, r[0] if r else None)
+    out = []
+    for c, d0 in zip([Path(v["clip"]), *pool[:n - 1]], beats.segments(dur, cuts)):
+        ln = probe_duration(c)
+        out.append((c, rng.uniform(0, ln - d0 - 0.5) if ln > d0 + 1 else 0.0, d0))
+    return out
+
+
 def render_one(cfg: dict, al: dict, v: dict, audio: Path, out: Path, preview: bool = False) -> None:
     rc = cfg.get("render", {})
     if preview:  # krátky náhľad: prvých pár sekúnd
@@ -976,6 +1001,7 @@ def render_one(cfg: dict, al: dict, v: dict, audio: Path, out: Path, preview: bo
     clip = Path(v["clip"])
     fps = rc.get("fps", 30)
     W, H = (540, 960) if preview else (1080, 1920)
+    multi = None  # strih do rytmu: [(klip, ss, trvanie)] pri style.strih_klipy > 1
     if clip.suffix.lower() in IMAGE_EXT:
         frames = int(dur * fps) + 1
         vin = ["-loop", "1", "-framerate", str(fps), "-t", f"{dur:.2f}", "-i", str(clip)]
@@ -988,6 +1014,13 @@ def render_one(cfg: dict, al: dict, v: dict, audio: Path, out: Path, preview: bo
             ss = random.Random(v["video_id"]).uniform(0, clip_len - dur - 0.5)
         vin = ["-stream_loop", "-1", "-ss", f"{ss:.2f}", "-i", str(clip)]
         vf = f"scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},fps={fps},"
+        if int(v["style"].get("strih_klipy", 1)) > 1 and not preview:
+            multi = plan_rhythm_cut(cfg, v, audio, dur)
+            if multi:
+                vin = []
+                for c, s0, d0 in multi:
+                    vin += ["-stream_loop", "-1", "-ss", f"{s0:.2f}", "-t", f"{d0 + 0.1:.3f}", "-i", str(c)]
+                vf = ""
     look = v["style"].get("look") or rc.get("looks", {}).get(v.get("zdroj", ""), "")
     if look == "phone":
         # raw phone feel: handheld drift, softer focus, muted warm colour, grain, vignette
@@ -999,11 +1032,19 @@ def render_one(cfg: dict, al: dict, v: dict, audio: Path, out: Path, preview: bo
     fontsdir = rc.get("fonts_dir")
     sub = f"ass='{ff_path(ass)}'" + (f":fontsdir='{ff_path(cfg['_dir'] / fontsdir)}'" if fontsdir else "")
     vf += f"eq=brightness={-dim * 0.3:.3f}:saturation={v['style'].get('saturation', 1.0)},{sub},format=yuv420p"
+    if multi:
+        # segmenty sa zrežú presne na snímky a spoja PRED vzhľadom a titulkami, takže strihy ich neposunú
+        seg = ";".join(
+            f"[{i}:v]scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},fps={fps},setsar=1,"
+            f"trim=end_frame={max(1, round(d0 * fps))},setpts=PTS-STARTPTS[s{i}]"
+            for i, (_c, _s, d0) in enumerate(multi))
+        vf = seg + ";" + "".join(f"[s{i}]" for i in range(len(multi))) + f"concat=n={len(multi)}:v=1:a=0[vc];[vc]" + vf.rstrip(",") + "[vout]"
     fade_out = min(0.6, dur / 4)
     af = f"afade=t=in:st=0:d=0.05,afade=t=out:st={dur - fade_out:.2f}:d={fade_out:.2f},loudnorm=I=-14:TP=-1.0:LRA=11"
     cmd = ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", *vin,
            "-ss", f"{v['start']:.3f}", "-t", f"{dur:.3f}", "-i", str(audio),
-           "-map", "0:v", "-map", "1:a", "-vf", vf, "-af", af, "-t", f"{dur:.3f}",
+           *(["-filter_complex", vf, "-map", "[vout]"] if multi else ["-map", "0:v", "-vf", vf]),
+           "-map", f"{len(multi) if multi else 1}:a", "-af", af, "-t", f"{dur:.3f}",
            "@VCODEC@", "-c:a", "aac", "-b:a", "192k", "-ar", "44100",
            "-movflags", "+faststart", str(out)]
     enc = rc.get("encoder", "auto")  # auto = NVENC ak sa dá, inak CPU; cpu / nvenc vynúti

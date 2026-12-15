@@ -423,7 +423,8 @@ def default_state() -> list[dict]:
     add("caption_styl", ["vyzva", "priznanie"], [("kratke", "priznanie")])
     add("tag_set", ["N2_SK", "N1_SKCZ"], [("N2_CZ", "N2_SK"), ("N1_ZANER", "N1_SKCZ")])
     add("styl_videa", ["veta-vers", "len-vers", "karaoke-jemne"],
-        [("len-veta", "veta-vers"), ("A-dennik", "veta-vers"), ("B-vers", "len-vers"), ("C-pribeh", "veta-vers")])
+        [("len-veta", "veta-vers"), ("A-dennik", "veta-vers"), ("B-vers", "len-vers"), ("C-pribeh", "veta-vers"),
+         ("rytmus-4", "A-dennik"), ("rytmus-6", "rytmus-4")])
     add("zaber", ["archive", "stock"], [("vlastne", "")])
     return rows
 

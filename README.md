@@ -86,6 +86,10 @@ Potom nahraj `strategy/videa-log.csv` a `strategy/metriky.csv` do projektu v Cla
 - Pomer nastavíš v `config.yaml` → `render.footage_mix` (napr. `stock: 0.5, vlastne: 0.5`). V logu je to stĺpec `zdroj_zaberu`, takže analýza vie porovnať faceless a vlastné zábery.
 - Štýly (`render.styles`): `text-hore` (háčik hore + karaoke), `len-text` (veľký POV text), `karaoke` (iba spievaný text). Striedajú sa automaticky.
 
+## Strih viacerých klipov do rytmu (testovacie ramená)
+
+Štýly `rytmus-4` a `rytmus-6` (v `config.yaml`) poskladajú video zo 4, resp. 6 rôznych klipov zo stejného zdroja, prestrihaných na každú 4. dobu piesne (`beats.py`: ľahká detekcia dôb z ffmpeg + numpy, bez librosa; ak tempo nevyjde, pevné kroky). Prvý záber trvá ~3 s, aby sa háčik prečítal. Vzhľad a titulky sa aplikujú po spojení, takže sa nič neposunie; text a háčiky sa nemenia. Ramená sú v `strategy/fazy.csv` ako `caka` (mutácie A-dennik), takže ich do hry púšťa existujúci bandit z exploračnej rezervy a vyhodnocuje sa rovnako ako ostatné štýly (jednotka = video). Ak je klipov menej ako treba, video ostane z jedného klipu.
+
 ## TikTok a oficiálny zvuk (len pri Postize)
 
 Pri ručnom zverejňovaní pridáš oficiálny zvuk priamo v appke (pozri nižšie). Toto platí len pre `publish.mode: postiz`: nastavené je `UPLOAD` (oficiálny zvuk). `content_posting_method: DIRECT_POST` by zverejnil video úplne automaticky. Zvuk sa ale na TikToku ukáže ako „original sound“, nie ako oficiálna pieseň z distribútora.
