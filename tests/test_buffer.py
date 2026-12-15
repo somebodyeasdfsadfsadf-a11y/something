@@ -270,7 +270,7 @@ class SetupTest(unittest.TestCase):
                "_dir": ROOT}
         self.assertEqual(gui.tiktok_account_names(cfg), ["tt-noc"])
         st = gui.setup_status(cfg)
-        self.assertEqual([k["id"] for k in st["kroky"]], ["pixabay", "pexels", "buffer", "tiktok_app", "tiktok_ucty", "zlozka", "skuska"])
+        self.assertEqual([k["id"] for k in st["kroky"]], ["pixabay", "pexels", "buffer", "apify", "tiktok_app", "tiktok_ucty", "zlozka", "skuska"])
         self.assertEqual(st["kroky"][4]["ucty"][0]["ucet"], "tt-noc")
 
 

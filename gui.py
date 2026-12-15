@@ -426,6 +426,9 @@ def setup_status(cfg: dict) -> dict:
         {"id": "pexels", "hotovo": bool(env.get("PEXELS_API_KEY")), "nepovinne": True, "overenie": CHECKS.get("pexels")},
         {"id": "buffer", "hotovo": not bc["enabled"] or bool(env.get("BUFFER_API_KEY")) and (CHECKS.get("buffer") or {}).get("ok", True),
          "kluc": bool(env.get("BUFFER_API_KEY")), "overenie": CHECKS.get("buffer"), "zapnuty": bc["enabled"]},
+        {"id": "apify", "hotovo": bool(env.get("APIFY_TOKEN") and env.get("SPOTIFY_URLS")), "nepovinne": True,
+         "maska": _maskuj(env.get("APIFY_TOKEN", "")), "odkazy": env.get("SPOTIFY_URLS", ""),
+         "kluc": bool(env.get("APIFY_TOKEN")), "overenie": CHECKS.get("apify")},
         {"id": "tiktok_app", "hotovo": bool(env.get("TIKTOK_CLIENT_KEY") and env.get("TIKTOK_CLIENT_SECRET")), "nepovinne": True},
         {"id": "tiktok_ucty", "hotovo": bool(tt) and all(x["pripojeny"] for x in tt), "ucty": tt, "nepovinne": True},
         {"id": "zlozka", "hotovo": (cfg.get("publish") or {}).get("folder") not in (None, "", "output/na-publikovanie"),
@@ -434,6 +437,12 @@ def setup_status(cfg: dict) -> dict:
     ]
     zostava = [k["id"] for k in kroky if not k["hotovo"] and not k.get("nepovinne") and k["id"] != "skuska"]
     return {"kroky": kroky, "zostava": zostava, "ucty": names}
+
+
+def _maskuj(token: str) -> str:
+    """Token sa v paneli nikdy neukáže celý, len posledné 4 znaky."""
+    t = (token or "").strip()
+    return "" if not t else ("…" + t[-4:] if len(t) > 8 else "…")
 
 
 def _tt_key(ucet: str) -> str:
@@ -472,6 +481,18 @@ def setup_save(cfg: dict, krok: str, body: dict) -> dict:
                 t += f" (doplnil som {n} účtov podľa Buffera, poradie: {', '.join(c.get('name', '') for c in chans)})"
         if o:
             dennik.zapis("nastavenie", "Buffer pripojený", t, "info")
+    elif krok == "apify":
+        val = str(body.get("hodnota") or "").strip()
+        urls = ",".join(u.strip() for u in re.split(r"[,\s]+", str(body.get("odkazy") or "")) if u.strip())
+        if urls and not all(re.match(r"https://open\.spotify\.com/", u) for u in urls.split(",")):
+            return {"ok": False, "text": "odkazy majú začínať https://open.spotify.com/"}
+        val = val or read_env().get("APIFY_TOKEN", "")
+        o, t = overenie.apify(requests, val)
+        if o:
+            set_env("APIFY_TOKEN", val)
+            if urls:
+                set_env("SPOTIFY_URLS", urls)
+            dennik.zapis("nastavenie", "Apify pripojený", "", "info")
     elif krok == "tiktok_app":
         for k, env_key in (("kluc", "TIKTOK_CLIENT_KEY"), ("tajne", "TIKTOK_CLIENT_SECRET")):
             if str(body.get(k) or "").strip():
@@ -862,6 +883,8 @@ def job_steps(akcia: str, piesen: str = "") -> tuple[str, list[tuple]]:
                                   ("Vyrábam náhradné video za zamietnuté", py("lavide.py", "nahrad", piesen), False)]
     if akcia == "nahrad":
         return "Náhrada za NIE", [("Vyrábam náhradné video za zamietnuté", py("lavide.py", "nahrad", piesen), False)]
+    if akcia == "spotify":
+        return "Zber Spotify čísel", [("Sťahujem verejné čísla zo Spotify (Apify)", py("tools/spotify_zber.py"), False)]
     if akcia == "skuska":
         return "Skúšobný beh", [("Kontrolujem celý reťazec (nič sa nezverejní)", py("tools/skuska.py"), False)]
     if akcia == "buffer":
@@ -1458,6 +1481,13 @@ td,th{padding:6px;border-bottom:1px solid var(--line);text-align:left;vertical-a
 <div class="row"><input type="text" id="v-buffer" placeholder="Buffer API kľúč (prázdne = len znova overiť)" style="flex:1"><button class="btn yes" onclick="setS('buffer',{hodnota:$('v-buffer').value})">Uložiť a overiť</button></div><div class="mut ov"></div><div class="mut" id="bmap"></div></div>
 
 <p class="mut" style="margin:14px 0 6px"><b>Metriky</b> (zhliadnutia, lajky, komentáre, zdieľania) chodia samé z Buffera zo všetkých 3 účtov, netreba nič pripájať. Buffer ich obnovuje 30 dní po zverejnení, model to stačí. Kroky 3 a 4 sú nepovinné: priamo z TikToku, ak by Buffer čísla nedával. Uloženia môžeš kedykoľvek vložiť v karte Metriky (text alebo screenshot z TikTok Studia), nie sú povinné.</p>
+<details class="card" id="k-apify"><summary><b>Kľúče: Spotify čísla automaticky (Apify, nepovinné)</b> <span class="st"></span></summary>
+<ol><li>Na <a href="https://console.apify.com/sign-up" target="_blank">apify.com</a> si založ účet a v <b>Settings → API &amp; Integrations</b> skopíruj <b>Personal API token</b>. Odporúčam v <b>Billing → Limits</b> dať mesačný limit 1 USD.</li>
+<li>Vlož token sem a odkaz na seba na Spotify (profil umelca, prípadne aj odkazy na piesne, oddelené čiarkou). Token sa uloží len do súboru <code>.env</code> na tomto počítači, nikdy do Gitu, a panel ho ukáže iba zamaskovaný.</li></ol>
+<p class="mut">Ide o verejné čísla (celkové prehratia, mesační poslucháči). Uloženia a poslucháčov piesne Spotify dáva len v Spotify for Artists exporte.</p>
+<div class="row"><input type="password" id="v-apify" placeholder="Apify token" autocomplete="off" style="flex:1"><input type="text" id="v-apify-url" placeholder="odkaz(y) na Spotify" style="flex:1"><button class="btn yes" onclick="setS('apify',{hodnota:$('v-apify').value,odkazy:$('v-apify-url').value})">Uložiť a overiť</button></div>
+<div class="row"><span class="mut" id="apify-info"></span><span style="flex:1"></span><button class="btn" onclick="run('spotify')">Spustiť prvý zber</button></div><div class="mut ov"></div></details>
+
 <details class="card" id="k-tiktok_app"><summary><b>3. TikTok aplikácia (nepovinné)</b> <span class="st"></span></summary>
 <ol><li><a href="https://developers.tiktok.com/" target="_blank">developers.tiktok.com</a> → <b>Manage apps → Connect an app</b>. Hore prepni na <b>Sandbox</b>.</li>
 <li><b>Products → Add products</b>: <b>Login Kit</b> (platforma Desktop, Redirect URI <code>http://127.0.0.1:3455/callback/</code>). Samostatný produkt Display API už portál nemá.</li>
@@ -1676,6 +1706,7 @@ async function bfRun(){const j=await post('/api/buffer');if(!j.ok)alert(j.sprava
 async function loadSet(){const j=await get('/api/nastavenie');
  j.kroky.forEach(k=>{const c=$('k-'+k.id);if(!c)return;c.querySelector('.st').innerHTML=k.hotovo?'<span style="color:var(--ok)">✓</span>':(k.nepovinne?'<span class="mut">nepovinné</span>':k.id==='skuska'?'<span style="color:var(--ac)">ešte nespustený, klikni na modré tlačidlo nižšie</span>':'<span style="color:var(--ac)">treba spraviť</span>');
   if(k.overenie)c.querySelector('.ov').innerHTML=`<span style="color:${k.overenie.ok?'var(--ok)':'#e74c3c'}">${esc(k.overenie.text)}</span>`;
+  if(k.id==='apify')$('apify-info').textContent=k.kluc?`Token uložený (${k.maska}). Odkazy: ${k.odkazy||'zatiaľ žiadne'}`:'';
   if(k.id==='zlozka'&&!$('v-zlozka').value)$('v-zlozka').placeholder=k.zlozka;
   if(k.id==='tiktok_ucty')$('ttucty').innerHTML=k.ucty.map(u=>`<div class="row"><b style="min-width:110px">${esc(u.ucet)}</b>${u.pripojeny?'<span style="color:var(--ok)">pripojený ✓</span>':'<span class="mut">nepripojený</span>'}
    <button class="btn" onclick="ttAcc('${esc(u.ucet)}')">${u.pripojeny?'Pripojiť znova':'Pripojiť'}</button>${u.overenie?` <span class="mut">${esc(u.overenie.text)}</span>`:''}</div>`).join('')||'<p class="mut">V config.yaml nie sú TikTok účty (publish.buffer.ucty).</p>';});
