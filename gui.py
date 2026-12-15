@@ -904,6 +904,10 @@ def key_lines(lines: list[str], k: int = 6) -> str:
 
 def _run(nazov: str, steps: list[tuple], akcia: str = "") -> None:
     env = {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUNBUFFERED": "1", "LAVIDE_GUI": "1"}
+    if sys.platform.startswith("win") and "pythonw" in Path(sys.executable).name.lower():
+        # bez konzoly (panel ako appka, Plánovač úloh): podprocesy podprocesov (ffmpeg, git) nesmú otvárať cmd okná
+        env["LAVIDE_BEZ_OKIEN"] = "1"
+        env["PYTHONPATH"] = str(ROOT) + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
     ok = True
     for label, cmd, optional in steps:
         JOB.update(krok=label, pokrok=None)
