@@ -856,10 +856,113 @@ def have_nvenc() -> bool:
 
 def video_codec_args(rc: dict, preview: bool, gpu: bool) -> list[str]:
     if gpu:
-        return ["-c:v", "h264_nvenc", "-preset", "p4" if preview else "p5", "-rc", "vbr", "-cq", "24" if preview else "21",
-                "-b:v", "0", "-profile:v", "high"]
+        return ["-c:v", "h264_nvenc", "-preset", "p4" if preview else "p5", "-rc", "vbr",
+                "-cq", "26" if preview else str(rc.get("nvenc_cq", 24)),
+                "-b:v", "0", "-maxrate", str(rc.get("maxrate", "8M")), "-bufsize", str(rc.get("bufsize", "16M")),
+                "-profile:v", "high"]
     preset = "ultrafast" if preview else rc.get("preset", "medium")
-    return ["-c:v", "libx264", "-preset", preset, "-crf", str(30 if preview else rc.get("crf", 20)), "-profile:v", "high"]
+    return ["-c:v", "libx264", "-preset", preset, "-crf", str(30 if preview else rc.get("crf", 23)),
+            "-maxrate", str(rc.get("maxrate", "8M")), "-bufsize", str(rc.get("bufsize", "16M")), "-profile:v", "high"]
+
+
+def check_free_space(cfg: dict) -> None:
+    """Pod render.min_free_gb (predvolene 2 GB) voľného miesta render zastaví s jasnou správou."""
+    import shutil
+    need = float((cfg.get("render") or {}).get("min_free_gb", 2))
+    d = p(cfg, "output")
+    d.mkdir(parents=True, exist_ok=True)
+    free = shutil.disk_usage(d).free / 1024 ** 3
+    if free < need:
+        sys.exit(f"Málo miesta na disku: voľné {free:.1f} GB, treba aspoň {need:g} GB. Render sa zastavil. "
+                 f"Uvoľni miesto (stará dávka v {d}) alebo spusti `python lavide.py vycisti`.")
+
+
+def video_scores(cfg: dict) -> dict[str, float]:
+    """Skóre výkonu videa z metrík (zhliadnutia + 20 × zdieľania + 10 × uloženia) a hlasov: ÁNO = +500."""
+    scores: dict[str, float] = {}
+    mf = p(cfg, "metrics_csv")
+    if mf.exists():
+        with open(mf, encoding="utf-8-sig", newline="") as fh:
+            for vid, t in video_totals(read_log(cfg), drop_noisy(list(csv.DictReader(fh)))).items():
+                scores[vid] = t["views"] + 20 * t["shares"] + 10 * t["saves"]
+    out = p(cfg, "output")
+    if out.exists():
+        for sd in out.iterdir():
+            if sd.is_dir():
+                for vid, h in load_approval(cfg, sd.name).items():
+                    if h == 1:
+                        scores[vid] = scores.get(vid, 0.0) + 500
+    return scores
+
+
+def cleanup_output(cfg: dict, now: dt.datetime | None = None, log=print, free_gb: float | None = None) -> int:
+    """Uvoľní miesto zmazaním MP4, ale len keď voľné miesto klesne pod cleanup.reserve_gb (predvolene 10 GB).
+    Maže sa od najstaršieho, len videá už nahraté do Buffera (záznam .buffer.json s príspevkom).
+    Nikdy sa nemaže: video, ktoré v Bufferi nie je (čaká na ÁNO/NIE alebo ešte nešlo von), posledné
+    `cleanup.keep_batches` dávky (2) a `cleanup.keep_top` (20) videí s najvyšším skóre výkonu.
+    Kandidáti: kópie v zložke na zverejnenie (všetky príspevky už v minulosti) a output/<pieseň>/<dávka>_*.mp4."""
+    import shutil
+    import publikovanie as pub
+    cc = cfg.get("cleanup") or {}
+    if cc.get("enabled", True) is False:
+        return 0
+    keep = max(int(cc.get("keep_batches", 2)), 1)
+    top_n = int(cc.get("keep_top", 20))
+    reserve = float(cc.get("reserve_gb", 10)) * 1024 ** 3
+    now = now or dt.datetime.now(dt.timezone.utc)
+    out = p(cfg, "output")
+    out.mkdir(parents=True, exist_ok=True)
+    free = shutil.disk_usage(out).free if free_gb is None else free_gb * 1024 ** 3
+    if free >= reserve:
+        return 0
+    folder = publish_folder(cfg)
+    rec = pub.bf_record(folder)
+    scores = video_scores(cfg)
+    protected = set(sorted(scores, key=scores.get, reverse=True)[:top_n]) if top_n > 0 else set()
+    cands: list[tuple[float, Path, str]] = []  # (čas súboru, súbor, video_id)
+    sent_vids: set[str] = set()
+    for kluc, e in rec.items():
+        kanaly = e.get("kanaly") or {}
+        if not kanaly:
+            continue
+        vid = Path(kluc).stem.split("_", 1)[-1]
+        sent_vids.add(vid)
+        try:
+            past = all(dt.datetime.fromisoformat(x["due"]) < now for x in kanaly.values())
+        except (KeyError, ValueError):
+            continue
+        f = folder / kluc
+        if past and f.exists():
+            cands.append((f.stat().st_mtime, f, vid))
+    for sd in out.iterdir():
+        if not sd.is_dir() or sd == folder:
+            continue
+        files = [f for f in sd.glob("*.mp4") if "_" in f.stem]
+        batches: dict[str, float] = {}
+        for f in files:
+            b = f.stem.split("_", 1)[0]
+            batches[b] = max(batches.get(b, 0), f.stat().st_mtime)
+        recent = set(sorted(batches, key=batches.get, reverse=True)[:keep])
+        for f in files:
+            b, vid = f.stem.split("_", 1)
+            if b not in recent and vid in sent_vids:
+                cands.append((f.stat().st_mtime, f, vid))
+    freed = 0
+    for _t, f, vid in sorted(cands, key=lambda c: c[0]):
+        if free + freed >= reserve:
+            break
+        if vid in protected:
+            continue
+        try:
+            size = f.stat().st_size
+            f.unlink()
+            freed += size
+        except OSError:
+            pass
+    if freed:
+        log(f"  i voľné miesto pod rezervou, zmazané staré nahraté videá: {freed / 1024 ** 2:.0f} MB "
+            f"(ostáva top {top_n} podľa výkonu, posledné {keep} dávky a všetko nenahraté)")
+    return freed
 
 
 def render_one(cfg: dict, al: dict, v: dict, audio: Path, out: Path, preview: bool = False) -> None:
@@ -983,6 +1086,7 @@ def cmd_nahrad(cfg: dict, song: str) -> list[dict]:
     if not pending:
         print("Žiadne zamietnuté video nečaká na náhradu.")
         return []
+    check_free_space(cfg)
     d = song_dir(cfg, song)
     al = load_aligned(cfg, song)
     hf = d / "build" / "hooks.json"
@@ -1600,6 +1704,10 @@ def publish_buffer(cfg: dict) -> None:
         return
     print(f"  -> Buffer: {sum(res['odoslane'].values())} naplánovaných, vo fronte: "
           + ", ".join(f"{k} {v}" for k, v in res["vo_fronte"].items()))
+    try:
+        cleanup_output(cfg)
+    except OSError as e:
+        print(f"  ! čistenie výstupov: {e}")
 
 
 def write_tiktok_captions(cfg: dict, log: list[dict], now: dt.datetime | None = None) -> None:
@@ -2212,6 +2320,7 @@ def main() -> None:
             s.add_argument("--confirm", action="store_true", help="naozaj pripraviť zložku na zverejnenie (alebo nahrať do Postizu)")
         if c == "publish":
             s.add_argument("--len-schvalene", action="store_true", help="len videá schválené v ovládacom paneli (ÁNO)")
+    sub.add_parser("vycisti", help="zmaže staré MP4 už nahraté do Buffera (ponechá posledné dávky)")
     st = sub.add_parser("stock", help="stiahne stock zábery (Pexels/Pixabay API)")
     st.add_argument("song")
     st.add_argument("--per-query", type=int, default=4)
@@ -2248,6 +2357,8 @@ def main() -> None:
         print("2/4 háčiky"); cmd_hooks(cfg, a.song)
         print("3/4 render"); cmd_render(cfg, a.song, a.n, typ="release")
         print("4/4 plán"); cmd_publish(cfg, a.song, a.start, a.confirm)
+    elif a.cmd == "vycisti":
+        cleanup_output(cfg)
     elif a.cmd == "stock":
         cmd_stock(cfg, a.song, a.per_query)
     elif a.cmd == "tyzden":

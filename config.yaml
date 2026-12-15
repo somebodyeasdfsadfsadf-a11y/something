@@ -49,7 +49,11 @@ render:
   font: Inter            # písmo je priložené v fonts/ (slovenská diakritika)
   fonts_dir: fonts
   fps: 30
-  crf: 20
+  crf: 23              # 2026-12-15: 23 + maxrate = ~3x menšie súbory pri rovnakom vzhľade
+  maxrate: 8M
+  bufsize: 16M
+  nvenc_cq: 24
+  min_free_gb: 2         # pod toto voľné miesto sa render zastaví s jasnou správou
   preset: medium
   encoder: auto          # auto = grafická karta (NVENC) ak ju ffmpeg vie, inak CPU; cpu / nvenc vynúti
   preview_s: 6           # dĺžka náhľadu (render --preview)
@@ -190,3 +194,12 @@ weekly_song: spaky
 
 weights:
   explore: 0.2   # podiel videí, ktorý ide vždy rovnomerne na všetky živé háčiky (skúmanie), nech sa neuviazne v lokálnom optime
+
+# Automatické čistenie výstupov (len keď voľné miesto klesne pod rezervu; maže od najstaršieho).
+# Nikdy nemaže videá, ktoré nie sú v Bufferi (čakajú na ÁNO/NIE alebo ešte nešli von), posledné dávky
+# a keep_top videí s najlepším skóre (zhliadnutia + 20×zdieľania + 10×uloženia, ÁNO +500).
+cleanup:
+  enabled: true
+  reserve_gb: 10
+  keep_batches: 2
+  keep_top: 20
