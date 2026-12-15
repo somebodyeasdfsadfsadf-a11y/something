@@ -706,7 +706,8 @@ def plan_variants_ucty(cfg: dict, song: str, live: list[dict], texts: dict, accs
             a = by_niche.get(niche)
             if a and season_ok(cfg, niche):
                 pool.setdefault(h["hook_id"], {}).setdefault(a, []).append((text, row))
-    have = [a for a in accs if any(a in d for d in pool.values())]
+    only = cfg.get("_len_ucty")  # dorobenie dávky len pre vybrané účty (napr. nový účet po zapnutí niky)
+    have = [a for a in accs if any(a in d for d in pool.values()) and (not only or a in only)]
     if not have:
         raise SystemExit("Žiadny text nepatrí niky žiadneho účtu: doplň strategy/captions.csv (stĺpec niche).")
     for a in accs:

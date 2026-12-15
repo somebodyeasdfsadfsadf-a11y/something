@@ -44,8 +44,8 @@ render:
     piatok_vecer: [pixabay-171103, pixabay-31965, pixabay-3614, pixabay-5715]
     situationship: [pixabay-152798, pixabay-43633, pixabay-5715]
     silvester: [pixabay-171103, pixabay-38084]
-    muzikanti: [pixabay-106622, vlastne]
-    sk_cz_hudba: [pixabay-106622, pixabay-5715, vlastne]
+    muzikanti: [pixabay-5715, pixabay-171103, pixabay-3614, pixabay-38084, pixabay-152798, pixabay-31965, pixabay-43633, vlastne]
+    sk_cz_hudba: [pixabay-5715, pixabay-171103, pixabay-3614, pixabay-38084, pixabay-152798, pixabay-31965, pixabay-43633, vlastne]
   font: Inter            # písmo je priložené v fonts/ (slovenská diakritika)
   fonts_dir: fonts
   fps: 30
