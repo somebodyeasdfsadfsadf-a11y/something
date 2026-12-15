@@ -1,4 +1,4 @@
-# Týždenná analýza 2026-12-14
+# Týždenná analýza 2026-12-15
 
 Automaticky z `tools/analyza.py`. Tabuľky s odhadmi a intervalmi: `strategy/model-prehlad.md`.
 
@@ -15,6 +15,7 @@ Automaticky z `tools/analyza.py`. Tabuľky s odhadmi a intervalmi: `strategy/mod
 - Trend 1. týždňa: n = 5 vydaní, závery sú orientačné (nízka sila testu).
 - Konverzia fanúšikov a zdvih: n = 5 vydaní, len popis, bez intervalov.
 - TikTok/Reels/Shorts: zatiaľ žiadne metriky, parametre s, k, p čakajú na dáta.
+- Vynechaných 6 videí s podozrením na potlačený dosah (strategy/dosah-prehlad.md): nie sú výsledkom obsahu.
 - Príčinu rozdielu medzi piesňami (kvalita vs. zloženie publika) Spotify dáta neodlíšia.
 - R (organické) sa z týchto dát odhadnúť nedá bez zdrojov streamov podľa zdroja.
 

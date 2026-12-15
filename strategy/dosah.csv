@@ -1,1 +1,8 @@
 video_id,ucet,datum,zhliadnutia,vek_dni,zaklad_uctu,rel,stav,dovod
+spaky-SP-L3-eddf41,tiktok,2026-12-14T18:00:00+01:00,0,1,,,podozrenie,0 zhliadnutí < 20 (účet ešte nemá základ)
+spaky-SP-L1-9425f3,tiktok,2026-12-14T20:30:00+01:00,0,1,,,podozrenie,0 zhliadnutí < 20 (účet ešte nemá základ)
+spaky-SP-L5-9e9f9c,tt-noc,2026-12-14T17:30:00+01:00,0,1,293,0.00,podozrenie,0 zhliadnutí < 29 (10% základu účtu 293)
+spaky-SP-L5-eed16d,tt-noc,2026-12-14T20:00:00+01:00,0,1,293,0.00,podozrenie,0 zhliadnutí < 29 (10% základu účtu 293)
+spaky-SP-L5-d4f312,tt-noc,2026-12-15T08:30:00+01:00,0,0,293,0.00,mlade,menej ako 1 deň od zverejnenia
+spaky-SP-L1-172bf0,tt-vnutro,2026-12-14T17:45:00+01:00,0,1,298,0.00,podozrenie,0 zhliadnutí < 30 (10% základu účtu 298)
+spaky-SP-L3-bc569f,tt-vnutro,2026-12-14T20:15:00+01:00,0,1,298,0.00,podozrenie,0 zhliadnutí < 30 (10% základu účtu 298)
