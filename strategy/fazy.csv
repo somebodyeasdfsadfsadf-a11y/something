@@ -22,15 +22,15 @@ tag_set,,N2_SK,aktivne,,1,,štart
 tag_set,,N1_SKCZ,aktivne,,1,,štart
 tag_set,,N2_CZ,caka,N2_SK,0,,
 tag_set,,N1_ZANER,caka,N1_SKCZ,0,,
-styl_videa,,veta-vers,aktivne,,1,,štart
-styl_videa,,len-vers,caka,veta-vers,0,,vypnuté po výbere štýlov
-styl_videa,,karaoke-jemne,caka,veta-vers,0,,vypnuté po výbere štýlov
-styl_videa,,len-veta,caka,veta-vers,0,,
-styl_videa,,A-dennik,aktivne,,1,,vybraný 2026-12-14
-styl_videa,,B-vers,aktivne,,1,,vybraný 2026-12-14
-styl_videa,,C-pribeh,vyradene,,0,,vynechaný používateľom
-styl_videa,,rytmus-4,caka,A-dennik,0,,strih 4 klipov na dobu (testovacie rameno)
-styl_videa,,rytmus-6,caka,rytmus-4,0,,strih 6 klipov na dobu (testovacie rameno)
+styl_videa,,veta-vers,vyradene,,0,,2026-12-15: jednoklipový štýl vypnutý (príkaz používateľa)
+styl_videa,,len-vers,vyradene,,0,,2026-12-15: jednoklipový štýl vypnutý (príkaz používateľa)
+styl_videa,,karaoke-jemne,vyradene,,0,,2026-12-15: jednoklipový štýl vypnutý (príkaz používateľa)
+styl_videa,,len-veta,vyradene,,0,,2026-12-15: jednoklipový štýl vypnutý (príkaz používateľa)
+styl_videa,,A-dennik,vyradene,,0,,2026-12-15: jednoklipový štýl vypnutý (príkaz používateľa)
+styl_videa,,B-vers,vyradene,,0,,2026-12-15: jednoklipový štýl vypnutý (príkaz používateľa)
+styl_videa,,C-pribeh,vyradene,,0,,2026-12-15: jednoklipový štýl vypnutý (príkaz používateľa)
+styl_videa,,rytmus-4,aktivne,,1,,príkaz používateľa 2026-12-15: len strih do rytmu
+styl_videa,,rytmus-6,aktivne,,1,,príkaz používateľa 2026-12-15: len strih do rytmu
 zaber,,archive,aktivne,,1,,štart
 zaber,,stock,aktivne,,1,,štart
 zaber,,vlastne,caka,,0,,

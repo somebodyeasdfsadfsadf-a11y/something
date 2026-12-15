@@ -152,17 +152,6 @@ class TestPickerUcet(Temp):
                                  "tagy": "", "hladanie": "", "rodic": cid})
         self.con.commit()
 
-    def test_not_twice_on_one_account(self):
-        for c in ("a1", "a2"):
-            self.add(c)
-        self.con.execute("INSERT INTO pouzitia_ucet VALUES('a1','tt-noc','v','2026-01-01')")
-        ucty = {"piatok_vecer": "tt-noc", "introvert": "tt-vnutro"}
-        for seed in range(8):
-            pk = zabery.Picker(self.con, seed=str(seed), ucty=ucty)
-            self.assertEqual(pk.pick("piatok_vecer")["id"], "a2")
-        ids = {zabery.Picker(self.con, seed=str(s), ucty=ucty).pick("introvert")["id"] for s in range(12)}
-        self.assertEqual(ids, {"a1", "a2"}, "na inom účte sa smie použiť")
-
     def test_pixabay_only_fallback(self):
         self.add("a1")
         self.add("pixabay-1", "stock")

@@ -119,6 +119,6 @@ Rozpoznateľní ľudia v záberoch z internetu: nepoužívaj ich tak, aby to pô
 `zabery.py` (aj panel) najprv zavolá `iarchiv.py`: dopyty podľa tém (noc, ulica, mesto, dážď, okno, retro), kontrola licencie v metadátach, filter (dĺžka ≥ 40 s, výška ≥ 480 px, dátový tok, bez reklám, vojny, detí, alkoholu), výber úsekov bez strihu a tmy, orez na 9:16 s náhodným posunom výrezu a jemným odšumením. Každý preskúmaný film sa zapíše do tabuľky `ia_filmy` (aj zamietnutý, s dôvodom), takže sa nič nerobí dvakrát.
 
 - `python iarchiv.py stav`: koľko filmov prešlo a prečo ostatné nie. `python iarchiv.py --len-meta`: suchý beh bez sťahovania.
-- **Opakovanie**: záber z Archive sa na jednom TikTok účte (`publish.buffer.ucty`) nepoužije dvakrát (tabuľka `pouzitia_ucet`), na inom účte smie.
+- **Opakovanie**: záber z Archive sa na jednom TikTok účte nepoužije dvakrát (evidencia na účet je v `zabery.py`, `zabery.ucet_znovu_po_dni`), na inom účte smie.
 - **Pixabay/Pexels sú len záloha**: sťahujú sa, len keď je použiteľných klipov z Archive menej než 60, a pri výbere majú penalizáciu (`zabery.zaloha_penalta`, predvolene 0,8).
 - Klip, ktorý nechceš, zamietni v hlasovaní (NIE), rovnako ako doteraz.

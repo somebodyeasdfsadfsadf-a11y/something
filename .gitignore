@@ -36,3 +36,8 @@ automat.log.old
 automat.lock
 automat-stav.json
 automat-stav.tmp
+
+# vstup: surové dlhé videá (klipy sú v footage/katalog/)
+footage/vstup/*
+!footage/vstup/.gitkeep
+!footage/vstup/*/.gitkeep
