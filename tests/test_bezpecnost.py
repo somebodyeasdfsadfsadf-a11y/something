@@ -92,3 +92,29 @@ class BezpecnostTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class KnizniceTextov(unittest.TestCase):
+    """Celá knižnica zdrojových textov musí prejsť filtrom. Ak test padne, oprav ZDROJ (captions.csv, šablóny,
+    hooky.csv, song.yaml, bezpecne_popisy), nie filter: filter je len záloha a jeho zásah sa zapisuje ako chyba."""
+
+    def test_no_source_text_is_caught(self):
+        import yaml
+        root = Path(__file__).resolve().parent.parent
+        cfg = yaml.safe_load((root / "config.yaml").read_text(encoding="utf-8"))
+        zle = bezpecnost.kontrola_projektu(cfg)
+        self.assertEqual(zle, [], "\n".join(f"{x['kde']} {x['id']}: {x['text']}" for x in zle))
+
+    def test_hit_writes_error_to_diary(self):
+        import dennik
+        d = Path(tempfile.mkdtemp())
+        o = (bezpecnost.LOG, bezpecnost._LOG_PREDVOLENY, dennik.SUBOR, dennik.REPORT)
+        bezpecnost.LOG = bezpecnost._LOG_PREDVOLENY = d / "b.csv"
+        dennik.SUBOR, dennik.REPORT = d / "d.csv", d / "r.md"
+        try:
+            pr = bezpecnost.pravidla()
+            bezpecnost.zapis("popis", "v1", "sme 4 z Bratislavy", bezpecnost.skontroluj("sme 4 z Bratislavy", pr), "x")
+            rows = dennik.citaj(d / "d.csv")
+            self.assertEqual(rows[0]["vysledok"], "chyba")
+        finally:
+            bezpecnost.LOG, bezpecnost._LOG_PREDVOLENY, dennik.SUBOR, dennik.REPORT = o

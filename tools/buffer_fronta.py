@@ -220,6 +220,59 @@ def run(cfg: dict, rq, log=print) -> dict:
     return res
 
 
+def stiahni_vsetko(cfg: dict, rq, log=print) -> int:
+    """Núdzové zastavenie: zruší v Bufferi VŠETKY naplánované (ešte nezverejnené) príspevky zo záznamu .buffer.json.
+    Videá ostávajú v zložke, nič sa nemaže; po zapnutí Buffera sa naplánujú znova (po kontrole textov)."""
+    import lavide
+    key = api_key()
+    if not key:
+        raise RuntimeError("Chýba BUFFER_API_KEY.")
+    folder = lavide.publish_folder(cfg)
+    tz = ZoneInfo((cfg.get("schedule") or {}).get("timezone", "Europe/Bratislava"))
+    now = dt.datetime.now(tz)
+    rec = pub.bf_record(folder)
+    n = 0
+    for k, e in rec.items():
+        for ucet, x in list((e.get("kanaly") or {}).items()):
+            try:
+                if dt.datetime.fromisoformat(x["due"]) <= now or not x.get("post_id"):
+                    continue
+                pub.bf_delete_post(rq, key, x["post_id"])
+                del e["kanaly"][ucet]
+                n += 1
+                log(f"  ✖ zrušené: {ucet} {k}")
+            except Exception as ex:  # noqa: BLE001
+                log(f"  ! {ucet} {k}: {ex}")
+    pub.bf_save(folder, rec)
+    return n
+
+
+def zoznam_fronty(cfg: dict, log=print) -> int:
+    """Vypíše všetko vo fronte (účet, čas, popis) a označí, čo neprejde filtrom textov. Nič nemení."""
+    import bezpecnost
+    import lavide
+    folder = lavide.publish_folder(cfg)
+    tz = ZoneInfo((cfg.get("schedule") or {}).get("timezone", "Europe/Bratislava"))
+    now = dt.datetime.now(tz)
+    by = {r.get("video_id"): r for r in lavide.read_log(cfg)}
+    zle = 0
+    for k, e in sorted(pub.bf_record(folder).items()):
+        for ucet, x in (e.get("kanaly") or {}).items():
+            try:
+                if dt.datetime.fromisoformat(x["due"]) <= now:
+                    continue
+            except (KeyError, ValueError):
+                continue
+            vid = Path(k).stem.split("_", 1)[-1]
+            cap = pub.read_item_texts((folder / k).with_suffix(".txt")).get("tiktok", "")
+            scr = (by.get(vid) or {}).get("text_na_obrazovke", "")
+            bad = bool(bezpecnost.skontroluj(cap) or bezpecnost.skontroluj(scr))
+            zle += bad
+            log(f"  {'✖' if bad else '✓'} {x['due'][:16]} {ucet:10} {vid}  popis: {cap[:60]!r}  obraz: {scr[:60]!r}")
+    log(f"  -> {zle} príspevkov neprejde filtrom")
+    return zle
+
+
 def main() -> None:
     for stream in (sys.stdout, sys.stderr):
         try:
@@ -235,6 +288,12 @@ def main() -> None:
             key = api_key()
             for c in pub.bf_channels(requests, key, pub.bf_org(requests, key)):
                 print(f"  {c['service']:10} {c['name']}  ({c['id']})")
+            return
+        if "stiahni-vsetko" in sys.argv:
+            print(f"-> zrušených {stiahni_vsetko(cfg, requests)} naplánovaných príspevkov v Bufferi")
+            return
+        if "zoznam" in sys.argv:
+            zoznam_fronty(cfg)
             return
         res = run(cfg, requests)
     except (RuntimeError, KeyError, requests.RequestException) as e:

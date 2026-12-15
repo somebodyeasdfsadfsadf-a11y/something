@@ -18,7 +18,7 @@ Introvert, ktorý sa na jeden piatok nechá viesť. Noc vonku s cudzím človeko
 | situationship | vzťahy na jednu noc | „už sa neuvidíte“ | dvaja zozadu, odchod, taxík |
 | silvester | sezónne 28. 12. až 3. 1. | „1. januára“, „posledná noc roka“ | ohňostroj, ráno po |
 | sk_cz_hudba | hľadači SK/CZ hudby | „slovenská hudba“ | stock nástroje |
-| muzikanti | hudobníci | nástroje, „bez autotune“ | ruky na bicích/klavíri |
+| muzikanti | hudobníci | nástroje (len ako obraz, bez tvrdení o kapele) | ruky na bicích/klavíri |
 
 Špaky: 7 nik. Silvester len medzi 28. 12. a 3. 1., inak jeho sloty prevezme rano_po. Kontrola: Inhalujem 4 varianty (red_flags, situationship) a Stavy 4 varianty. Makety vypadli, lebo k nim nie je text. Všetky úryvky sú vyplnené, žiadny {LYRIC}. Mesto: Bratislava.
 Footage: nezobrazovať zblízka fajčenie ani alkohol. TikTok také videá obmedzuje v dosahu pre mladšie publikum.
