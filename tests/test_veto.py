@@ -116,11 +116,21 @@ class VetoTest(unittest.TestCase):
                                                    stavy={"tt-noc": {"stav": "potlacenie"}, "tt-hudba": {"stav": "podozrenie"}})
         self.assertEqual(([u["nazov"] for u in keep], stop), (["tt-hudba"], ["tt-noc"]))
 
-    def test_video_without_niche_goes_to_least_loaded_account(self):
+    def test_video_without_matching_niche_goes_nowhere(self):
         acc = [{"nazov": "noc", "siet": "tiktok", "niky": ["piatok_vecer"], "styly": []},
                {"nazov": "hudba", "siet": "tiktok", "niky": ["muzikanti"], "styly": []}]
-        self.assertEqual(pub.pick_account(acc, "tiktok", {"nika": ""}, {"noc": 5, "hudba": 0})["nazov"], "hudba")
+        self.assertIsNone(pub.pick_account(acc, "tiktok", {"nika": ""}, {"noc": 5, "hudba": 0}))
         self.assertIsNone(pub.pick_account(acc, "tiktok", {"nika": "neznama"}, {}))
+        self.assertEqual(pub.pick_account(acc, "tiktok", {"nika": "muzikanti"}, {"noc": 0, "hudba": 9})["nazov"], "hudba")
+
+    def test_misplaced_queue_item_removed(self):
+        when = dt.datetime.now(TZ).replace(second=0, microsecond=0) + dt.timedelta(days=1)
+        k = self.folder_with("v-wrong", when, "p9")  # záznam je na tt-noc
+        ucty = [{"nazov": "tt-noc", "niky": ["piatok_vecer"]}, {"nazov": "tt-vnutro", "niky": ["introvert"]}]
+        rq = FakeRq()
+        n = buffer_fronta.vrat_na_spravny_ucet(self.d / "pub", TZ, rq, "k", ucty, {"v-wrong": {"nika": "introvert"}}, log=lambda *_: None)
+        self.assertEqual((n, rq.deleted), (1, ["p9"]))
+        self.assertEqual(pub.bf_record(self.d / "pub")[k]["kanaly"], {})
 
     def test_rejected_history(self):
         out = self.d / "output" / "s"

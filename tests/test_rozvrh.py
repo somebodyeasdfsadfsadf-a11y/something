@@ -62,3 +62,22 @@ class PerAccountScheduleTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PlanPerAccountTest(unittest.TestCase):
+    def test_equal_videos_per_account_with_own_niches(self):
+        c = cfg(**PER_ACC)
+        c["seasonal"] = {}
+        rows = {"a": ("introvert", "x1"), "b": ("introvert", "x2"), "c": ("piatok_vecer", "y1"), "d": ("muzikanti", "z1"),
+                "e": ("politika", "bad")}
+        hook = {"hook_id": "H", "vaha": 1.0, "uryvok_text": "u", "start": 0, "end": 1}
+        texts = {"H": [(t, {"niche": n}) for n, t in rows.values()]}
+        _, by_niche = lavide.tiktok_accounts(c)
+        accs = ["noc", "vnutro", "hudba"]
+        out = lavide.plan_variants_ucty(c, "s", [hook], texts, accs, by_niche, 9, {"stock": [Path("a.mp4"), Path("b.mp4")]},
+                                        ["stock"], {"stock": 0}, {}, [{"name": "d"}], {"title": "T"})
+        per = {}
+        for v in out:
+            per[by_niche[v["caption_row"]["niche"]]] = per.get(by_niche[v["caption_row"]["niche"]], 0) + 1
+        self.assertEqual(per, {"noc": 3, "vnutro": 3, "hudba": 3})
+        self.assertNotIn("bad", {v["overlay"] for v in out})
