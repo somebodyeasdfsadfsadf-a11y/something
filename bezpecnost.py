@@ -20,6 +20,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 PRAVIDLA = ROOT / "bezpecnost.yaml"
 LOG = ROOT / "strategy" / "bezpecnost-log.csv"
+_LOG_PREDVOLENY = LOG
 LOG_FIELDS = ["cas", "kde", "video_id", "text", "kategoria", "vzor", "akcia"]
 
 
@@ -97,6 +98,13 @@ def zapis(kde: str, video_id: str, text: str, porusenia: list[dict], akcia: str,
     rows = [r for r in rows if (r["kde"], r["video_id"], r["text"], r["kategoria"]) not in old]
     if not rows:
         return
+    if f == _LOG_PREDVOLENY:  # filter je záloha: zásah znamená, že zdroj textu treba opraviť, preto chyba v Denníku
+        try:
+            import dennik
+            dennik.zapis("chyba", f"Filter zachytil text zo zdroja ({kde})", f"{video_id}: {rows[0]['text']} · "
+                         f"{rows[0]['kategoria']}. Oprav zdroj textu (captions.csv, šablóny).", "chyba")
+        except Exception:  # noqa: BLE001
+            pass
     f.parent.mkdir(parents=True, exist_ok=True)
     new = not f.exists()
     with open(f, "a", encoding="utf-8", newline="") as fh:
@@ -174,6 +182,26 @@ def kontrola_projektu(cfg: dict) -> list[dict]:
                         if t:
                             add(f"{f.name} ({c})", r.get("hook_id") or r.get("id") or f"riadok {i}", t,
                                 nika_ok(t, pr) if c == "niche" else skontroluj(t, pr))
+    hf = S / "hooky.csv"  # len text na obrazovke háčikov; úryvky textu piesne sú text piesne, nie tvrdenia
+    if hf.exists():
+        with open(hf, encoding="utf-8-sig", newline="") as fh:
+            for r in csv.DictReader(fh):
+                m = re.search(r'text na obrazovke:\s*"+([^"]+)', r.get("format") or "")
+                if m:
+                    add("hooky.csv (text na obrazovke)", r.get("lyric_ref", ""), m.group(1), skontroluj(m.group(1), pr))
+    for i, c in enumerate(pr["bezpecne_popisy"]):
+        add("bezpecnost.yaml (bezpecne_popisy)", str(i + 1), c.format(title="Pieseň"), skontroluj(c.format(title="Pieseň"), pr))
+    try:
+        import yaml
+        for sf in sorted((ROOT / "songs").glob("*/song.yaml")):
+            d = yaml.safe_load(sf.read_text(encoding="utf-8")) or {}
+            texts = [str(x) for x in (d.get("captions") or [])] + [str(x) for x in (d.get("overlays_all") or [])]
+            for v in (d.get("overlays") or {}).values():
+                texts += [str(x) for x in (v if isinstance(v, list) else [v])]
+            for t in texts:
+                add(f"{sf.parent.name}/song.yaml", "", t, skontroluj(t.format(title=d.get("title", "Pieseň")) if "{" in t else t, pr))
+    except Exception:  # noqa: BLE001
+        pass
     for i, c in enumerate(cfg.get("captions") or []):
         add("config.yaml (captions)", str(i + 1), c, skontroluj(c, pr))
     add("config.yaml (hashtags)", "", str(cfg.get("hashtags") or ""), skontroluj(str(cfg.get("hashtags") or ""), pr))

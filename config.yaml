@@ -133,7 +133,7 @@ publish:
   mode: manual
   folder: output/na-publikovanie   # daj sem synchronizovaný priečinok (Google Drive, OneDrive), nech ho máš v mobile
   platforms: [tiktok]   # 2026-12-14: zatiaľ len TikTok (3 účty cez Buffer); neskôr pridaj instagram, youtube
-  schvalovanie: auto   # auto = predvolene schválené: video bez hlasu ide von po okne na veto, NIE ho zastaví; ano = len s ÁNO
+  schvalovanie: ano   # auto = predvolene schválené: video bez hlasu ide von po okne na veto, NIE ho zastaví; ano = len s ÁNO
   veto_okno_h: 20      # koľko hodín po výrobe môžeš dať NIE, kým automatika zaradí video do Buffera
   youtube_channel_id: "DOPLN_UC..."   # YouTube Studio -> Nastavenia -> Kanál -> Rozšírené (ID začína UC)
   instagram_api_version: v23.0
@@ -143,7 +143,7 @@ publish:
   # TikTok cez Buffer = zvuk „original sound“, zhliadnutia sa NEpripočítajú k oficiálnej skladbe LaVide
   # (rozhodnutie 2026-12-14: plne automaticky).
   buffer:
-    enabled: true
+    enabled: false   # 2026-12-15 NÚDZOVÉ ZASTAVENIE: nič sa nedopĺňa, kým sa neoverí, že vo fronte nie je text z pohľadu kapely
     limit_na_kanal: 10
     # Podiel videí niky, ktoré idú na iný TikTok účet než jej domovský (0 = vypnuté). Bez neho sa efekt niky
     # nedá oddeliť od efektu účtu (followeri, vek, potlačený dosah). Zapína sa v paneli, karta Audit.
