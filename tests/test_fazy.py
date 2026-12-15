@@ -161,7 +161,7 @@ class FazyFiles(unittest.TestCase):
         self.assertEqual(w["SP-L2"], "0")
         self.assertEqual(w["SP-L4"], "0")
         self.assertGreater(float(w["SP-L1"]), 0)
-        self.assertEqual(w["ST-L1"], "1.0")  # iná pieseň sa nemení
+        self.assertEqual(w["ST-L2"], "1.0")  # iná pieseň sa nemení (ST-L1 je vypnutý: text o kapele)
         self.assertEqual({r["id"]: r["vaha"] for r in F.read(F.STYLY)}["kratke"], "0")
         self.assertTrue(F.REPORT.read_text(encoding="utf-8").startswith("# Fázy modelu"))
         self.assertEqual(F.active("nika", F.read(F.STATE)), {"introvert", "rano_po", "situationship"})
@@ -176,7 +176,7 @@ class FazyFiles(unittest.TestCase):
             caps = lavide.load_captions(cfg, "Špaky", {"hook_id": "SP-L3",
                                         "uryvok_text": "Mám nárok na vrátenie / No tak mám nárok na vrátenie tejto noci?"})
         self.assertTrue(caps)
-        self.assertEqual({c["niche"] for c in caps}, {"rano_po", "muzikanti"})  # silvester ešte nie je v hre
+        self.assertEqual({c["niche"] for c in caps}, {"rano_po"})  # silvester ešte nie je v hre, texty o kapele (muzikanti) sú zakázané
         self.assertEqual(lavide.fazy_aktivne(cfg, "styl_videa"), {"veta-vers", "A-dennik", "B-vers"})
 
 

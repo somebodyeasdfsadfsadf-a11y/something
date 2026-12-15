@@ -5,7 +5,7 @@ SP-L3,Špaky,smutná/nostalgická,Mám nárok na vrátenie / No tak mám nárok 
 SP-L4,Špaky,vtipná/zdieľateľná,Ale dnes ti nepoviem / Že tvoj vkus na hudbu mi hnusí sa / Dnes nepoviem / Že si ešte raz zapáliš a udusím sa,,,"text: ""označ kamaráta s najhorším vkusom na hudbu""",0,"záloha, časy doplní Whisper"
 MK-L1,Makety,,,,,,0,bez textu – navrhujem nahradiť IN-L1
 MK-L2,Makety,,,,,,0,bez textu – navrhujem nahradiť IN-L2
-ST-L1,Stavy,vtipná/meta,Chalani / Akože tú novú pieseň že nikto nebude podľa mňa počúvať / Je tam veľa textu / Je to moc rýchle,,,"člen kapely to povie do kamery (alebo hovorené intro), strih na refrén; text: ""kapela o vlastnej piesni""",1.0,"pripravené, časy doplní Whisper"
+ST-L1,Stavy,vtipná/meta,Chalani / Akože tú novú pieseň že nikto nebude podľa mňa počúvať / Je tam veľa textu / Je to moc rýchle,,,"člen kapely to povie do kamery (alebo hovorené intro), strih na refrén; text: ""kapela o vlastnej piesni""",0,vypnuté: text o kapele (nie z pohľadu poslucháča)
 ST-L2,Stavy,študentská/FOMO,"Nemám potuchy, že sa o mne / Volá zo stola, pri ktorom nie som / Lebo sedím doma",,,"text: ""keď partia ide von a ty sedíš doma""",1.0,"pripravené, časy doplní Whisper"
 IN-L1,Inhalujem,vzťahy/ghosting,"Neodpísala si mi týždeň na správy / Nevedel som, či vôbec prídeš",,,"text: ""keď ti neodpíše týždeň a potom príde na akciu""",1.0,"pripravené, časy doplní Whisper"
 IN-L2,Inhalujem,refrén/energia,"Hej, stoj, len sa nadýchnem / Veď celý večer kvôli tebe tabak inhalujem",,,"kapela hrá refrén, strih na tváre",1.0,"pripravené, časy doplní Whisper"

@@ -36,10 +36,8 @@ silvester-s2,silvester,screen,,,posledná noc roka
 silvester-c1,silvester,caption,vyzva,share,ktorú noc roka by si vrátil? {title}
 silvester-c2,silvester,caption,priznanie,save,a takto začal rok. {title}
 sk_cz_hudba-s1,sk_cz_hudba,screen,,,toto mám v hlave celý týždeň
-sk_cz_hudba-c1,sk_cz_hudba,caption,priznanie,follow,"sme 4 z Bratislavy: bicie, klavír, akustika, basa. {title}"
 sk_cz_hudba-c2,sk_cz_hudba,caption,vyzva,comment,ktorý verš je o tebe? {title}
 muzikanti-s1,muzikanti,screen,,,počuť tú basu pod refrénom?
-muzikanti-s2,muzikanti,screen,,,"bicie, klavír, akustika, basa. nič viac"
 muzikanti-c1,muzikanti,caption,vyzva,comment,ktorý nástroj počuješ najviac? {title}
 introvert-k1,introvert,caption,kratke,save,{title}
 muzikanti-k1,muzikanti,caption,kratke,save,{title}
@@ -54,11 +52,8 @@ zly_den-k1,zly_den,caption,kratke,save,{title}
 sk_cz_hudba-s2,sk_cz_hudba,screen,,,hľadáš novú slovenskú hudbu?
 sk_cz_hudba-s3,sk_cz_hudba,screen,,,slovenský akustický pop na večer
 sk_cz_hudba-c3,sk_cz_hudba,caption,vyzva,share,poznáš niekoho kto hľadá slovenskú hudbu? pošli mu to. {title}
-sk_cz_hudba-c4,sk_cz_hudba,caption,priznanie,save,"slovenský akustický pop, bicie a klavír. {title}"
 sk_cz_hudba-c5,sk_cz_hudba,caption,vyzva,comment,aký slovenský song počúvaš teraz ty? {title}
 muzikanti-s3,muzikanti,screen,,,klavír alebo akustika: čo ťa chytí prvé?
-muzikanti-s4,muzikanti,screen,,,bicie držia celý refrén
-muzikanti-c2,muzikanti,caption,priznanie,save,"bicie, klavír, akustika, basa. {title}"
 muzikanti-c3,muzikanti,caption,vyzva,share,pošli to kamarátovi čo hrá na niečo. {title}
 piatok_vecer-s3,piatok_vecer,screen,,,"piatok, 23:40, ešte to ide"
 piatok_vecer-s4,piatok_vecer,screen,,,posledná električka a nikto nechce domov
