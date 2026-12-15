@@ -1129,7 +1129,7 @@ def make_server(port: int = PORT):
                 self._json({"ok": ok, "sprava": msg}, 200 if ok else 409)
             elif path == "/api/schval":
                 s, vid = body.get("piesen", ""), body.get("video_id", "")
-                if not re.fullmatch(r"[\w-]+", s or "") or not vid:
+                if not re.fullmatch(r"[\w-]+", s or "") or not vid or not (body.get("hlas") is None or type(body.get("hlas")) is int and body["hlas"] in (0, 1)):
                     return self._json({"chyba": "zlé dáta"}, 400)
                 set_approval(cfg, s, vid, body.get("hlas"))
                 nahrada = ""
@@ -1497,8 +1497,15 @@ td,th{padding:6px;border-bottom:1px solid var(--line);text-align:left;vertical-a
 <button class="big" id="go" onclick="run('tyzden',{piesen:$('song').value})">Vyrobiť týždennú dávku</button></div>
 <p class="mut">Trvá to 10–40 minút podľa počítača. Panel môžeš nechať tak, stav vidíš vpravo dole.</p></div></section>
 
+<div id="rv" style="display:none;position:fixed;inset:0;z-index:50;background:#000;color:#fff;flex-direction:column;align-items:center;justify-content:center">
+<div id="rvtop" style="position:absolute;top:10px;left:16px;right:16px;display:flex;gap:16px;font-size:18px"><b id="rvcnt"></b><span style="flex:1"></span><span id="rvmsg"></span><button class="btn" onclick="rvClose()">Zavrieť (Esc)</button></div>
+<video id="rvv" muted autoplay loop playsinline style="max-height:78vh;max-width:96vw;aspect-ratio:9/16;background:#111;border-radius:10px"></video>
+<div id="rvtxt" style="margin-top:8px;font-size:20px;text-align:center;max-width:90vw"></div>
+<div style="margin-top:8px;display:flex;gap:12px"><button class="btn no" onclick="rvVote(0)">← NIE (N)</button><button class="btn" onclick="rvUndo()">Z späť</button><button class="btn" onclick="rvSkip()">S preskoč</button><button class="btn yes" onclick="rvVote(1)">ÁNO → (Y)</button></div>
+<div id="rvend" style="display:none;font-size:28px;text-align:center">Hotovo. Žiadne ďalšie videá na schválenie.</div></div>
 <section id="videa"><div class="row" style="margin-bottom:10px"><h2 style="margin:0">Videá na schválenie</h2>
 <span class="mut" id="vsum"></span><span style="flex:1"></span>
+<button class="btn" id="rvbtn" onclick="rvOpen()" title="Celá obrazovka, len klávesnica: → ÁNO, ← NIE, Z späť">⚡ Rýchle hlasovanie</button>
 <button class="btn" onclick="run('nahrad',{piesen:VS})" title="Za každé video s NIE vyrobí nové (iný záber alebo text). Zamietnutý záber sa už nepoužije.">Doplniť náhrady za NIE</button>
 <button class="big" id="pub" onclick="run('zverejni',{piesen:VS})">Pripraviť schválené na mobil</button></div>
 <p class="mut" id="vrez"></p><div class="grid" id="vids"></div></section>
@@ -1620,6 +1627,32 @@ async function loadVids(){const j=await get('/api/videa');VS=j.piesen;const v=j.
   <div class="mut">${esc(x.styl)} · ${esc(x.nika)} ${x.naplanovane?' · už v pláne':x.hlas==null&&x.ide_od?' · ide von od '+esc(x.ide_od.replace('T',' ')):''}</div><div><b>${esc(x.text)}</b></div><div class="pop">${esc(x.popis)}</div>
   <div class="row"><button class="btn no" onclick="sch('${esc(x.video_id)}',0)">✗ NIE</button><button class="btn yes" onclick="sch('${esc(x.video_id)}',1)">✓ ÁNO</button>${x.hlas!=null?`<button class="btn" onclick="sch('${esc(x.video_id)}',null)">↶</button>`:''}</div></div>`).join('')}
 async function sch(id,h){const j=await post('/api/schval',{piesen:VS,video_id:id,hlas:h});loadVids();refreshBadge();if(j.nahrada)poll()}
+let RV={q:[],i:0,done:[],pend:null,lock:0,open:false};
+async function rvOpen(){const j=await get('/api/videa');VS=j.piesen;
+ RV={q:j.videa.filter(x=>x.hlas==null&&!x.naplanovane&&x.subor),i:0,done:[],pend:null,lock:0,open:true};
+ $('rv').style.display='flex';rvShow();window.focus()}
+function rvShow(){const x=RV.q[RV.i],v=$('rvv');$('rvcnt').textContent=`Zostáva ${RV.q.length-RV.i}`;
+ $('rvend').style.display=x?'none':'block';v.style.display=x?'':'none';$('rvtxt').textContent=x?x.text:'';
+ if(x){v.src=x.subor;v.play().catch(()=>{})}else v.removeAttribute('src')}
+function rvMsg(t){$('rvmsg').textContent=t}
+async function rvSend(id,h){const j=await post('/api/schval',{piesen:VS,video_id:id,hlas:h});if(j.nahrada)poll();refreshBadge()}
+function rvFlush(){if(RV.pend){clearTimeout(RV.pend.t);const p=RV.pend;RV.pend=null;rvSend(p.id,p.h)}}
+function rvVote(h){const x=RV.q[RV.i];if(!x||Date.now()<RV.lock)return;RV.lock=Date.now()+300;rvFlush();
+ RV.done.push({id:x.video_id,h,sent:h===1});RV.i++;
+ if(h===1){rvSend(x.video_id,1);rvMsg('ÁNO ✓ (Z = späť)')}
+ else{const p={id:x.video_id,h:0};p.t=setTimeout(()=>{if(RV.pend===p){RV.pend=null;RV.done.forEach(d=>{if(d.id===p.id)d.sent=true});rvSend(p.id,0)}},2500);RV.pend=p;rvMsg('NIE ✗ (Z do 2,5 s = späť)')}
+ rvShow()}
+function rvSkip(){if(!RV.q[RV.i]||Date.now()<RV.lock)return;RV.lock=Date.now()+300;RV.done.push({id:RV.q[RV.i].video_id,h:undefined});RV.i++;rvMsg('Preskočené');rvShow()}
+function rvUndo(){const d=RV.done.pop();if(!d)return;RV.i--;
+ if(d.h===undefined){}
+ else if(RV.pend&&RV.pend.id===d.id){clearTimeout(RV.pend.t);RV.pend=null}
+ else rvSend(d.id,null);
+ rvMsg('Vrátené');rvShow()}
+function rvClose(){rvFlush();RV.open=false;$('rv').style.display='none';$('rvv').removeAttribute('src');loadVids()}
+addEventListener('keydown',e=>{if(!RV.open)return;const t=e.target&&e.target.tagName;
+ if(/INPUT|TEXTAREA|SELECT/.test(t)||e.ctrlKey||e.metaKey||e.altKey)return;
+ const k=e.key,m={ArrowRight:()=>rvVote(1),y:()=>rvVote(1),ArrowLeft:()=>rvVote(0),n:()=>rvVote(0),z:rvUndo,s:rvSkip,Escape:rvClose,' ':()=>{const v=$('rvv');v.paused?v.play():v.pause()}}[k.length===1?k.toLowerCase():k];
+ if(!m)return;e.preventDefault();if(!e.repeat)m()});
 async function loadMob(){const j=await get('/api/mobil');
  $('mfold').innerHTML=`Zložka: ${esc(j.zlozka)}`+(j.predvolena?' · <b>Tip:</b> nastav zložku Google Drive/OneDrive v okne „Čo potrebujem od teba“, potom máš videá rovno v mobile.':'');
  if(!j.polozky.length){$('mitems').innerHTML='<div class="card">Nič na zverejnenie. Schváľ videá v karte Videá a klikni „Pripraviť na mobil“.</div>';return}
