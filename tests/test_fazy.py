@@ -176,7 +176,7 @@ class FazyFiles(unittest.TestCase):
             caps = lavide.load_captions(cfg, "Špaky", {"hook_id": "SP-L3",
                                         "uryvok_text": "Mám nárok na vrátenie / No tak mám nárok na vrátenie tejto noci?"})
         self.assertTrue(caps)
-        self.assertEqual({c["niche"] for c in caps}, {"rano_po"})  # silvester, muzikanti ešte nie sú v hre
+        self.assertEqual({c["niche"] for c in caps}, {"rano_po", "muzikanti"})  # silvester ešte nie je v hre
         self.assertEqual(lavide.fazy_aktivne(cfg, "styl_videa"), {"veta-vers", "A-dennik", "B-vers"})
 
 
