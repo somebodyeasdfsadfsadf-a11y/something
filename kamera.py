@@ -1,0 +1,161 @@
+"""Fáza 1 vzhľadu: letterbox (zdroj celý, bez orezu) + ľahký filter kamery z 2000s + kontrola kvality klipu.
+
+Pravidlá (2026-12-15): žiadny orez na výšku, zväčšenie max ~2x, filter v plnom rozlíšení (žiadne 540 px),
+zrno max ~10, pečiatka dátumu mimo spodných 300 px. Prahy kvality sú odhady (TikTok oficiálny prah nezverejňuje),
+preto sú v config.yaml -> render.letterbox a dajú sa upraviť podľa vzorky klipov.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import random
+import subprocess
+from pathlib import Path
+
+DEFAULTS = {
+    "enabled": False,
+    "max_zoom": 2.0,       # zdroj sa zväčší najviac 2x, inak sa klip preskočí
+    "min_height": 480,     # výška zdroja v px (vodorovný zdroj: kratšia strana)
+    "min_bright": 35.0,    # priemerný jas 0-255 (príliš tmavé klipy preskočiť)
+    "min_sharp": 0.8,      # Laplaceov odhad ostrosti (testsrc ostrý 2.6, rozmazaný 0.34)
+    "y_center": 0.46,      # stred obrazu ako podiel výšky (mierne nad stredom)
+    "bottom_safe": 300,    # spodných 300 px nechať bez textu a pečiatky
+    "default": "handycam",
+    "ucty": {"tt-vnutro": "handycam", "tt-noc": "vhs", "tt-hudba": "kompakt"},
+}
+
+# Ľahké filtre počítané v plnom rozlíšení obrazu (pred pridaním čiernych pruhov). Zrno <= 10.
+FILTRE = {
+    "handycam": ("eq=saturation=0.82:contrast=1.04:gamma=1.04,colorbalance=rs=0.04:bs=-0.04,"
+                 "noise=alls=8:allf=t,vignette=PI/5"),
+    "vhs": ("eq=saturation=0.78:contrast=1.08,rgbashift=rh=-2:bh=2,gblur=sigma=0.6,"
+            "noise=alls=9:allf=t,drawgrid=y=0:h=4:t=1:c=black@0.08"),
+    "kompakt": "eq=saturation=1.15:contrast=1.08:brightness=0.02,unsharp=5:5:0.8,vignette=PI/4,noise=alls=4:allf=t",
+}
+FARBA_PECIATKY = {"handycam": "0xffb347", "vhs": "0xf2f2f2", "kompakt": "0xff8c1a"}
+MESIACE = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"]
+
+
+def nastavenie(cfg: dict) -> dict:
+    """render.letterbox spojené s predvolenými hodnotami."""
+    n = dict(DEFAULTS)
+    n["ucty"] = dict(DEFAULTS["ucty"])
+    z = (cfg.get("render", {}) or {}).get("letterbox", {}) or {}
+    for k, v in z.items():
+        if k == "ucty" and isinstance(v, dict):
+            n["ucty"].update(v)
+        else:
+            n[k] = v
+    return n
+
+
+def aktivne(cfg: dict) -> bool:
+    return bool(nastavenie(cfg).get("enabled"))
+
+
+def filter_pre(nast: dict, ucet: str | None) -> str:
+    f = nast["ucty"].get(ucet or "", nast["default"])
+    return f if f in FILTRE else nast["default"]
+
+
+def rozmer(f: Path) -> tuple[int, int]:
+    r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height",
+                        "-of", "csv=p=0:s=x", str(f)], capture_output=True, text=True)
+    try:
+        w, h = r.stdout.strip().split("x")[:2]
+        return int(w), int(h)
+    except ValueError:
+        return 0, 0
+
+
+def zoom(sw: int, sh: int, W: int, H: int) -> float:
+    """Koľkokrát sa zdroj zväčší, aby sa celý zmestil do WxH (bez orezu)."""
+    return min(W / sw, H / sh) if sw and sh else 99.0
+
+
+def merania(f: Path) -> tuple[float, float]:
+    """(priemerný jas, ostrosť) z 3 snímok za prvé 3 s. Ostrosť = priemerná odozva Laplaceovho filtra na šírke 540 px."""
+    lap = "convolution='" + ":".join(["0 1 0 1 -4 1 0 1 0"] * 4) + ":5:5:5:5'"
+    out = []
+    for vf in ("fps=1,signalstats", f"fps=1,scale=540:-2,format=gray,{lap},signalstats"):
+        r = subprocess.run(["ffmpeg", "-v", "error", "-t", "3", "-i", str(f), "-vf",
+                            vf + ",metadata=print:key=lavfi.signalstats.YAVG:file=-", "-f", "null", "-"],
+                           capture_output=True, text=True)
+        vals = [float(x.split("=")[1]) for x in r.stdout.splitlines() if "YAVG=" in x]
+        out.append(sum(vals) / len(vals) if vals else 0.0)
+    return out[0], out[1]
+
+
+def kvalita_ok(f: Path, nast: dict, W: int = 1080, H: int = 1920, cache: dict | None = None) -> tuple[bool, str]:
+    """Klip vyhovuje, ak má dosť výšky, zväčšenie <= max_zoom, nie je príliš tmavý a je dosť ostrý."""
+    key = None
+    if cache is not None:
+        st = f.stat()
+        key = f"{f}|{st.st_size}|{int(st.st_mtime)}"
+        if key in cache:
+            m = cache[key]
+            return _posudok(m["w"], m["h"], m["jas"], m["ostrost"], nast, W, H)
+    sw, sh = rozmer(f)
+    if min(sw, sh) < nast["min_height"] or zoom(sw, sh, W, H) > nast["max_zoom"]:
+        return _posudok(sw, sh, 255.0, 99.0, nast, W, H)
+    jas, ostr = merania(f)
+    if cache is not None:
+        cache[key] = {"w": sw, "h": sh, "jas": jas, "ostrost": ostr}
+    return _posudok(sw, sh, jas, ostr, nast, W, H)
+
+
+def _posudok(sw, sh, jas, ostr, nast, W, H) -> tuple[bool, str]:
+    if min(sw, sh) < nast["min_height"]:
+        return False, f"malé rozlíšenie {sw}x{sh}"
+    z = zoom(sw, sh, W, H)
+    if z > nast["max_zoom"]:
+        return False, f"zväčšenie {z:.1f}x > {nast['max_zoom']}x"
+    if jas < nast["min_bright"]:
+        return False, f"tmavé (jas {jas:.0f})"
+    if ostr < nast["min_sharp"]:
+        return False, f"nízka ostrosť ({ostr:.2f})"
+    return True, "ok"
+
+
+def nacitaj_cache(path: Path) -> dict:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def uloz_cache(path: Path, cache: dict) -> None:
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(cache), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def retazec(sw: int, sh: int, W: int, H: int, nast: dict, kamera: str, video_id: str = "") -> tuple[str, int]:
+    """ffmpeg filtre pre jeden klip: zmestiť celý -> filter kamery -> čierne pruhy na WxH.
+    Vráti (reťazec bez koncovej čiarky, y okraja obrazu pre pečiatku)."""
+    z = min(W / sw, H / sh)
+    w = int(sw * z) // 2 * 2
+    h = int(sh * z) // 2 * 2
+    y = int(H * nast["y_center"] - h / 2)
+    y = max(0, min(y, H - h))
+    vf = (f"scale={w}:{h}:flags=lanczos,{FILTRE[kamera]},"
+          f"pad={W}:{H}:{(W - w) // 2}:{y}:black,setsar=1")
+    return vf, y + h
+
+
+def peciatka(kamera: str, video_id: str, W: int, H: int, nast: dict, obraz_dole: int, font: str) -> str:
+    """drawtext s vymysleným dátumom (nie reálnym), mimo spodných bottom_safe px."""
+    r = random.Random(hashlib.sha1(video_id.encode()).hexdigest())
+    rok, mes, den = r.randint(2003, 2007), r.randint(0, 11), r.randint(1, 28)
+    cas = f"{r.randint(8, 23):02d}\\:{r.randint(0, 59):02d}"
+    if kamera == "vhs":
+        txt, x = f"PLAY  {den:02d}.{mes + 1:02d}.{rok}", "60"
+    elif kamera == "kompakt":
+        txt, x = f"{rok} {mes + 1:02d} {den:02d}".replace(" ", "  "), "w-tw-60"
+    else:
+        txt, x = f"{MESIACE[mes]} {den} {rok}  {cas}", "60"
+    y = min(obraz_dole - 90, H - nast["bottom_safe"] - 60)
+    return (f"drawtext=text='{txt}':fontfile='{font}':fontcolor={FARBA_PECIATKY[kamera]}:fontsize=40:"
+            f"x={x}:y={y}:shadowcolor=black@0.6:shadowx=2:shadowy=2")

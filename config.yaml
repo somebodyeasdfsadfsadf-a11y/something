@@ -49,10 +49,21 @@ render:
   font: Inter            # písmo je priložené v fonts/ (slovenská diakritika)
   fonts_dir: fonts
   fps: 30
-  crf: 23              # 2026-12-15: 23 + maxrate = ~3x menšie súbory pri rovnakom vzhľade
-  maxrate: 8M
-  bufsize: 16M
-  nvenc_cq: 24
+  crf: 18              # 2026-12-15: vysoká kvalita pre letterbox a archívne zdroje (CRF 17 až 19)
+  maxrate: 12M
+  bufsize: 24M
+  nvenc_cq: 20
+  # Fáza 1 (2026-12-15): letterbox = zdroj celý bez orezu, čierne pruhy hore a dole, zväčšenie max 2x,
+  # ľahký filter kamery z 2000s podľa účtu (handycam / vhs / kompakt) v plnom rozlíšení, ostrá pečiatka dátumu
+  # mimo spodných 300 px. Klipy pod prahom kvality sa preskočia. Prahy sú odhady (TikTok číselný prah nezverejňuje).
+  letterbox:
+    enabled: true
+    max_zoom: 2.0
+    min_height: 480
+    min_bright: 35
+    min_sharp: 0.8
+    default: handycam
+    ucty: {tt-vnutro: handycam, tt-noc: vhs, tt-hudba: kompakt}
   min_free_gb: 2         # pod toto voľné miesto sa render zastaví s jasnou správou
   preset: medium
   encoder: auto          # auto = grafická karta (NVENC) ak ju ffmpeg vie, inak CPU; cpu / nvenc vynúti
