@@ -36,7 +36,7 @@ Oddeľuje účet od obsahu: ak klesne celý týždeň na účte, je to účet (a
 |---|---|---|---|---|---|---|
 | spaky-SP-L3-eddf41 | tiktok | 2026-12-14 | 0 |  | podozrenie | 0 zhliadnutí < 20 (účet ešte nemá základ) |
 | spaky-SP-L1-9425f3 | tiktok | 2026-12-14 | 0 |  | podozrenie | 0 zhliadnutí < 20 (účet ešte nemá základ) |
-| spaky-SP-L5-9e9f9c | tt-noc | 2026-12-14 | 0 | 293 | podozrenie | 0 zhliadnutí < 29 (10% základu účtu 293) |
-| spaky-SP-L5-eed16d | tt-noc | 2026-12-14 | 0 | 293 | podozrenie | 0 zhliadnutí < 29 (10% základu účtu 293) |
-| spaky-SP-L1-172bf0 | tt-vnutro | 2026-12-14 | 0 | 298 | podozrenie | 0 zhliadnutí < 30 (10% základu účtu 298) |
-| spaky-SP-L3-bc569f | tt-vnutro | 2026-12-14 | 0 | 298 | podozrenie | 0 zhliadnutí < 30 (10% základu účtu 298) |
+| spaky-SP-L5-9e9f9c | tt-noc | 2026-12-14 | 0 |  | podozrenie | 0 zhliadnutí < 20 (účet ešte nemá základ) |
+| spaky-SP-L5-eed16d | tt-noc | 2026-12-14 | 0 |  | podozrenie | 0 zhliadnutí < 20 (účet ešte nemá základ) |
+| spaky-SP-L1-172bf0 | tt-vnutro | 2026-12-14 | 0 |  | podozrenie | 0 zhliadnutí < 20 (účet ešte nemá základ) |
+| spaky-SP-L3-bc569f | tt-vnutro | 2026-12-14 | 0 |  | podozrenie | 0 zhliadnutí < 20 (účet ešte nemá základ) |

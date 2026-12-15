@@ -4,16 +4,16 @@ _Automaticky z `tools/historia.py`. 63 zverejnených TikTokov (2025-05-07 až 20
 
 - Zdieľania na 1000 zhliadnutí: medián **0.0**, kvartily 0.0–5.9, priemer 5.6.
 - Prah úspechu pre model (priemer za posledný rok, váha 5 videí): **1.1** zdieľaní na 1000.
-- Základ účtu pre rozpoznanie potlačeného dosahu (medián zhliadnutí za posledný rok): tt-hudba 280, tt-noc 293, tt-vnutro 298.
+- Základ účtu pre rozpoznanie potlačeného dosahu (medián zhliadnutí za posledný rok): la_wide_page 293, randompoet5 280, tsssessssssssssssssssss 298.
 - Zhliadnutia: medián 287, kvartily 255–790.
 
 ## Účty
 
 | skupina | postov | medián zhliadnutí | zdieľania / 1000: priemer | medián (kvartily) | priem. pozeranie s | dopozeranie |
 |---|---|---|---|---|---|---|
-| tt-noc | 28 | 548 | 11.1 | 4.8 (0.0–26.0) | 4.5 | 33% |
-| tt-hudba | 8 | 267 | 4.5 | 2.5 (0.0–10.8) | 6.2 | 28% |
-| tt-vnutro | 27 | 281 | 0.2 | 0.0 (0.0–0.0) | 2.8 | 18% |
+| la_wide_page | 28 | 548 | 11.1 | 4.8 (0.0–26.0) | 4.5 | 33% |
+| randompoet5 | 8 | 267 | 4.5 | 2.5 (0.0–10.8) | 6.2 | 28% |
+| tsssessssssssssssssssss | 27 | 281 | 0.2 | 0.0 (0.0–0.0) | 2.8 | 18% |
 
 ## Hodina zverejnenia (Bratislava)
 
@@ -66,8 +66,8 @@ _Automaticky z `tools/historia.py`. 63 zverejnených TikTokov (2025-05-07 až 20
 
 | dátum | účet | zhliadnutia | zdieľania / 1000 | text |
 |---|---|---|---|---|
-| 2025-05-11 | tt-noc | 3633 | 33.6 | #fyp |
-| 2025-05-10 | tt-noc | 568 | 33.5 | #fyp |
-| 2025-05-08 | tt-noc | 6581 | 31.8 | #fyp |
-| 2025-05-14 | tt-noc | 736 | 28.5 | #fyp |
-| 2025-05-07 | tt-noc | 13720 | 26.3 | #fyp |
+| 2025-05-11 | la_wide_page | 3633 | 33.6 | #fyp |
+| 2025-05-10 | la_wide_page | 568 | 33.5 | #fyp |
+| 2025-05-08 | la_wide_page | 6581 | 31.8 | #fyp |
+| 2025-05-14 | la_wide_page | 736 | 28.5 | #fyp |
+| 2025-05-07 | la_wide_page | 13720 | 26.3 | #fyp |
