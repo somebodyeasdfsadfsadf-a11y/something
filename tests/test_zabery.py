@@ -100,6 +100,15 @@ class TestPicker(Temp):
         for end in range(3, 10, 3):
             self.assertGreaterEqual(srcs[:end].count("vlastne"), end // 3, srcs)
 
+    def test_new_own_source_waits_for_yes(self):
+        self.add("net", niky="introvert", hlas=1, stock=0.1)
+        self.add("vl-c", zdroj="vlastne", niky="introvert", stock=0.3, rodic="footage/vlastne/canvasdownloader_lavide_1.mp4")
+        self.add("vl-d", zdroj="vlastne", niky="introvert", stock=0.3, rodic="footage/vlastne/canvasdownloader_lavide_2.mp4", hlas=1)
+        self.add("vl-m", zdroj="vlastne", niky="introvert", stock=0.3, rodic="footage/vlastne/izba.mp4")
+        pk = zabery.Picker(self.con, seed="q", potvrdit=["canvasdownloader"])
+        ids = {c[0]["id"] for c in pk.clips}
+        self.assertEqual(ids, {"net", "vl-d", "vl-m"})  # nehlasovaný Canvas čaká, ostatné vlastné idú ako doteraz
+
     def test_own_fit_preferred(self):
         self.add("net", niky="introvert", hlas=1, stock=0.1)
         self.add("vl-a", zdroj="vlastne", niky="introvert", stock=0.3, rodic="r1")

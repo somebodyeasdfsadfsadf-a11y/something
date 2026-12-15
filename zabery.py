@@ -729,8 +729,9 @@ class Picker:
     nedávno použité (pouzitia) sú penalizované; dva po sebe nie z toho istého surového videa."""
 
     def __init__(self, con: sqlite3.Connection, seed: str = "", min_p: float = 0.45, exclude: set[str] | None = None,
-                 today: dt.date | None = None):
+                 today: dt.date | None = None, potvrdit: list[str] | None = None):
         self.con, self.rng, self.min_p = con, random.Random(seed), min_p
+        pot = [x.lower() for x in potvrdit or []]
         rows = all_clips(con, exclude)
         self.model = Skore(con, rows)
         voted = any(r["hlas"] is not None for r in rows)
@@ -739,6 +740,8 @@ class Picker:
             p = self.model.p(r)
             if r["hlas"] == 0:
                 continue
+            if pot and r["hlas"] is None and r["zdroj"] == "vlastne" and any(x in (r["rodic"] or "").lower() for x in pot):
+                continue  # zdroj čaká na ÁNO v rýchlom hlasovaní (zabery.potvrdit_zdroje), do videí až po ÁNO
             if voted and r["hlas"] is None and r["zdroj"] != "vlastne" and p < min_p:
                 continue
             self.clips.append((r, p))
@@ -827,7 +830,8 @@ def apply_to_variants(cfg: dict, variants: list[dict], record: bool = True, db: 
     con = connect(dbp)
     zc = cfg.get("zabery") or {}
     excl = set((cfg.get("render") or {}).get("exclude_clips") or [])
-    pk = Picker(con, seed=variants[0].get("video_id", ""), exclude=excl, min_p=zc.get("min_p", 0.45))
+    pk = Picker(con, seed=variants[0].get("video_id", ""), exclude=excl, min_p=zc.get("min_p", 0.45),
+                potvrdit=zc.get("potvrdit_zdroje") or [])
     if not pk.clips:
         return variants
     strihy = [x for x in zc.get("strihy", list(STRIHY)) if x in STRIHY] or ["jeden"]
