@@ -78,3 +78,40 @@ class AutomatTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LinuxTest(unittest.TestCase):
+    def test_cas_a_dennik(self):
+        self.assertEqual(automat._cas("Tue 2026-12-15 20:00:00 CET"), "2026-12-15T20:00")
+        self.assertEqual(automat._cas("n/a"), "")
+        rows = [{"cas": "2026-12-14T05:31", "udalost": "Automatika: Metriky", "detail": "", "vysledok": "ok"},
+                {"cas": "2026-12-15T05:30", "udalost": "Metriky", "detail": "x", "vysledok": "chyba"}]
+        self.assertEqual(automat.posledny_z_dennika("metriky", rows)["vysledok"], "chyba")
+        self.assertEqual(automat.posledny_z_dennika("model", rows), {})
+
+    def test_prehlad_na_linuxe(self):
+        from unittest import mock
+
+        def fake(*a, **kw):
+            unit = next((x for x in a if x.startswith("lavide-")), "")
+            if a[0] == "show":
+                if "tyzden" in unit:
+                    return subprocess_result(0, "LoadState=not-found\n")
+                return subprocess_result(0, "LoadState=loaded\nActiveState=active\nNextElapseUSecRealtime=Wed 2026-12-16 05:30:00 CET\n"
+                                            "LastTriggerUSec=Tue 2026-12-15 05:30:00 CET\n")
+            return subprocess_result(0, "")
+
+        def subprocess_result(rc, out):
+            import subprocess
+            return subprocess.CompletedProcess([], rc, out, "")
+
+        with mock.patch.object(automat, "linux", lambda: True), mock.patch.object(automat, "sctl", fake), \
+                mock.patch.object(automat, "citaj_stav", lambda f=None: {}):
+            p = automat.prehlad()
+            by = {u["id"]: u for u in p["ulohy"]}
+            self.assertTrue(p["linux"])
+            self.assertTrue(by["metriky"]["zapnuta"])
+            self.assertEqual(by["metriky"]["dalsi"], "2026-12-16T05:30")
+            self.assertTrue(by["buffer"]["bez_casovaca"])
+            self.assertIn("nie je nainštalovaný", by["tyzden"]["chyba_casovaca"])
+            self.assertEqual(automat.zapni(["buffer"]), [])  # buffer nemá časovač

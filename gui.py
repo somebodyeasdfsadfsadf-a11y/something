@@ -1108,7 +1108,7 @@ def make_server(port: int = PORT):
                 elif u.path == "/api/audit":
                     self._json(audit.stav() | {"ciel": ciel_stav()})
                 elif u.path == "/api/automat":
-                    self._json(automat.prehlad())
+                    self._json(auto_prehlad(cfg))
                 elif u.path == "/api/vm":
                     self._json({"vm": sys.platform.startswith("linux")})
                 elif u.path == "/api/zabery-model":
@@ -1237,6 +1237,10 @@ def make_server(port: int = PORT):
                 if uloha and uloha not in automat.ULOHY:
                     return self._json({"chyba": "neznáma úloha"}, 400)
                 if akcia == "spusti" and uloha:
+                    if automat.linux():  # VM: spusti systemd službu, inak úlohu spustí panel sám
+                        ok, msg = automat.spusti_sluzbu(uloha)
+                        if ok:
+                            return self._json({"ok": True, "sprava": msg})
                     ok, msg = start_job("auto_" + uloha)
                     return self._json({"ok": ok, "sprava": msg})
                 if akcia == "rezim":
@@ -1245,14 +1249,14 @@ def make_server(port: int = PORT):
                                       encoding="utf-8")
                     dennik.zapis("nastavenie", "Schvaľovanie videí: " + ("čakať na ÁNO" if hod == "ano" else
                                  "predvolene schválené, NIE ich zastaví"), "", "info")
-                    return self._json({"ok": True} | automat.prehlad())
+                    return self._json({"ok": True} | auto_prehlad(load_cfg()))
                 if akcia not in ("zapni", "vypni"):
                     return self._json({"chyba": "neznáma akcia"}, 400)
                 chyby = (automat.zapni if akcia == "zapni" else automat.vypni)([uloha] if uloha else None)
                 dennik.zapis("nastavenie", f"Automatika: {'zapnutá' if akcia == 'zapni' else 'vypnutá'} "
                              f"{automat.ULOHY[uloha]['nazov'] if uloha else 'všetky úlohy'}", " · ".join(chyby),
                              "chyba" if chyby else "info")
-                self._json({"ok": not chyby, "chyby": chyby} | automat.prehlad())
+                self._json({"ok": not chyby, "chyby": chyby} | auto_prehlad(load_cfg()))
             elif path == "/api/audit":
                 try:
                     r = audit.rozhodni(str(body.get("id", "")), bool(body.get("prijat")))
@@ -1422,6 +1426,11 @@ def git_auto(every_h: float = 3) -> None:
         except Exception:  # noqa: BLE001
             pass
         time.sleep(every_h * 3600)
+
+
+def auto_prehlad(cfg: dict) -> dict:
+    """Prehľad automatiky pre kartu + stav fronty Buffera a čas posledného doplnenia."""
+    return automat.prehlad() | {"buffer": buffer_status(cfg)}
 
 
 def buffer_auto(every_h: float = 6) -> None:
@@ -1609,12 +1618,12 @@ Ak je TikTok pripojený (Model → Nastavenia), čísla sa stiahnu samy a nemus�
 <details class="card"><summary><b>Rozhodnuté návrhy</b></summary><table><tbody id="aold"></tbody></table></details>
 <details class="card"><summary><b>Staršie audity</b></summary><div id="ahist"></div></details></section>
 <section id="automat"><h2>Automatika na pozadí</h2>
-<p class="mut">Tieto úlohy bežia samé cez Plánovač úloh Windows, aj keď je panel zavretý, bez čierneho okna. Keď bol počítač vypnutý, zameškané sa dobehnú pár minút po prihlásení. Každý beh je v Denníku, chyba sa ukáže tu červeno. Týždenná dávka nič nezverejní sama, čaká na tvoje ÁNO v karte Videá.</p>
+<p class="mut">Tieto úlohy bežia samé na pozadí, aj keď je panel zavretý. Zameškané sa dobehnú po zapnutí stroja. Každý beh je v Denníku, chyba sa ukáže tu červeno. Týždenná dávka nič nezverejní sama, čaká na tvoje ÁNO v karte Videá.</p>
 <div class="card"><div class="row"><b id="austav">Načítavam …</b><span style="flex:1"></span><button class="btn yes" onclick="auto('zapni')">Zapnúť všetko</button><button class="btn no" onclick="auto('vypni')">Vypnúť všetko</button></div><div id="auchyby" class="mut"></div></div>
 <div class="card"><b>Schvaľovanie videí</b><div class="row" style="margin-top:6px"><label><input type="radio" name="rez" value="auto" onchange="rezim('auto')"> Predvolene schválené (von ide všetko, čo do okna nezamietneš)</label></div>
 <div class="row"><label><input type="radio" name="rez" value="ano" onchange="rezim('ano')"> Čakať na moje ÁNO</label></div><div class="mut" id="rezok"></div></div>
 <div class="card" id="vmcard" hidden><div class="row"><b>Virtuálny stroj</b><span style="flex:1"></span><button class="btn no" onclick="vypniVm()">Vypnúť VM</button></div><div class="mut" id="vmsprava">Korektne vypne VM, v ktorej tento panel beží. Kým je vypnutá, nebežia úlohy LaVide. Zapneš ju ikonou LaVide panel na PC.</div></div>
-<div id="aulist"></div></section>
+<div class="card" id="aubuf" hidden></div><div id="aulist"></div></section>
 <section id="bezpecnost"><h2>Bezpečnosť obsahu</h2>
 <p class="mut">Tvrdý filter: text na obrazovke, popis, hashtagy aj nika musia prejsť týmito pravidlami, inak sa nezverejnia. Popis sa nahradí bezpečným, video s nevhodným textom sa stiahne aj z Buffera a vyrobí sa náhrada. Model sa ho nemá ako naučiť obísť, lebo nevhodné texty sa do výberu vôbec nedostanú. Pravidlá sú v súbore bezpecnost.yaml.</p>
 <div class="card"><b>Zakázané témy</b><table><tbody id="bzkat"></tbody></table><div class="mut" id="bznik"></div></div>
@@ -1778,12 +1787,13 @@ async function loadAud(){const j=await audBadge();
  if(a&&j.novy_audit){await post('/api/audit/videne',{datum:a.datum});audBadge()}}
 function auRow(u){const st=u.vysledok==='chyba'?'❌':u.vysledok==='ok'?'✅':'·';
  return `<div class="card${u.vysledok==='chyba'?' ask':''}"><div class="row"><b>${esc(u.nazov)}</b><span class="mut">${esc(u.kedy)}</span><span style="flex:1"></span>
- <button class="btn ${u.zapnuta?'no':'yes'}" onclick="auto('${u.zapnuta?'vypni':'zapni'}','${u.id}')">${u.zapnuta?'Vypnúť':'Zapnúť'}</button><button class="btn" onclick="auto('spusti','${u.id}')">Spustiť teraz</button></div>
- <p class="mut">${esc(u.popis)}</p><p>${u.zapnuta?'Zapnutá'+(u.dalsi?', ďalší beh '+esc(u.dalsi.replace('T',' ')):''):'Vypnutá'} · posledný beh: ${u.posledny?st+' '+esc(u.posledny.replace('T',' ')):'zatiaľ nebežala'}</p>
+ ${u.bez_casovaca?'':`<button class="btn ${u.zapnuta?'no':'yes'}" onclick="auto('${u.zapnuta?'vypni':'zapni'}','${u.id}')">${u.zapnuta?'Vypnúť':'Zapnúť'}</button>`}<button class="btn" onclick="auto('spusti','${u.id}')">Spustiť teraz</button></div>
+ <p class="mut">${esc(u.popis)}</p>${u.chyba_casovaca?`<p style="color:#e74c3c">${esc(u.chyba_casovaca)}</p>`:''}<p>${u.bez_casovaca?'Beží samo: '+esc(u.kedy):u.zapnuta?'Zapnutá'+(u.dalsi?', ďalší beh '+esc(u.dalsi.replace('T',' ')):''):'Vypnutá'} · posledný beh: ${u.posledny?st+' '+esc(u.posledny.replace('T',' ')):'zatiaľ nebežala'}</p>
  ${u.vysledok==='chyba'?`<p style="color:#e74c3c">${esc(u.sprava)}</p>`:''}</div>`}
 async function auBadge(j){j=j||await get('/api/automat');const b=$('nau');b.hidden=!j.chyby;b.textContent=j.chyby;return j}
 async function loadAuto(j){j=await auBadge(j);const z=j.ulohy.filter(u=>u.zapnuta).length;
- $('austav').textContent=!j.windows?'Plánovač úloh je len na Windows.':(z?`Zapnuté ${z} z ${j.ulohy.length} úloh`:'Automatika je vypnutá')+(j.bezi?' · práve beží: '+j.bezi:'');
+ $('austav').textContent=(z?`Zapnuté ${z} z ${j.ulohy.length} úloh`:'Automatika je vypnutá')+(j.linux?' (časovače systemd)':'')+(j.bezi?' · práve beží: '+j.bezi:'');
+ const bf=j.buffer;$('aubuf').hidden=!bf||!j.linux;if(bf)$('aubuf').innerHTML='<b>Fronta Buffera</b> <span class="mut">'+(bf.zapnuty?'zapnutý':'vypnutý')+(bf.kluc?'':' · chýba kľúč')+'</span><p>'+(Object.entries(bf.fronta||{}).map(([k,v])=>esc(k)+': '+v+' / '+bf.limit).join(' · ')||'prázdna')+'</p><p class="mut">Posledné doplnenie: '+esc(bf.posledne||'zatiaľ nebolo')+'</p>';
  document.querySelectorAll('input[name=rez]').forEach(e=>e.checked=e.value===j.rezim);
  $('aulist').innerHTML=j.ulohy.map(auRow).join('')}
 async function loadZm(){const j=await get('/api/zabery-model');const st=j.stahovanie;const pc=x=>x==null?'–':Math.round(x*100)+' %';
@@ -1802,7 +1812,7 @@ async function vypniVm(sila){if(!sila&&!confirm('Vypnúť VM? Kým je vypnutá, 
  if(r.status===409&&j.sprava&&j.sprava.startsWith('Práve beží')&&confirm(j.sprava+' Vypnúť aj tak?'))return vypniVm(true)}
 get('/api/vm').then(j=>{$('vmcard').hidden=!j.vm}).catch(()=>{});
 async function rezim(h){const j=await post('/api/automat',{akcia:'rezim',hodnota:h});$('rezok').textContent=j.ok?'Uložené.':(j.chyba||'');}
-async function auto(akcia,uloha){$('auchyby').textContent=akcia==='spusti'?'':'Nastavujem Plánovač úloh …';
+async function auto(akcia,uloha){$('auchyby').textContent=akcia==='spusti'?'':'Nastavujem automatiku …';
  const j=await post('/api/automat',{akcia:akcia,uloha:uloha||''});
  if(akcia==='spusti'){$('auchyby').textContent=j.sprava||'';poll();return loadAuto()}
  $('auchyby').textContent=j.chyba||(j.chyby&&j.chyby.length?'Nepodarilo sa: '+j.chyby.join(' · '):'Hotovo.');if(j.ulohy)loadAuto(j)}
