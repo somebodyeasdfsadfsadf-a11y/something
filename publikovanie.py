@@ -642,7 +642,7 @@ def cross_pick(vid: str, podiel: float) -> bool:
 
 
 def pick_account(accounts: list[dict], siet: str, meta: dict, load: dict[str, int],
-                 vid: str = "", krizovy: float = 0.0) -> dict | None:
+                 vid: str = "", krizovy: float = 0.0, vyrovnaj: int = 0) -> dict | None:
     """Jedno video ide na sieti len na jeden účet: ten, ktorého nika (a štýl, ak je zadaný) sedí;
     inak účet bez obmedzenia niky. Pri viacerých kandidátoch ten s najmenej videami (rozloženie).
     krizovy = podiel videí niky, ktoré idú na iný účet tej siete (aby sa dal oddeliť efekt niky od efektu účtu)."""
@@ -653,6 +653,10 @@ def pick_account(accounts: list[dict], siet: str, meta: dict, load: dict[str, in
         other = [a for a in acc if a not in home]
         if other:
             return min(other, key=lambda a: (load.get(a["nazov"], 0), a["nazov"]))
+    if home and vyrovnaj:  # domovský účet je predbehnutý o `vyrovnaj` a viac videí: video ide na najmenej vyťažený účet
+        least = min(acc, key=lambda a: (load.get(a["nazov"], 0), a["nazov"]))
+        if min(load.get(a["nazov"], 0) for a in home) - load.get(least["nazov"], 0) >= vyrovnaj:
+            return least
     cand = home or [a for a in acc if not a["niky"]] or (acc if not nika else [])  # bez niky: najmenej vyťažený účet
     return min(cand, key=lambda a: (load.get(a["nazov"], 0), a["nazov"])) if cand else None
 
@@ -716,7 +720,7 @@ def folder_items(folder: Path, tz, now: dt.datetime) -> list[dict]:
 def bf_fill(rq, key: str, folder: Path, platforms: list[str], tz, limit: int = BF_LIMIT,
             now: dt.datetime | None = None, min_lead_min: int = 15, log=print, wait=None,
             accounts: list[dict] | None = None, meta: dict[str, dict] | None = None, dry: bool = False,
-            krizovy: float = 0.0) -> dict:
+            krizovy: float = 0.0, vyrovnaj: int = 0) -> dict:
     """Doplní frontu Buffera zo zložky na zverejnenie: na každý účet najviac `limit` čakajúcich príspevkov.
     Každé video ide na každej sieti najviac na jeden účet (pick_account podľa niky), nahrá sa raz.
     meta = {video_id: {nika, styl}} z logu. Záznam v <zložka>/.buffer.json. Vráti súhrn.
@@ -751,7 +755,7 @@ def bf_fill(rq, key: str, folder: Path, platforms: list[str], tz, limit: int = B
         for siet in nets:
             if siet in done_nets:
                 continue
-            a = pick_account([x for x in live if x["siet"] == siet], siet, meta.get(vid, {}), load, vid, krizovy)
+            a = pick_account([x for x in live if x["siet"] == siet], siet, meta.get(vid, {}), load, vid, krizovy, vyrovnaj)
             if a is None and (it["kluc"], siet) not in skipped:
                 skipped.add((it["kluc"], siet))
                 log(f"  - {it['kluc']}: nika „{meta.get(vid, {}).get('nika', '?')}“ nemá účet na {siet}, nezverejní sa tam")
