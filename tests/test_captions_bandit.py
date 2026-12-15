@@ -41,7 +41,7 @@ class Bandit(unittest.TestCase):
         # štartová množina (strategy/fazy.csv): 2 štýly popisu, 2 sady hashtagov, 3 niky
         self.assertEqual(set(Counter(r["caption_styl"] for r in rows).values()), {6})
         self.assertEqual(set(Counter(r["tag_set"] for r in rows).values()), {6})
-        self.assertTrue({r["niche"] for r in rows} <= {"introvert", "rano_po", "situationship"})
+        self.assertTrue({r["niche"] for r in rows} <= {"introvert", "rano_po", "situationship", "sk_cz_hudba", "muzikanti"})
         self.assertEqual(len({(r["on_screen_text"], r["caption"]) for r in rows}), 12)
         self.assertNotIn("silvester", {r["niche"] for r in rows})  # mimo sezóny
         for r in rows:
