@@ -196,6 +196,12 @@ def run(cfg: dict, rq, log=print) -> dict:
         rows = lavide.read_log(cfg)
         lavide.write_log(cfg, [r for r in rows if r.get("video_id") not in gone or r.get("stav") == "publikovane"])
         rows = lavide.read_log(cfg)
+    try:  # príspevky s chybou v Bufferi („media hit some delays“): zruš a raz skús znova
+        rr = pub.bf_retry_failed(rq, key, folder, tz, log=log)
+        if rr["chyba"]:
+            log(f"  i Buffer: {rr['chyba']} príspevkov s chybou, znova naplánovaných {rr['znova']}, vzdaných {rr['vzdane']}")
+    except Exception as ex:  # noqa: BLE001
+        log(f"  ! kontrola chýb Buffera: {ex}")
     if bc["vyrovnaj"]:  # vypnuté: účty zostávajú samostatné niky
         uvolni_preplnene(folder, tz, rq, key, bc["vyrovnaj"], max(len(bc["ucty"]), 1), log)
     vratene = vrat_na_spravny_ucet(folder, tz, rq, key, bc["ucty"], meta, log)

@@ -795,6 +795,69 @@ def bf_fill(rq, key: str, folder: Path, platforms: list[str], tz, limit: int = B
     return {"odoslane": sent, "vo_fronte": {a["nazov"]: queue.get(a["nazov"], 0) for a in live}, "chyba_kanal": missing}
 
 
+def bf_post_status(rq, key: str, post_id: str) -> str:
+    """Stav príspevku v Bufferi (napr. scheduled, sending, sent, error), malými písmenami; prázdne = neznámy."""
+    q = "query($i: PostId!) { post(input: {id: $i}) { id status } }"
+    return str((bf_gql(rq, key, q, {"i": post_id}).get("post") or {}).get("status") or "").lower()
+
+
+def bf_retry_failed(rq, key: str, folder: Path, tz, now: dt.datetime | None = None, log=print,
+                    spat_h: int = 72, odklad_min: int = 30, wait=None) -> dict:
+    """Príspevky s chybou v Bufferi (napr. „media hit some delays“): zruší ich a raz ich naplánuje znova s novým nahratím
+    videa o `odklad_min` minút. Druhá chyba toho istého príspevku sa už neopakuje (stav zlyhalo, vidno v logu).
+    Kontroluje príspevky s termínom za posledných `spat_h` hodín až po teraz. Chyba API nič nezastaví."""
+    now = now or dt.datetime.now(dt.timezone.utc)
+    rec = bf_record(folder)
+    res = {"chyba": 0, "znova": 0, "vzdane": 0}
+    org = None
+    for k, e in rec.items():
+        for ucet, x in list((e.get("kanaly") or {}).items()):
+            try:
+                due = dt.datetime.fromisoformat(x["due"])
+            except (KeyError, ValueError):
+                continue
+            if not x.get("post_id") or x.get("stav") in ("zlyhalo", "ok") or not (now - dt.timedelta(hours=spat_h) <= due <= now):
+                continue
+            try:
+                st = bf_post_status(rq, key, x["post_id"])
+            except Exception as ex:  # noqa: BLE001
+                log(f"  ! Buffer stav {ucet} {k}: {ex}")
+                return res  # API/schéma nedostupné: nepokračuj po jednom
+            if st == "sent":
+                x["stav"] = "ok"
+                continue
+            if st not in ("error", "failed"):
+                continue
+            res["chyba"] += 1
+            try:
+                bf_delete_post(rq, key, x["post_id"])
+            except Exception as ex:  # noqa: BLE001
+                log(f"  i Buffer: zlyhaný príspevok {ucet} {k} sa nepodarilo zmazať ({ex}), pokračujem")
+            mp4 = folder / k
+            if x.get("pokus", 0) >= 1 or not mp4.exists():
+                x["stav"] = "zlyhalo"
+                res["vzdane"] += 1
+                log(f"  ! Buffer: {ucet} {k} zlyhal aj po novom pokuse" if mp4.exists() else
+                    f"  ! Buffer: {ucet} {k} zlyhal a súbor už nie je, treba nové video")
+                continue
+            try:
+                org = org or bf_org(rq, key)
+                e["asset_id"] = bf_upload(rq, key, org, mp4, wait=wait)
+                due2 = now + dt.timedelta(minutes=odklad_min)
+                pid = bf_create_post(rq, key, bf_post_input(x.get("siet", ""), x["kanal"], e["asset_id"], due2,
+                                                           read_item_texts(mp4.with_suffix(".txt"))))
+            except Exception as ex:  # noqa: BLE001
+                x["pokus"] = x.get("pokus", 0) + 1
+                log(f"  ! Buffer: nový pokus {ucet} {k} zlyhal: {ex}")
+                continue
+            x.update(post_id=pid, due=due2.isoformat(), pokus=x.get("pokus", 0) + 1,
+                     odoslane=now.isoformat(timespec="minutes"))
+            res["znova"] += 1
+            log(f"  ↻ Buffer: {ucet} {k} mal chybu, naplánované znova o {odklad_min} min")
+    bf_save(folder, rec)
+    return res
+
+
 def bf_done_keys(folder: Path) -> set[tuple[str, str]]:
     """{(kľúč videa, platforma)} naplánované v Bufferi, aby ich PLAN.md a panel neponúkali na ručné zverejnenie."""
     return {(k, x.get("siet", u)) for k, e in bf_record(folder).items() for u, x in (e.get("kanaly") or {}).items()}

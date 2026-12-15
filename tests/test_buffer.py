@@ -331,3 +331,47 @@ class BufferMetricsTest(unittest.TestCase):
                 got = {r["metrika"]: r["hodnota"] for r in csv.DictReader(fh)}
             self.assertEqual(got, {"views": "900.0", "shares": "7.0"})
             self.assertEqual(lavide.read_log(cfg)[0]["stav"], "publikovane")
+
+
+class FakeErr(FakeBuffer):
+    """Príspevky z `chybne` majú stav error; deletePost sa zaznamená."""
+
+    def __init__(self, chybne=()):
+        super().__init__()
+        self.chybne, self.deleted = set(chybne), []
+        self.posts = [{}] * 100  # nové id sa nezhodujú s id z prvého behu
+
+    def post(self, url, json=None, data=None, headers=None, timeout=None):
+        if url != pub.BF_UPLOAD:
+            q = json["query"]
+            if "post(input" in q:
+                pid = json["variables"]["i"]
+                return Resp(200, {"data": {"post": {"id": pid, "status": "error" if pid in self.chybne else "sent"}}})
+            if "deletePost" in q:
+                self.deleted.append(json["variables"]["i"]["id"])
+                return Resp(200, {"data": {"deletePost": {"id": json["variables"]["i"]["id"]}}})
+        return super().post(url, json=json, data=data, headers=headers, timeout=timeout)
+
+
+class RetryTest(unittest.TestCase):
+    def test_failed_post_replanned_once(self):
+        now = dt.datetime(2027, 1, 10, 8, 0, tzinfo=TZ)
+        with tempfile.TemporaryDirectory() as t:
+            f = make_folder(Path(t), 2, now + dt.timedelta(hours=4))
+            fb = FakeBuffer()
+            pub.bf_fill(fb, "k", f, ["tiktok"], TZ, now=now, log=lambda *_: None)
+            first = sorted(pub.bf_record(f))[0]
+            bad = pub.bf_record(f)[first]["kanaly"]["tiktok"]["post_id"]
+            later = now + dt.timedelta(hours=10)  # po termíne oboch videí
+            fe = FakeErr(chybne=[bad])
+            r = pub.bf_retry_failed(fe, "k", f, TZ, now=later, log=lambda *_: None)
+            self.assertEqual((r["chyba"], r["znova"]), (1, 1))
+            self.assertEqual(fe.deleted, [bad])
+            x = pub.bf_record(f)[first]["kanaly"]["tiktok"]
+            self.assertEqual(x["pokus"], 1)
+            self.assertNotEqual(x["post_id"], bad)
+            # druhá chyba toho istého príspevku sa už neopakuje
+            fe2 = FakeErr(chybne=[x["post_id"]])
+            r2 = pub.bf_retry_failed(fe2, "k", f, TZ, now=later + dt.timedelta(hours=2), log=lambda *_: None)
+            self.assertEqual((r2["znova"], r2["vzdane"]), (0, 1))
+            self.assertEqual(pub.bf_record(f)[first]["kanaly"]["tiktok"]["stav"], "zlyhalo")
