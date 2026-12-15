@@ -28,8 +28,8 @@ Rozšírenie: fáza 1: čaká sa na 15 zmeraných videí (teraz 0)
 | rano_po | aktivne | 0 | 0 | – |  | – | štart |
 | situationship | aktivne | 0 | 0 | – |  | – | štart |
 | piatok_vecer | caka | 0 | 0 | – |  | – |  |
-| sk_cz_hudba | caka | 0 | 0 | – |  | – |  |
-| muzikanti | caka | 0 | 0 | – |  | – |  |
+| sk_cz_hudba | aktivne | 0 | 0 | – |  | – |  |
+| muzikanti | aktivne | 0 | 0 | – |  | – |  |
 | silvester | caka | 0 | 0 | – |  | – |  |
 | red_flags | caka | 0 | 0 | – |  | – |  |
 | zly_den | caka | 0 | 0 | – |  | – |  |
