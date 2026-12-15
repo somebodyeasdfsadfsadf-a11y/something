@@ -203,3 +203,8 @@ cleanup:
   reserve_gb: 10
   keep_batches: 2
   keep_top: 20
+
+# Katalóg záberov. potvrdit_zdroje: vlastné klipy, ktorých cesta obsahuje tento text, idú do videí až po ÁNO
+# v rýchlom hlasovaní (karta Zábery). Canvas slučky a oficiálny klip: najprv vzorka na 👍/👎, potom aktivácia.
+zabery:
+  potvrdit_zdroje: [canvasdownloader, official-music-video]
