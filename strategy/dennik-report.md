@@ -1,27 +1,29 @@
 # Denník – report
 
-_Automaticky z `dennik.py`, 2026-12-15 08:39. Zdroj: `strategy/dennik.csv`._
+_Automaticky z `dennik.py`, 2026-12-15 09:18. Zdroj: `strategy/dennik.csv`._
 
 ## Zdravie
 
 - ✅ Posledná dávka: 14.12. 13:56.
-- ✅ Metriky naposledy: 14.12..
+- ✅ Metriky naposledy: 15.12..
 - ❌ Neopravená chyba: Pripojenie TikToku (2026-12-14 13:15): Niečo sa nepodarilo. Podrobnosti sú nižšie, pošli ich Claude v projekte. Otváram prehliadač. Prihlás sa účtom tt-noc (ak si prihlásený iným, najprv sa na tiktok
 
 ## Posledných 7 dní
 
-- Záznamy za posledných 7 dní: 23, chyby: 1.
+- Záznamy za posledných 7 dní: 25, chyby: 1.
 - Projekt: 2×, naposledy 2026-12-14 07:42 – Rozhodnutie: týždenný beh nezverejňuje bez schválenia (tyzden.bat aj tlačidlo v paneli len vyrobia dávku; na mobil idú iba videá s ÁNO v karte Videá. Dôvod: zadanie chce ÁNO/N)
 - Nastavenia: 5×, naposledy 2026-12-14 13:43 – Skúšobný beh (i TikTok čísla idú z Buffera (pre zverejnené príspevky, 30 dní) · i TikTok tt-noc priamo: nepripojený (nepovinné) · i Ti)
-- Príprava na mobil: 12×, naposledy 2026-12-15 08:39 – Automatika: Doplnenie Buffera (schválenie: 15 z 17 videí ide na zverejnenie, 1 ešte čaká v okne na veto (20 h od výroby) · 696d8a6..719e205 HEAD -> mai)
+- Príprava na mobil: 13×, naposledy 2026-12-15 09:18 – Buffer (-> Buffer: 0 nových príspevkov naplánovaných. Vo fronte: tt-noc 1, tt-vnutro 9, tt-hudba 0.)
 - Dávky videí: 1×, naposledy 2026-12-14 13:56 – Týždenná dávka (-> dávka R01: 16 videí v C:\Users\matej\Music\Marketing\lavide-video\output\spaky (súbory R01_*.mp4) · -> dávka čaká na )
 - Zábery: 2×, naposledy 2026-12-14 14:21 – Hľadám nové zábery (-> vlastné: 0 nových klipov z 0 videí · náhľadové listy: 24 klipov -> C:\Users\matej\Music\Marketing\lavide-video\footag)
-- Metriky: 1×, naposledy 2026-12-14 14:42 – Automatika: Metriky (-> 0 hodnôt do C:\Users\matej\Music\Marketing\lavide-video\strategy\metriky.csv · -> C:\Users\matej\Music\Marketing\lavi)
+- Metriky: 2×, naposledy 2026-12-15 08:41 – Automatika: Metriky (! účet tt-vnutro: Zatiaľ len podozrenie (1–2 videá). Nič nemeň, model tieto videá neučí. Ak budú ďalšie 3 po sebe s ~0 z)
 
 ## Posledné záznamy
 
 | čas | typ | udalosť | výsledok | detail |
 |---|---|---|---|---|
+| 2026-12-15 09:18 | zverejnenie | Buffer | ok | -> Buffer: 0 nových príspevkov naplánovaných. Vo fronte: tt-noc 1, tt-vnutro 9, tt-hudba 0. |
+| 2026-12-15 08:41 | metriky | Automatika: Metriky | ok | ! účet tt-vnutro: Zatiaľ len podozrenie (1–2 videá). Nič nemeň, model tieto videá neučí. Ak budú ďalšie 3 po sebe s ~0 zhliadnutiami, odporu |
 | 2026-12-15 08:39 | zverejnenie | Automatika: Doplnenie Buffera | ok | schválenie: 15 z 17 videí ide na zverejnenie, 1 ešte čaká v okne na veto (20 h od výroby) · 696d8a6..719e205 HEAD -> main · ✓ Thu 17.12. 20: |
 | 2026-12-14 17:32 | zverejnenie | Buffer | ok | -> Buffer: 0 nových príspevkov naplánovaných. Vo fronte: tt-noc 3, tt-vnutro 10, tt-hudba 2. |
 | 2026-12-14 16:04 | zverejnenie | Buffer | ok | -> Buffer: 0 nových príspevkov naplánovaných. Vo fronte: tt-noc 4, tt-vnutro 10, tt-hudba 2. |
