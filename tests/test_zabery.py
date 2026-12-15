@@ -257,6 +257,38 @@ class TestServer(Temp):
         self.assertEqual((r["hlas"], r["niky"]), (1, "introvert"))
 
 
+class TestRychleHlasovanie(Temp):
+    def test_log_features_skip_export(self):
+        self.add("c1", text="more vlny"); self.add("c2"); self.add("c3")
+        zabery.vote(self.con, "c1", 1, None, ms=900, p=0.62)
+        zabery.vote(self.con, "c2", 0, None, ms=400, p=0.2)
+        zabery.vote(self.con, "c3", None, None, skip=True, ms=100)   # preskočenie nemení klip
+        zabery.vote(self.con, "c2", None)                              # späť
+        zabery.vote(self.con, "c2", 1, None, ms=300)
+        self.assertIsNone(self.con.execute("SELECT hlas FROM klipy WHERE id='c3'").fetchone()["hlas"])
+        out = zabery.export_hlasy(self.con, self.tmp / "e.csv")
+        import csv
+        rows = {r["klip"]: r for r in csv.DictReader(open(out, encoding="utf-8"))}
+        self.assertEqual(set(rows), {"c1", "c2"})
+        self.assertEqual((rows["c1"]["hlas"], rows["c1"]["ms"], rows["c2"]["hlas"]), ("1", "900", "1"))
+        self.assertIn("w=more", json.loads(rows["c1"]["priznaky"]))
+
+    def test_keys_in_page_and_skip_api(self):
+        self.add("c1")
+        page = zabery.page_html().decode()
+        for k in ("'d'", "'a'", "'s'", "'w'", "'q'"):
+            self.assertIn(f"k=={k}", page.replace("===", "=="))
+        srv = zabery.make_server(zabery.DB_PATH, 0)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        base = f"http://127.0.0.1:{srv.server_address[1]}"
+        try:
+            req = urllib.request.Request(base + "/api/hlas", data=json.dumps({"id": "c1", "preskoc": True, "ms": 50}).encode(),
+                                         headers={"Content-Type": "application/json"})
+            self.assertEqual(json.loads(urllib.request.urlopen(req).read())["zostava"], 1)
+        finally:
+            srv.shutdown(); srv.server_close()
+
+
 @unittest.skipUnless(HAVE_FF, "ffmpeg nie je nainštalovaný")
 class TestImport(Temp):
     def test_import_cuts_and_tags(self):
