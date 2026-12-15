@@ -32,11 +32,45 @@ def buffer_cfg(cfg: dict) -> dict:
             "platforms": [pl for pl in (b.get("platforms") or list(pub.PLATFORMS)) if pl in pub.PLATFORMS],
             "limit": int(b.get("limit_na_kanal", pub.BF_LIMIT)),
             "ucty": list(b.get("ucty") or []),
-            "krizovy": float(b.get("krizovy_podiel") or 0.0)}
+            "krizovy": float(b.get("krizovy_podiel") or 0.0),
+            "vyrovnaj": int(b.get("vyrovnaj_rozdiel", 2))}
 
 
 def api_key() -> str:
     return os.environ.get("BUFFER_API_KEY") or read_env(ENV).get("BUFFER_API_KEY", "")
+
+
+def uvolni_preplnene(folder: Path, tz, rq, key: str, rozdiel: int, n_ucty: int = 3, log=print) -> int:
+    """Účet, ktorý má vo fronte o `rozdiel`+ viac príspevkov ako najprázdnejší, dostane ich najneskoršie zo fronty späť
+    (zmaže ich v Bufferi); bf_fill ich hneď naplánuje na najmenej vyťažené účty v tých istých časoch."""
+    now = dt.datetime.now(tz)
+    rec = pub.bf_record(folder)
+    items = pub.folder_items(folder, tz, now)
+    by_acc: dict[str, list[tuple[dt.datetime, dict, str]]] = {}
+    for it in items:
+        for ucet, x in ((rec.get(it["kluc"]) or {}).get("kanaly") or {}).items():
+            if x.get("post_id"):
+                by_acc.setdefault(ucet, []).append((it["cas"], x, it["kluc"]))
+    total = sum(len(v) for v in by_acc.values())
+    fair = -(-total // max(n_ucty, 1))  # férový podiel zhora
+    freed = 0
+    for ucet in list(by_acc):
+        lst = sorted(by_acc[ucet], key=lambda r: r[0])
+        if len(lst) < fair + rozdiel:
+            continue
+        while len(lst) > fair:
+            _, x, kluc = lst.pop()  # najneskoršie
+            try:
+                pub.bf_delete_post(rq, key, x["post_id"])
+            except Exception as ex:  # noqa: BLE001
+                log(f"  ! vyrovnanie {kluc}: {ex}")
+                break
+            rec[kluc]["kanaly"].pop(ucet, None)
+            freed += 1
+    if freed:
+        pub.bf_save(folder, rec)
+        log(f"  i vyrovnanie front: {freed} príspevkov uvoľnených z preplnených účtov")
+    return freed
 
 
 def fix_unsafe_captions(folder: Path, tz, rq, key: str, log=print) -> int:
@@ -138,12 +172,14 @@ def run(cfg: dict, rq, log=print) -> dict:
         rows = lavide.read_log(cfg)
         lavide.write_log(cfg, [r for r in rows if r.get("video_id") not in gone or r.get("stav") == "publikovane"])
         rows = lavide.read_log(cfg)
+    if bc["vyrovnaj"]:
+        uvolni_preplnene(folder, tz, rq, key, bc["vyrovnaj"], max(len(bc["ucty"]), 1), log)
     ucty, stop = paused_accounts(bc["ucty"], log)
     if bc["ucty"] and not ucty:
         log("  ! všetky účty majú pozastavené postovanie (potlačený dosah), nič nové sa nenaplánuje")
         return {"odoslane": {}, "vo_fronte": {}, "chyba_kanal": [], "pozastavene": stop}
     res = pub.bf_fill(rq, key, folder, bc["platforms"], tz, bc["limit"], log=log, accounts=ucty, meta=meta,
-                      krizovy=bc["krizovy"])
+                      krizovy=bc["krizovy"], vyrovnaj=bc["vyrovnaj"])
     res["pozastavene"] = stop
     skip = pub.bf_done_keys(folder)
     pub.write_plan(folder / "PLAN.md", rows, skip=skip)

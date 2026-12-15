@@ -139,3 +139,30 @@ class VetoTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BalanceTest(unittest.TestCase):
+    ACC = [{"nazov": "noc", "siet": "tiktok", "niky": ["piatok_vecer"], "styly": []},
+           {"nazov": "vnutro", "siet": "tiktok", "niky": ["introvert"], "styly": []},
+           {"nazov": "hudba", "siet": "tiktok", "niky": ["muzikanti"], "styly": []}]
+
+    def test_overloaded_home_account_overflows_to_least_loaded(self):
+        meta = {"nika": "introvert"}
+        self.assertEqual(pub.pick_account(self.ACC, "tiktok", meta, {"vnutro": 5, "noc": 3, "hudba": 2}, "v", 0.0, 2)["nazov"], "hudba")
+        self.assertEqual(pub.pick_account(self.ACC, "tiktok", meta, {"vnutro": 3, "noc": 3, "hudba": 2}, "v", 0.0, 2)["nazov"], "vnutro")
+        self.assertEqual(pub.pick_account(self.ACC, "tiktok", meta, {"vnutro": 9, "hudba": 0}, "v", 0.0, 0)["nazov"], "vnutro")
+
+    def test_free_overloaded_account(self):
+        d = Path(tempfile.mkdtemp())
+        when = dt.datetime.now(TZ).replace(second=0, microsecond=0) + dt.timedelta(days=1)
+        rec, day = {}, d / f"{when:%Y-%m-%d}"
+        day.mkdir()
+        for i in range(6):
+            t = when + dt.timedelta(minutes=i)
+            (day / f"{t:%H%M}_v{i}.mp4").write_bytes(b"x")
+            rec[f"{t:%Y-%m-%d}/{t:%H%M}_v{i}.mp4"] = {"kanaly": {"vnutro": {"siet": "tiktok", "post_id": f"p{i}", "due": t.isoformat()}}}
+        pub.bf_save(d, rec)
+        rq = FakeRq()
+        n = buffer_fronta.uvolni_preplnene(d, TZ, rq, "k", 2, 3, log=lambda *_: None)
+        self.assertEqual(n, 4)  # férový podiel 2, ostanú 2
+        self.assertEqual(sorted(rq.deleted), ["p2", "p3", "p4", "p5"])

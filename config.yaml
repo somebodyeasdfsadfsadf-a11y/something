@@ -132,6 +132,7 @@ publish:
     # Podiel videí niky, ktoré idú na iný TikTok účet než jej domovský (0 = vypnuté). Bez neho sa efekt niky
     # nedá oddeliť od efektu účtu (followeri, vek, potlačený dosah). Zapína sa v paneli, karta Audit.
     krizovy_podiel: 0.0
+    vyrovnaj_rozdiel: 2   # účet s o 2+ viac videami vo fronte ako najprázdnejší prepustí video na menej vyťažený účet
     # Účty (rozhodnutie 2026-12-14: zatiaľ 3 TikTok účty, Instagram a Shorts neskôr). Každé video ide na sieti
     # len na JEDEN účet, podľa niky; nika, ktorá nie je pri žiadnom účte, sa na tej sieti nezverejní.
     # kanal = meno účtu v Bufferi (napr. lavide.noc) alebo ID z `python tools/buffer_fronta.py --kanaly`;
