@@ -1,6 +1,6 @@
 # Denník – report
 
-_Automaticky z `dennik.py`, 2026-12-15 09:24. Zdroj: `strategy/dennik.csv`._
+_Automaticky z `dennik.py`, 2026-12-15 09:48. Zdroj: `strategy/dennik.csv`._
 
 ## Zdravie
 
@@ -10,10 +10,10 @@ _Automaticky z `dennik.py`, 2026-12-15 09:24. Zdroj: `strategy/dennik.csv`._
 
 ## Posledných 7 dní
 
-- Záznamy za posledných 7 dní: 26, chyby: 1.
-- Projekt: 2×, naposledy 2026-12-14 07:42 – Rozhodnutie: týždenný beh nezverejňuje bez schválenia (tyzden.bat aj tlačidlo v paneli len vyrobia dávku; na mobil idú iba videá s ÁNO v karte Videá. Dôvod: zadanie chce ÁNO/N)
+- Záznamy za posledných 7 dní: 29, chyby: 1.
+- Projekt: 4×, naposledy 2026-12-15 09:48 – Audit: použité (Prijať cieľ na 6 mesiacov (do 14. 6. 2027))
 - Nastavenia: 5×, naposledy 2026-12-14 13:43 – Skúšobný beh (i TikTok čísla idú z Buffera (pre zverejnené príspevky, 30 dní) · i TikTok tt-noc priamo: nepripojený (nepovinné) · i Ti)
-- Príprava na mobil: 14×, naposledy 2026-12-15 09:24 – Automatika: Doplnenie Buffera (✓ Wed 16.12. 20:15 2026-12-16/2015_spaky-SP-L1-8cfa5d.mp4 -> tt-hudba · ✓ Thu 17.12. 08:45 2026-12-17/0845_spaky-SP-L3-f)
+- Príprava na mobil: 15×, naposledy 2026-12-15 09:39 – Automatika: Doplnenie Buffera (✓ Wed 16.12. 20:15 2026-12-16/2015_spaky-SP-L1-8cfa5d.mp4 -> tt-vnutro · ✓ Thu 17.12. 08:45 2026-12-17/0845_spaky-SP-L3-)
 - Dávky videí: 1×, naposledy 2026-12-14 13:56 – Týždenná dávka (-> dávka R01: 16 videí v C:\Users\matej\Music\Marketing\lavide-video\output\spaky (súbory R01_*.mp4) · -> dávka čaká na )
 - Zábery: 2×, naposledy 2026-12-14 14:21 – Hľadám nové zábery (-> vlastné: 0 nových klipov z 0 videí · náhľadové listy: 24 klipov -> C:\Users\matej\Music\Marketing\lavide-video\footag)
 - Metriky: 2×, naposledy 2026-12-15 08:41 – Automatika: Metriky (! účet tt-vnutro: Zatiaľ len podozrenie (1–2 videá). Nič nemeň, model tieto videá neučí. Ak budú ďalšie 3 po sebe s ~0 z)
@@ -22,6 +22,9 @@ _Automaticky z `dennik.py`, 2026-12-15 09:24. Zdroj: `strategy/dennik.csv`._
 
 | čas | typ | udalosť | výsledok | detail |
 |---|---|---|---|---|
+| 2026-12-15 09:48 | projekt | Audit: použité | info | Prijať cieľ na 6 mesiacov (do 14. 6. 2027) |
+| 2026-12-15 09:48 | projekt | Audit: použité | info | 20 % videí každej niky dať na iný TikTok účet |
+| 2026-12-15 09:39 | zverejnenie | Automatika: Doplnenie Buffera | ok | ✓ Wed 16.12. 20:15 2026-12-16/2015_spaky-SP-L1-8cfa5d.mp4 -> tt-vnutro · ✓ Thu 17.12. 08:45 2026-12-17/0845_spaky-SP-L3-f20e5d.mp4 -> tt-vnu |
 | 2026-12-15 09:24 | zverejnenie | Automatika: Doplnenie Buffera | ok | ✓ Wed 16.12. 20:15 2026-12-16/2015_spaky-SP-L1-8cfa5d.mp4 -> tt-hudba · ✓ Thu 17.12. 08:45 2026-12-17/0845_spaky-SP-L3-f20e5d.mp4 -> tt-hudb |
 | 2026-12-15 09:18 | zverejnenie | Buffer | ok | -> Buffer: 0 nových príspevkov naplánovaných. Vo fronte: tt-noc 1, tt-vnutro 9, tt-hudba 0. |
 | 2026-12-15 08:41 | metriky | Automatika: Metriky | ok | ! účet tt-vnutro: Zatiaľ len podozrenie (1–2 videá). Nič nemeň, model tieto videá neučí. Ak budú ďalšie 3 po sebe s ~0 zhliadnutiami, odporu |
