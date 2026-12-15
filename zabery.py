@@ -2,7 +2,7 @@
 """Katalóg záberov LaVide: internet + vlastné videá -> hlasovanie ÁNO/NIE -> výber záberu pri generovaní.
 
   python zabery.py                 # všetko naraz: import vlastných, sťahovanie kandidátov, otvorí hlasovanie v prehliadači
-  python zabery.py hlasuj          # len hlasovanie (http://127.0.0.1:8765), klávesy: → / A = áno, ← / N = nie, U = späť
+  python zabery.py hlasuj          # len hlasovanie (http://127.0.0.1:8765), jednou rukou vľavo: D = áno, A = nie, S = preskočiť, W = späť, Q = znova (šípky tiež)
   python zabery.py import          # nareže videá z footage/vlastne/ na krátke klipy a otaguje ich
   python zabery.py archive         # hlavný zdroj: Internet Archive (verejná doména), viď iarchiv.py
   python zabery.py stiahni -n 40   # ZÁLOHA: kandidáti z Pixabay / Pexels cez oficiálne API (priprav ich volá len keď Archive nestačí)
@@ -269,6 +269,8 @@ CREATE TABLE IF NOT EXISTS stahovania(cas TEXT, id TEXT, hladanie TEXT, poskytov
 LOG_COLS = {"zdroj": "TEXT", "hladanie": "TEXT", "tagy": "TEXT", "nalady": "TEXT", "niky": "TEXT", "dlzka_s": "REAL",
             "pohyb": "REAL", "jas": "REAL"}
 # doplnkové stĺpce (pridajú sa aj do starej databázy): hodnotenie zo snímok (kontaktné listy) a z externého modelu (tools/clip_tagger.py)
+# čo si hlasovanie pamätá navyše: čas rozhodnutia (ms), odhad modelu v tej chvíli a príznaky klipu (JSON) – podklad na budúci klasifikátor
+LOG_EXTRA = {"ms": "INTEGER", "p_model": "REAL", "priznaky": "TEXT"}
 EXTRA_COLS = {"vizual_skore": "REAL", "vizual_niky": "TEXT DEFAULT ''", "vizual_pozn": "TEXT DEFAULT ''",
               "ext_stock": "REAL", "ext_niky": "TEXT DEFAULT ''", "ext_json": "TEXT DEFAULT ''"}
 TECH = ["subor", "zdroj", "poskytovatel", "url", "autor", "licencia", "licencia_url", "kredit", "rodic", "od_s", "dlzka_s",
@@ -287,7 +289,7 @@ def connect(path: Path | None = None) -> sqlite3.Connection:
         if col not in have:
             con.execute(f"ALTER TABLE klipy ADD COLUMN {col} {typ}")
     have = {r[1] for r in con.execute("PRAGMA table_info(hlasy_log)")}
-    for col, typ in LOG_COLS.items():
+    for col, typ in {**LOG_COLS, **LOG_EXTRA}.items():
         if col not in have:
             con.execute(f"ALTER TABLE hlasy_log ADD COLUMN {col} {typ}")
     return con
@@ -1187,15 +1189,40 @@ def queue(con: sqlite3.Connection, limit: int = 30) -> list[dict]:
     return out
 
 
-def vote(con: sqlite3.Connection, cid: str, h: int | None, niky: list[str] | None = None) -> None:
+def vote(con: sqlite3.Connection, cid: str, h: int | None, niky: list[str] | None = None, ms: int | None = None,
+         p: float | None = None, skip: bool = False) -> None:
+    """Uloží hlas (1 = áno, 0 = nie, None = späť). skip = len záznam v logu (klip ostáva neodhlasovaný, hlas -2)."""
     now = dt.datetime.now().isoformat(timespec="seconds")
-    con.execute("UPDATE klipy SET hlas=?, hlas_cas=? WHERE id=?", (h, now if h is not None else None, cid))
-    if niky is not None:
-        con.execute("UPDATE klipy SET niky=?, rucne=1 WHERE id=?", (",".join(niky), cid))
-    r = con.execute(f"SELECT {', '.join(LOG_COLS)} FROM klipy WHERE id=?", (cid,)).fetchone()
-    con.execute(f"INSERT INTO hlasy_log(klip, hlas, cas, {', '.join(LOG_COLS)}) VALUES(?,?,?{',?' * len(LOG_COLS)})",
-                (cid, -1 if h is None else h, now, *([r[c] for c in LOG_COLS] if r else [None] * len(LOG_COLS))))
+    if not skip:
+        con.execute("UPDATE klipy SET hlas=?, hlas_cas=? WHERE id=?", (h, now if h is not None else None, cid))
+        if niky is not None:
+            con.execute("UPDATE klipy SET niky=?, rucne=1 WHERE id=?", (",".join(niky), cid))
+    r = con.execute("SELECT * FROM klipy WHERE id=?", (cid,)).fetchone()
+    pr = json.dumps({k: round(v, 4) for k, v in features(r).items()}, ensure_ascii=False) if r else None
+    cols = list(LOG_COLS)
+    con.execute(f"INSERT INTO hlasy_log(klip, hlas, cas, ms, p_model, priznaky, {', '.join(cols)}) VALUES(?,?,?,?,?,?{',?' * len(cols)})",
+                (cid, -2 if skip else (-1 if h is None else h), now, ms, p, pr, *([r[c] for c in cols] if r else [None] * len(cols))))
     con.commit()
+
+
+def export_hlasy(con: sqlite3.Connection, out: Path | None = None) -> Path:
+    """Posledný platný hlas každého klipu + príznaky v čase hlasu -> CSV (stĺpce: klip, hlas, cas, ms, p_model, priznaky ako JSON).
+    Z tohto súboru sa dá neskôr natrénovať jednoduchý klasifikátor dobrých záberov (zatiaľ len príprava)."""
+    import csv
+    out = out or (KAT / "hlasy_export.csv")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    last: dict[str, sqlite3.Row] = {}
+    for r in con.execute("SELECT rowid, * FROM hlasy_log ORDER BY rowid"):
+        if r["hlas"] in (0, 1):
+            last[r["klip"]] = r
+        elif r["hlas"] == -1:   # späť zruší predošlý hlas
+            last.pop(r["klip"], None)
+    with open(out, "w", newline="", encoding="utf-8") as fh:
+        w = csv.writer(fh)
+        w.writerow(["klip", "hlas", "cas", "ms", "p_model", "priznaky"])
+        for r in last.values():
+            w.writerow([r["klip"], r["hlas"], r["cas"], r["ms"], r["p_model"], r["priznaky"] or ""])
+    return out
 
 
 def model_stats(con: sqlite3.Connection) -> dict:
@@ -1234,9 +1261,12 @@ body{margin:0;background:#111;color:#eee;font:15px system-ui,sans-serif;display:
 video{width:100%;height:100%;object-fit:cover}#info{max-width:560px;text-align:center;padding:8px;font-size:13px;opacity:.75}
 #btns{display:flex;gap:14px;margin:8px}button{font-size:20px;padding:14px 30px;border:0;border-radius:10px;cursor:pointer}
 #no{background:#c0392b;color:#fff}#yes{background:#27ae60;color:#fff}#undo{background:#444;color:#ddd;font-size:15px}
+#keys{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;max-width:680px;padding:0 8px 6px;font-size:13px}.k{background:#222;border-radius:6px;padding:4px 9px}.k b{color:#fff;background:#444;border-radius:4px;padding:1px 6px}.k.y b{background:#27ae60}.k.n b{background:#c0392b}
+#wrap.fy{box-shadow:0 0 0 6px #27ae60}#wrap.fn{box-shadow:0 0 0 6px #c0392b}#wrap.fs{box-shadow:0 0 0 6px #888}
 #chips{display:flex;flex-wrap:wrap;gap:6px;justify-content:center;max-width:620px}.chip{padding:5px 10px;border-radius:14px;background:#333;cursor:pointer;font-size:13px}
 .chip.on{background:#2980b9}#done{display:none;padding:40px;text-align:center}</style>
-<div id="top">ÁNO <b>→</b> / A · NIE <b>←</b> / N · späť U · niky: klikni (alebo 1–9) pred hlasom · <span id="cnt"></span></div>
+<div id="top"><span id="cnt"></span> · <span id="rate"></span></div>
+<div id="keys"><span class="k y"><b>D</b> ÁNO</span><span class="k n"><b>A</b> NIE</span><span class="k"><b>S</b> preskočiť</span><span class="k"><b>W</b> späť</span><span class="k"><b>Q</b> znova</span><span class="k"><b>E</b>/medzerník pauza</span><span class="k"><b>1–9</b> niky</span><span class="k">(šípky: → áno, ← nie)</span></div>
 <div id="wrap"><video id="v" autoplay muted loop playsinline></video></div>
 <div id="info"></div><div id="chips"></div>
 <div id="btns"><button id="no">✗ NIE</button><button id="undo">↶</button><button id="yes">✓ ÁNO</button></div>
@@ -1244,28 +1274,35 @@ video{width:100%;height:100%;object-fit:cover}#info{max-width:560px;text-align:c
 <button id="najdi" style="font-size:18px;padding:14px 26px;border:0;border-radius:10px;cursor:pointer;background:#2980b9;color:#fff">Nájsť nové zábery</button>
 <p class="sub" style="color:#999">Stiahne nových kandidátov (Pixabay, Wikimedia Commons) a nareže tvoje videá. Trvá pár minút, potom sa tu objavia samé.</p></div>
 <script>
-const NIKY=__NIKY__;let q=[],cur=null,hist=[],sel=new Set();
+const NIKY=__NIKY__;let q=[],cur=null,hist=[],sel=new Set(),t0=0,done=0,start=Date.now();
 const $=id=>document.getElementById(id);
 NIKY.forEach((n,i)=>{const c=document.createElement('span');c.className='chip';c.textContent=(i<9?(i+1)+' ':'')+n;c.onclick=()=>tog(n,c);c.dataset.n=n;$('chips').appendChild(c)});
 function tog(n,c){sel.has(n)?sel.delete(n):sel.add(n);c.classList.toggle('on')}
 async function load(){const r=await fetch('/api/front');const j=await r.json();q=j.front;stav=j.stav;$('cnt').textContent=`${j.stav.ano} áno · ${j.stav.nie} nie · ${j.stav.zostava} čaká`;next()}
 let stav={ano:0,nie:0};
 $('najdi').onclick=()=>{if(parent!==window&&parent.run){parent.run('zabery');$('dmsg').textContent='Hľadám nové zábery … (priebeh vpravo dole)'}else alert('Spusti zabery.bat alebo tlačidlo v ovládacom paneli.')};
-function next(){cur=q.shift();if(!cur){$('wrap').style.display='none';$('btns').style.display='none';$('done').style.display='block';
+function flash(c){const w=$('wrap');w.className=c;setTimeout(()=>w.className='',160)}
+function rate(){const m=(Date.now()-start)/60000;$('rate').textContent=done?`${done} hlasov · ${(done/Math.max(m,.2)).toFixed(0)}/min`:''}
+function next(){cur=q.shift();t0=Date.now();if(!cur){$('wrap').style.display='none';$('btns').style.display='none';$('done').style.display='block';
  $('dmsg').textContent=(stav.ano+stav.nie)?`Všetko odhlasované (${stav.ano} áno, ${stav.nie} nie). Ďalšie nájdeš tlačidlom nižšie.`:'Zatiaľ nič na hlasovanie.';return}
  $('wrap').style.display='';$('btns').style.display='';$('done').style.display='none';
  $('v').src='/video/'+encodeURIComponent(cur.id);sel=new Set((cur.niky||'').split(',').filter(Boolean));
  document.querySelectorAll('.chip').forEach(c=>c.classList.toggle('on',sel.has(c.dataset.n)));
  $('info').textContent=`${cur.id} · ${cur.zdroj}/${cur.poskytovatel||''} · hľadanie: ${cur.hladanie||'-'} · model P(áno) ${Math.round(cur.p*100)} % · stock ${cur.stock} · ${cur.licencia||''} ${cur.autor||''}`}
-async function send(h){if(!cur)return;const c=cur;hist.push(c);
- const r=await fetch('/api/hlas',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:c.id,hlas:h,niky:[...sel]})});
+async function send(h,skip){if(!cur)return;const c=cur;const ms=Date.now()-t0;
+ flash(skip?'fs':h?'fy':'fn');
+ if(skip){q.push(c);const b={id:c.id,preskoc:true,ms,p:c.p};cur=null;fetch('/api/hlas',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});next();return}
+ hist.push(c);done++;rate();
+ const r=await fetch('/api/hlas',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:c.id,hlas:h,niky:[...sel],ms,p:c.p})});
  const j=await r.json();$('cnt').textContent=`${j.ano} áno · ${j.nie} nie · ${j.zostava} čaká`;if(q.length<5){const r2=await fetch('/api/front');q=q.concat((await r2.json()).front.filter(x=>x.id!==cur?.id&&!q.some(y=>y.id===x.id)))}next()}
-async function undo(){const c=hist.pop();if(!c)return;await fetch('/api/hlas',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:c.id,hlas:null})});
+async function undo(){const c=hist.pop();if(!c)return;done=Math.max(0,done-1);rate();await fetch('/api/hlas',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:c.id,hlas:null})});
  if(cur)q.unshift(cur);cur=null;q.unshift(c);$('wrap').style.display='';$('btns').style.display='';$('done').style.display='none';next()}
 $('yes').onclick=()=>send(1);$('no').onclick=()=>send(0);$('undo').onclick=undo;
-document.onkeydown=e=>{if(e.key==='ArrowRight'||e.key==='a')send(1);else if(e.key==='ArrowLeft'||e.key==='n')send(0);else if(e.key==='u')undo();
- else if(e.key===' '){const v=$('v');v.paused?v.play():v.pause();e.preventDefault()}
- else if(/^[1-9]$/.test(e.key)){const c=document.querySelectorAll('.chip')[+e.key-1];if(c)tog(c.dataset.n,c)}};
+document.onkeydown=e=>{if(e.ctrlKey||e.metaKey||e.altKey)return;const k=e.key.toLowerCase();
+ if(k==='d'||k==='arrowright')send(1);else if(k==='a'||k==='arrowleft')send(0);else if(k==='s')send(null,true);
+ else if(k==='w'||k==='u')undo();else if(k==='q'){const v=$('v');v.currentTime=0;v.play()}
+ else if(k==='e'||k===' '){const v=$('v');v.paused?v.play():v.pause();e.preventDefault()}
+ else if(/^[1-9]$/.test(k)){const c=document.querySelectorAll('.chip')[+k-1];if(c)tog(c.dataset.n,c)}};
 load();
 </script></html>"""
 
@@ -1332,13 +1369,19 @@ def handle_post(h, path: str, body: dict, db: Path | None = None) -> bool:
     if path != "/api/hlas":
         return False
     hl = body.get("hlas")
-    if hl not in (0, 1, None) or not body.get("id"):
+    skip = bool(body.get("preskoc"))
+    if (hl not in (0, 1, None) and not skip) or not body.get("id"):
         send_json(h, {"chyba": "zlý hlas"}, 400)
         return True
     niky = [n for n in body.get("niky") or [] if n in NICHE_RULES] if "niky" in body and hl is not None else None
     con = connect(db or DB_PATH)
     try:
-        vote(con, body["id"], hl, niky)
+        def num(k, t):
+            try:
+                return t(body[k]) if body.get(k) is not None else None
+            except (TypeError, ValueError):
+                return None
+        vote(con, body["id"], hl, None if skip else niky, num("ms", int), num("p", float), skip)
         send_json(h, counts(con))
     finally:
         con.close()
@@ -1525,6 +1568,7 @@ def main() -> None:
     sub.add_parser("priprav", help="kroky 1–3 bez otvorenia hlasovania (volá ovládací panel gui.py)")
     sn = sub.add_parser("snimky", help="kontaktné listy na vizuálne hodnotenie"); sn.add_argument("--vsetky", action="store_true")
     ho = sub.add_parser("hodnotenie", help="načíta CSV s hodnotením zo snímok"); ho.add_argument("subor")
+    sub.add_parser("export-hlasy", help="hlasy + príznaky do CSV (podklad na klasifikátor)")
     h = sub.add_parser("hlasuj"); h.add_argument("--port", type=int, default=8765)
     v = sub.add_parser("vyber"); v.add_argument("nika", nargs="?", default=""); v.add_argument("-n", type=int, default=6)
     a = ap.parse_args()
@@ -1544,6 +1588,8 @@ def main() -> None:
         cmd_snimky(con, only_new=not a.vsetky)
     elif a.cmd == "hodnotenie":
         cmd_hodnotenie(con, Path(a.subor))
+    elif a.cmd == "export-hlasy":
+        print(f"  uložené: {export_hlasy(con)}")
     elif a.cmd == "hlasuj":
         cmd_hlasuj(a.port)
     elif a.cmd == "vyber":
