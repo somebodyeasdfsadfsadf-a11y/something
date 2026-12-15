@@ -97,7 +97,7 @@ captions:
 hashtags: "#slovenskahudba #akustickypop #lavide"
 
 band:
-  mesto: Bratislava   # doplní [mesto] v popisoch
+  mesto: Bratislava   # NEPOUŽÍVA SA: účty sú fan pages, texty netvrdia nič o kapele (pravidlo 2026-12-15)
 
 # Niky, ktoré sa smú zverejniť len v určitom období (mesiac-deň)
 seasonal:
@@ -148,7 +148,7 @@ publish:
         siet: tiktok
         kanal: ""
         niky: [introvert, rano_po, zly_den, skuskove]
-      - nazov: tt-hudba          # kapela, SK/CZ hudba, hudobníci
+      - nazov: tt-hudba          # fan page: SK/CZ hudba, hudobníci (pohľad poslucháča, nič o kapele)
         siet: tiktok
         kanal: ""
         niky: [sk_cz_hudba, muzikanti]

@@ -1,5 +1,8 @@
 # Niky a cielenie – LaVide (v1, 2026-12-13)
 
+## Pravidlo fan pages (2026-12-15)
+Účty sú fan pages s rôznymi témami, nie profil kapely. Texty sú vždy z pohľadu poslucháča (pocit, situácia, otázka divákovi) a nikdy netvrdia nič o kapele, jej tvorbe, členoch ani zákulisí, lebo o nich systém nič nevie. Pieseň sa spomína len ako hudba, ktorú počuť. Vynucuje `bezpecnost.yaml` (kategória vymyslene_tvrdenia).
+
 ## Princíp
 TikTok dnes cieli hlavne podľa toho, čo je **v obsahu**: text na obrazovke, slová v popise (TikTok SEO), zvuk a správanie divákov (dopozeranie, zdieľania, uloženia). Hashtagy sú len pomocný signál: 3–4 na video (1 široký SK/CZ hudobný, 1–2 nika, #lavide). Kľúčové slovo niky preto **musí byť v on_screen_text aj v caption**, nie len v hashtagu.
 
@@ -14,7 +17,7 @@ Introvert, ktorý sa na jeden piatok nechá viesť. Noc vonku s cudzím človeko
 | piatok_vecer | študenti, intrák, mesto | „piatok“, „len na jedno“ | nočná ulica, električka, neóny |
 | situationship | vzťahy na jednu noc | „už sa neuvidíte“ | dvaja zozadu, odchod, taxík |
 | silvester | sezónne 28. 12. až 3. 1. | „1. januára“, „posledná noc roka“ | ohňostroj, ráno po |
-| sk_cz_hudba | hľadači SK/CZ hudby | „slovenská kapela“ | nástroje, skúšobňa |
+| sk_cz_hudba | hľadači SK/CZ hudby | „slovenská hudba“ | stock nástroje |
 | muzikanti | hudobníci | nástroje, „bez autotune“ | ruky na bicích/klavíri |
 
 Špaky: 7 nik. Silvester len medzi 28. 12. a 3. 1., inak jeho sloty prevezme rano_po. Kontrola: Inhalujem 4 varianty (red_flags, situationship) a Stavy 4 varianty. Makety vypadli, lebo k nim nie je text. Všetky úryvky sú vyplnené, žiadny {LYRIC}. Mesto: Bratislava.

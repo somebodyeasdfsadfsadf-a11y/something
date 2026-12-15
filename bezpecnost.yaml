@@ -72,6 +72,7 @@ kategorie:
 # Niky a zameranie účtov: názov niky aj jej opis musia prejsť tými istými pravidlami, a tieto niky sú navyše zakázané.
 zakazane_niky: [politika, nabozenstvo, konspiracie, alkohol, party_drogy, sex, drama, hejt, kauzy]
 
+# Účty sú fan pages: o kapele systém nič nevie, preto sa o nej netvrdí nič.
 # MUSÍ ZOSTAŤ PRÁZDNE (rozhodnutie 2026-12-15): žiadne texty z pohľadu kapely sa nezverejňujú, ani pravdivé.
 pravdive_fakty: []
 
