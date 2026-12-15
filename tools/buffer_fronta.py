@@ -33,11 +33,35 @@ def buffer_cfg(cfg: dict) -> dict:
             "limit": int(b.get("limit_na_kanal", pub.BF_LIMIT)),
             "ucty": list(b.get("ucty") or []),
             "krizovy": float(b.get("krizovy_podiel") or 0.0),
-            "vyrovnaj": int(b.get("vyrovnaj_rozdiel", 2))}
+            "vyrovnaj": int(b.get("vyrovnaj_rozdiel", 0))}
 
 
 def api_key() -> str:
     return os.environ.get("BUFFER_API_KEY") or read_env(ENV).get("BUFFER_API_KEY", "")
+
+
+def vrat_na_spravny_ucet(folder: Path, tz, rq, key: str, ucty: list[dict], meta: dict, log=print) -> int:
+    """Naplánované video na účte, do ktorého niky nepatrí, sa zmaže v Bufferi (video ostáva v zložke a bf_fill ho
+    naplánuje na správny účet; ak žiadny účet jeho niky nemá, nezverejní sa)."""
+    niky = {str(u.get("nazov")): set(u.get("niky") or []) for u in ucty}
+    rec = pub.bf_record(folder)
+    n = 0
+    for it in pub.folder_items(folder, tz, dt.datetime.now(tz)):
+        vid = it["mp4"].stem.split("_", 1)[-1]
+        nika = (meta.get(vid) or {}).get("nika", "")
+        e = rec.get(it["kluc"]) or {}
+        for ucet, x in list((e.get("kanaly") or {}).items()):
+            if ucet in niky and niky[ucet] and nika not in niky[ucet] and x.get("post_id"):
+                try:
+                    pub.bf_delete_post(rq, key, x["post_id"])
+                except Exception as ex:  # noqa: BLE001
+                    log(f"  ! {it['kluc']}: {ex}")
+                    continue
+                e["kanaly"].pop(ucet, None)
+                n += 1
+    if n:
+        pub.bf_save(folder, rec)
+    return n
 
 
 def uvolni_preplnene(folder: Path, tz, rq, key: str, rozdiel: int, n_ucty: int = 3, log=print) -> int:
@@ -172,8 +196,11 @@ def run(cfg: dict, rq, log=print) -> dict:
         rows = lavide.read_log(cfg)
         lavide.write_log(cfg, [r for r in rows if r.get("video_id") not in gone or r.get("stav") == "publikovane"])
         rows = lavide.read_log(cfg)
-    if bc["vyrovnaj"]:
+    if bc["vyrovnaj"]:  # vypnuté: účty zostávajú samostatné niky
         uvolni_preplnene(folder, tz, rq, key, bc["vyrovnaj"], max(len(bc["ucty"]), 1), log)
+    vratene = vrat_na_spravny_ucet(folder, tz, rq, key, bc["ucty"], meta, log)
+    if vratene:
+        log(f"  i {vratene} videí vo fronte bolo na cudzom účte, stiahnuté z Buffera (naplánujú sa na účet svojej niky)")
     ucty, stop = paused_accounts(bc["ucty"], log)
     if bc["ucty"] and not ucty:
         log("  ! všetky účty majú pozastavené postovanie (potlačený dosah), nič nové sa nenaplánuje")

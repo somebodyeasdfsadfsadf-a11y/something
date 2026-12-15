@@ -657,7 +657,7 @@ def pick_account(accounts: list[dict], siet: str, meta: dict, load: dict[str, in
         least = min(acc, key=lambda a: (load.get(a["nazov"], 0), a["nazov"]))
         if min(load.get(a["nazov"], 0) for a in home) - load.get(least["nazov"], 0) >= vyrovnaj:
             return least
-    cand = home or [a for a in acc if not a["niky"]] or (acc if not nika else [])  # bez niky: najmenej vyťažený účet
+    cand = home or [a for a in acc if not a["niky"]]  # účty sú samostatné niky: video cudzej alebo žiadnej niky nejde nikam
     return min(cand, key=lambda a: (load.get(a["nazov"], 0), a["nazov"])) if cand else None
 
 

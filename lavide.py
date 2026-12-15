@@ -681,6 +681,69 @@ def rejected_history(cfg: dict, song: str) -> tuple[set[str], set[tuple[str, str
     return clips, texts
 
 
+def season_ok(cfg: dict, niche: str, today: dt.date | None = None, horizon: int = 7) -> bool:
+    """Sezónna nika (config: seasonal) sa vyrába len, ak jej sezóna padne do najbližších `horizon` dní."""
+    rng = (cfg.get("seasonal") or {}).get(niche)
+    if not rng:
+        return True
+    today = today or dt.date.today()
+    (am, ad), (bm, bd) = (tuple(map(int, x.split("-"))) for x in rng)
+    for i in range(horizon + 1):
+        md = ((today + dt.timedelta(days=i)).month, (today + dt.timedelta(days=i)).day)
+        if ((am, ad) <= md <= (bm, bd)) if (am, ad) <= (bm, bd) else (md >= (am, ad) or md <= (bm, bd)):
+            return True
+    return False
+
+
+def plan_variants_ucty(cfg: dict, song: str, live: list[dict], texts: dict, accs: list[str], by_niche: dict[str, str],
+                       n: int, groups: dict, src_seq: list, used: dict, niche_clips: dict, styles: list, meta: dict) -> list[dict]:
+    """Dávka pre viac TikTok účtov: každý účet dostane rovnaký počet videí a len texty zo svojich ník
+    (účty sú samostatné niky, nič sa medzi nimi nepresúva). Texty bez niky sa nevyrábajú."""
+    pool: dict[str, dict[str, list]] = {}
+    for h in live:
+        for text, row in texts[h["hook_id"]]:
+            niche = (row or {}).get("niche", "")
+            a = by_niche.get(niche)
+            if a and season_ok(cfg, niche):
+                pool.setdefault(h["hook_id"], {}).setdefault(a, []).append((text, row))
+    have = [a for a in accs if any(a in d for d in pool.values())]
+    if not have:
+        raise SystemExit("Žiadny text nepatrí niky žiadneho účtu: doplň strategy/captions.csv (stĺpec niche).")
+    for a in accs:
+        if a not in have:
+            print(f"  ! účet {a} nemá žiadny text svojej niky (strategy/captions.csv), dostane 0 videí")
+    byid = {h["hook_id"]: h for h in live}
+    w = {hid: max(byid[hid]["vaha"], 0.01) for hid in pool}
+    score = {hid: 0.0 for hid in pool}
+    ptr: dict[tuple[str, str], int] = {}
+    uses: dict[str, int] = {}
+    variants = []
+    for ci in range(n):
+        a = have[ci % len(have)]
+        cand = [hid for hid in pool if a in pool[hid]]
+        for hid in cand:
+            score[hid] += w[hid]
+        hid = max(cand, key=score.get)
+        score[hid] -= sum(w[x] for x in cand)
+        lst = pool[hid][a]
+        k = ptr.get((hid, a), 0)
+        ptr[(hid, a)] = k + 1
+        overlay, crow = lst[k % len(lst)]
+        h, rep_round = byid[hid], k // len(lst)
+        st = styles[(ci + rep_round) % len(styles)]
+        src = src_seq[ci % len(src_seq)]
+        clip = pick_clip(groups[src], niche_clips.get((crow or {}).get("niche", ""), []), uses)
+        used[src] += 1
+        v = {"song": song, "title": meta["title"], "hook_id": hid, "uryvok_text": h["uryvok_text"],
+             "start": h["start"], "end": h["end"],
+             "format": f"{src}|{st.get('name', 'lyric')}" + (f"|{crow['format']}" if crow and crow.get("format") else ""),
+             "zdroj": src, "overlay": overlay, "caption_row": crow, "clip": str(clip), "style": st}
+        key = f"{song}|{hid}|{v['clip']}|{overlay}|{st.get('name')}"
+        v["video_id"] = f"{song}-{hid}-{hashlib.sha1(key.encode()).hexdigest()[:6]}"
+        variants.append(v)
+    return variants
+
+
 def plan_variants(cfg: dict, song: str, hooks: list[dict], n: int, seed: str, quiet: bool = False) -> list[dict]:
     """Balanced design: hooks get shares by weight, clips and overlay texts rotate without repeats."""
     rng = random.Random(seed)
@@ -721,8 +784,11 @@ def plan_variants(cfg: dict, song: str, hooks: list[dict], n: int, seed: str, qu
         t = [x for x in t if (h["hook_id"], x[0]) not in bad_texts] or t
         t = bezpecnost.filtruj_texty(h["hook_id"], t, log=not quiet)  # PR-bezpečnosť: tvrdé pravidlo, nie váha
         texts[h["hook_id"]] = t or [("", None)]
-    # smooth weighted round robin: weight = hook weight x number of its texts, so every caption gets used
     live = [h for h in hooks if h["vaha"] > 0] or hooks
+    accs, by_niche = tiktok_accounts(cfg)
+    if len(accs) > 1 and by_niche:
+        return plan_variants_ucty(cfg, song, live, texts, accs, by_niche, n, groups, src_seq, used, niche_clips, styles, meta)
+    # smooth weighted round robin: weight = hook weight x number of its texts, so every caption gets used
     wts = {h["hook_id"]: max(h["vaha"], 0.01) * len(texts[h["hook_id"]]) for h in live}
     acc = {k: 0.0 for k in wts}
     ptr = {k: 0 for k in wts}
@@ -1380,6 +1446,12 @@ def cmd_publish(cfg: dict, song: str, start: str | None, confirm: bool, only_app
         set_votes(cfg, song, {v["video_id"]: 0 for v in unsafe})
         ap = load_approval(cfg, song)
         print(f"  ! PR-bezpečnosť: {len(unsafe)} videí sa nezverejní (dôvod v karte Bezpečnosť), vyrobí sa náhrada")
+    accs_, by_niche_ = tiktok_accounts(cfg)
+    if len(accs_) > 1 and by_niche_:  # každý účet má svoju niku: video bez niky účtu sa nezverejní nikde
+        stray = [v for v in variants if (v.get("caption_row") or {}).get("niche", "") not in by_niche_]
+        if stray:
+            print(f"  ! {len(stray)} videí nepatrí do niky žiadneho účtu, nezverejnia sa (účty zostávajú samostatné)")
+            variants = [v for v in variants if v not in stray]
     before = len(variants)
     variants, waiting = publishable(cfg, variants, ap, only_approved)
     if before != len(variants):
