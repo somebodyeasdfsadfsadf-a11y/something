@@ -1359,6 +1359,14 @@ def make_server(port: int = PORT):
                           "dotaz": "Nahraný súbor k otázke"}[ciel], dst.name, "info")
             if ciel == "dotaz":
                 dotazy.odpovedz(q.get("id", ""), f"súbor: {dst.relative_to(ROOT).as_posix()}")
+            if ciel == "spotify_csv":
+                sys.path.insert(0, str(ROOT / "tools"))
+                import spotify_import
+                try:
+                    zm = spotify_import.zluc()
+                except (OSError, ValueError, KeyError, csv.Error):
+                    zm = -1
+                return self._json({"ok": True, "subor": dst.name, "zmeny": zm})
             self._json({"ok": True, "subor": dst.name})
 
     class Server(ThreadingHTTPServer):
@@ -1719,8 +1727,8 @@ async function loadSet(){const j=await get('/api/nastavenie');
 async function setS(k,b){const c=$('k-'+(k==='tiktok_over'?'tiktok_ucty':k));c.querySelector('.ov').textContent='overujem …';
  const j=await post('/api/nastavenie',Object.assign({krok:k},b));c.querySelectorAll('input').forEach(i=>i.value='');
  c.querySelector('.ov').innerHTML=`<span style="color:${j.ok?'var(--ok)':'#e74c3c'}">${esc(j.text||j.chyba)}</span>`;setTimeout(loadSet,300);refreshBadge()}
-async function s4a(){const fs=[...$('v-s4a').files];let n=0;for(const f of fs){const j=await upload(f,{ciel:'spotify_csv'});if(j.chyba){$('s4a-ok').textContent=j.chyba;return}n++}
- $('s4a-ok').textContent=n?`${n} uložené ✓`:'vyber súbor';$('v-s4a').value=''}
+async function s4a(){const fs=[...$('v-s4a').files];let n=0,z=0;for(const f of fs){const j=await upload(f,{ciel:'spotify_csv'});if(j.chyba){$('s4a-ok').textContent=j.chyba;return}n++;z+=Math.max(j.zmeny||0,0)}
+ $('s4a-ok').textContent=n?`${n} uložené ✓, do tabuľky pribudlo ${z} hodnôt`:'vyber súbor';$('v-s4a').value=''}
 async function ttAcc(u){const j=await post('/api/nastavenie/tiktok',{ucet:u});if(!j.ok)alert(j.sprava);poll()}
 async function inbox(i){const j=await post('/api/tiktok/schranka',{kluc:MOB[i].kluc});if(!j.ok)alert(j.sprava);else poll()}
 function cp(b,i,m){navigator.clipboard.writeText(Object.values(MOB[i].texty)[m]);b.textContent='Skopírované ✓'}
