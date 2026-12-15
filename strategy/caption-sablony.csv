@@ -51,3 +51,22 @@ situationship-k1,situationship,caption,kratke,save,{title}
 sk_cz_hudba-k1,sk_cz_hudba,caption,kratke,save,{title}
 skuskove-k1,skuskove,caption,kratke,save,{title}
 zly_den-k1,zly_den,caption,kratke,save,{title}
+sk_cz_hudba-s2,sk_cz_hudba,screen,,,hľadáš novú slovenskú hudbu?
+sk_cz_hudba-s3,sk_cz_hudba,screen,,,slovenský akustický pop na večer
+sk_cz_hudba-c3,sk_cz_hudba,caption,vyzva,share,poznáš niekoho kto hľadá slovenskú hudbu? pošli mu to. {title}
+sk_cz_hudba-c4,sk_cz_hudba,caption,priznanie,save,"slovenský akustický pop, bicie a klavír. {title}"
+sk_cz_hudba-c5,sk_cz_hudba,caption,vyzva,comment,aký slovenský song počúvaš teraz ty? {title}
+muzikanti-s3,muzikanti,screen,,,klavír alebo akustika: čo ťa chytí prvé?
+muzikanti-s4,muzikanti,screen,,,bicie držia celý refrén
+muzikanti-c2,muzikanti,caption,priznanie,save,"bicie, klavír, akustika, basa. {title}"
+muzikanti-c3,muzikanti,caption,vyzva,share,pošli to kamarátovi čo hrá na niečo. {title}
+piatok_vecer-s3,piatok_vecer,screen,,,"piatok, 23:40, ešte to ide"
+piatok_vecer-s4,piatok_vecer,screen,,,posledná električka a nikto nechce domov
+piatok_vecer-c3,piatok_vecer,caption,vyzva,comment,kde sa končí tvoj piatok? {title}
+piatok_vecer-c4,piatok_vecer,caption,vyzva,share,pošli to tomu s kým sa vždy dohodnete len na jedno. {title}
+situationship-s3,situationship,screen,,,"bola to len jedna noc, hej?"
+situationship-s4,situationship,screen,,,nepýtam sa čo z toho bude
+situationship-c3,situationship,caption,vyzva,comment,ktorý riadok je o tebe? {title}
+situationship-c4,situationship,caption,vyzva,share,komu by si to poslal ty? {title}
+red_flags-s3,red_flags,screen,,,týždeň bez odpovede a ja sa tvárim v pohode
+red_flags-c3,red_flags,caption,vyzva,comment,koľko red flagov ti stačí? {title}

@@ -41,7 +41,7 @@ Formát: text na videu (horná veta | verš dole) a popis.
 |---|---|---|
 | 1 | „pesnička o introvertovi na párty“ | text: „v piatok sa tvárim, že som extrovert“ · popis: „napísal som to o večeri, kde som čakal, kedy pôjdem domov. introvert na párty, poznáš to?“ |
 | 2 | „POV: introvert, ktorého dnes vytiahli von“ + „Špaky – LaVide“ | text: „kamoš si myslí, že som duša party“ · popis: „a ja som vtedy mal 3 % batérie. kto ti to nikdy nepovedal?“ |
-| 3 | „POV: sobota ráno a skladáš si včerajšok“ | text: „sobota ráno, skladám si včerajšok“ · verš: „mám nárok na vrátenie tejto noci?“ · popis: „tento refrén sme písali po jednom takom ráne“ (overiť pravdivosť) |
+| 3 | „POV: sobota ráno a skladáš si včerajšok“ | text: „sobota ráno, skladám si včerajšok“ · verš: „mám nárok na vrátenie tejto noci?“ · popis: „komu by si tú noc vrátil ty?“ (overiť pravdivosť) |
 | 4 | „pošli tomu, s kým by si chcel/a vrátiť včerajšiu noc“ | text: „noc, ktorú by som chcel vrátiť“ · popis: „komu by si ju vrátil ty?“ |
 | 5 | „keď ti ráno príde notifikácia z fotiek“ | text: „notifikácia z fotiek, 9:41“ · popis: „nechcem to vidieť, ale už je neskoro.“ |
 | 6 | „piatok, 22:00, plán: len na jedno“ | text: „plán na piatok: len na jedno“ · popis: „vždy to tak začne.“ |
