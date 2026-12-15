@@ -1310,11 +1310,54 @@ def tiktok_accounts(cfg: dict) -> tuple[list[str], dict[str, str]]:
     return names or ["tiktok"], by_niche
 
 
+def rozbeh_start(cfg: dict, today: dt.date | None = None, ulozit: bool = False) -> dt.date:
+    """Prvý deň rozbehu účtov: schedule.rozbeh.zaciatok (YYYY-MM-DD), inak sa zapíše do strategy/rozbeh.json pri prvom
+    plánovaní (automaticky, bez ručného zásahu)."""
+    rb = (cfg.get("schedule") or {}).get("rozbeh") or {}
+    today = today or dt.date.today()
+    if rb.get("zaciatok"):
+        return dt.date.fromisoformat(str(rb["zaciatok"]))
+    f = Path(cfg["_dir"]) / "strategy" / "rozbeh.json" if cfg.get("_dir") else None
+    if f and f.exists():
+        try:
+            return dt.date.fromisoformat(json.loads(f.read_text(encoding="utf-8"))["zaciatok"])
+        except (ValueError, KeyError, OSError):
+            pass
+    if f and ulozit:
+        try:
+            f.write_text(json.dumps({"zaciatok": today.isoformat()}), encoding="utf-8")
+        except OSError:
+            pass
+    return today
+
+
+def limit_uctu(cfg: dict, day: dt.date, idx: int, n_acc: int, zaciatok: dt.date) -> int:
+    """Koľko videí smie ten deň zverejniť účet s poradím idx. Zahriatie nových účtov (schedule.rozbeh):
+    prvé rozbeh_dni dní len start_spolu videí denne spolu na všetky účty (1–2 na účet, účet s 2 videami sa strieda),
+    potom po_rozbehu_na_ucet a každé krok_dni dní o 1 viac na účet, až do na_ucet_denne. Bez rozbehu = na_ucet_denne."""
+    sc = cfg.get("schedule") or {}
+    cil = int(sc.get("na_ucet_denne") or 0)
+    rb = sc.get("rozbeh") or {}
+    if not rb or not cil:
+        return cil
+    k = max(0, (day - zaciatok).days)
+    dni = int(rb.get("rozbeh_dni", 7))
+    if k < dni:
+        spolu = int(rb.get("start_spolu", 4))
+        base, extra = divmod(spolu, n_acc)
+        return min(cil, base + (1 if (idx - k) % n_acc < extra else 0))
+    krok = max(1, int(rb.get("krok_dni", 2)))
+    return min(cil, int(rb.get("po_rozbehu_na_ucet", 2)) + (k - dni) // krok)
+
+
 def weekly_count(cfg: dict, song: str) -> int:
-    """Veľkosť týždennej dávky: schedule.na_ucet_denne x počet TikTok účtov x 7, inak song.yaml videos."""
+    """Veľkosť týždennej dávky: súčet denných limitov účtov na 7 dní (schedule.na_ucet_denne, s rozbehom), inak song.yaml videos."""
     pa = int((cfg.get("schedule") or {}).get("na_ucet_denne") or 0)
     if pa:
-        return pa * len(tiktok_accounts(cfg)[0]) * 7
+        n = len(tiktok_accounts(cfg)[0])
+        z = rozbeh_start(cfg)
+        d0 = max(dt.date.today(), z)
+        return sum(limit_uctu(cfg, d0 + dt.timedelta(days=i), a, n, z) for i in range(7) for a in range(n))
     return song_meta(cfg, song).get("videos", cfg.get("render", {}).get("videos_per_song", 15))
 
 
@@ -1333,6 +1376,7 @@ def assign_times(cfg: dict, order: list[dict], start: dt.date | None, taken: set
     per_day = per_acc or sc.get("per_day", 2)
     accs, by_niche = tiktok_accounts(cfg)
     shift = int(sc.get("posun_uctov_min", 15))
+    zaciatok = rozbeh_start(cfg, day0, ulozit=True) if per_acc else day0
     acc_times = [dt.time.fromisoformat(t) for t in sc.get("casy_uctov") or sc.get("times", ["18:00"])]
 
     def key(d: dt.date, niche: str):
@@ -1383,7 +1427,7 @@ def assign_times(cfg: dict, order: list[dict], start: dt.date | None, taken: set
                 opts = [by_niche.get(niche, accs[0])] if niche else sorted(accs, key=lambda a: per.get((day, a), 0))
                 hit = None
                 for acc in opts:
-                    if per.get((day, acc), 0) >= per_day:
+                    if per.get((day, acc), 0) >= limit_uctu(cfg, day, accs.index(acc), len(accs), zaciatok):
                         continue
                     off = dt.timedelta(minutes=shift * accs.index(acc))
                     free = [c for c in (dt.datetime.combine(day, tm, tzinfo=tz) + off for tm in acc_times[:per_acc])
