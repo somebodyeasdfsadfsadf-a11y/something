@@ -72,6 +72,14 @@ class BezpecnostTest(unittest.TestCase):
         for t in ["sociálna batéria 3 % a ešte sme len prišli", "komu by si to poslal?", "poznáš to? Špaky"]:
             self.assertEqual(bezpecnost.skontroluj(t, pr), [], t)
 
+    def test_config_default_captions_have_no_band_claims(self):
+        import yaml
+        pr = bezpecnost.pravidla()
+        cfg = yaml.safe_load(open(Path(__file__).resolve().parent.parent / "config.yaml", encoding="utf-8"))
+        for t in cfg["captions"]:
+            self.assertEqual(bezpecnost.skontroluj(t.format(title="Špaky", uryvok="x"), pr), [], t)
+            self.assertNotIn("link v bio", t)
+
     def test_shipped_texts_have_no_band_claims(self):
         import csv
         pr = bezpecnost.pravidla()

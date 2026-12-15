@@ -32,6 +32,7 @@ Cieľ: video nemá vyzerať ako reklama ani karaoke pre deti. Má znieť ako oso
 **Formáty podľa cieľa**
 - Zdieľania: relatable veta + 1 verš, popis s otázkou „komu by si to poslal?“.
 - Uloženia: nálada, 1 verš, bez otázky.
+- Účty sú fan pages, nie profil kapely: pieseň len ako zvuk/hudba, ktorú počuť.
 - ZÁKAZ textov z pohľadu kapely (pravidlo od 2026-12-15): žiadne „sme 4…“, „napísal som to“, „nahrali sme“, „bez autotune“, „chalani povedali“. Všetko je z pohľadu poslucháča (pocit, situácia, otázka divákovi). Filter to vždy zamietne.
 
 ## 10 príkladov pred → po
