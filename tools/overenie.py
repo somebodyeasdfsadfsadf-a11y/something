@@ -60,6 +60,20 @@ def buffer(rq, key: str, ucty: list[dict]) -> tuple[bool, str, list[dict]]:
     return True, f"Buffer funguje, {len(m)} účtov má kanál", chans
 
 
+def apify(rq, token: str) -> tuple[bool, str]:
+    if not token:
+        return False, "chýba Apify token"
+    try:
+        r = rq.get("https://api.apify.com/v2/users/me", headers={"Authorization": f"Bearer {token}"}, timeout=30)
+    except rq.RequestException:
+        return False, "Apify nedostupný"
+    if r.status_code in (401, 403):
+        return False, "Apify token nefunguje (skopíruj ho celý z console.apify.com → Settings → API & Integrations)"
+    if r.status_code >= 400:
+        return False, f"Apify: chyba {r.status_code}"
+    return True, "Apify token funguje"
+
+
 def tiktok(rq, env: dict, names: list[str]) -> list[tuple[str, bool, str]]:
     """Pre každý účet: (účet, ok, text). Účet bez tokenu = nepripojený."""
     ck, cs = env.get("TIKTOK_CLIENT_KEY", ""), env.get("TIKTOK_CLIENT_SECRET", "")
