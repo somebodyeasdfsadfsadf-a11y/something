@@ -727,10 +727,13 @@ def computed_asks(cfg: dict) -> list[dict]:
         asks.append({"id": "_zabery", "otazka": f"Odhlasuj zábery ÁNO/NIE ({c['zostava']} čaká)",
                      "preco": "Do videí idú len zábery, ktoré schváliš. Model sa z hlasov učí, aké zábery chceš.",
                      "typ": "karta", "karta": "zabery"})
-    if c.get("vlastne", 0) < 10:
-        asks.append({"id": "_vlastne", "otazka": "Nahraj pár vlastných videí z mobilu (izba, ulica, bubny, skúška)",
-                     "preco": "Vlastné zábery pôsobia najmenej ako reklama. Stačia aj dlhé videá, panel si ich nareže sám.",
-                     "typ": "subor", "ciel": "vlastne", "prijima": ",".join(VIDEO_EXT), "nepovinne": True})
+    for kat, nazov, popis in (("kapelove", "Kapelové zábery (kapela, nástroje, skúšky, koncerty)",
+                               "Používajú sa len s textami z pohľadu poslucháča (nie tvrdenia o kapele) a len pri hudobných nikách."),
+                              ("ambientne", "Ambientné zábery (izba, ulica, električka, dážď, noc)",
+                               "Idú ku všetkým nikám. Kým sú obe zložky prázdne, berie sa stock z API, vždy so strihmi do rytmu.")):
+        asks.append({"id": f"_vlastne_{kat}", "otazka": f"Nahraj {nazov}",
+                     "preco": popis + " Stačia aj dlhé videá (napr. 4-minútový klip): samo sa nastrihajú na klipy 5–10 s na výšku.",
+                     "typ": "subor", "ciel": "vlastne", "kat": kat, "prijima": ",".join(VIDEO_EXT), "nepovinne": True})
     if ws:
         rev = videos_for_review(cfg, ws)
         todo = [v for v in rev if v["hlas"] is None and not v["naplanovane"]]
@@ -1018,8 +1021,13 @@ def overview(cfg: dict) -> dict:
         con.close()
     except Exception:  # noqa: BLE001
         c = {"spolu": 0, "ano": 0, "nie": 0, "zostava": 0, "vlastne": 0}
+    try:
+        import zabery
+        fresh = zabery.cerstve_na_ucet(cfg)
+    except Exception:  # noqa: BLE001
+        fresh = {}
     env = read_env()
-    return {"model": stav_modelu(), "zabery": c, "piesne": sl, "tyzdenna": cfg.get("weekly_song") or "",
+    return {"model": stav_modelu(), "zabery": c, "cerstve": fresh, "piesne": sl, "tyzdenna": cfg.get("weekly_song") or "",
             "nastavenia": {"pexels": bool(env.get("PEXELS_API_KEY")), "pixabay": bool(env.get("PIXABAY_API_KEY")),
                            "tiktok": tiktok_connected(env | {k: v for k, v in os.environ.items() if k.startswith("TIKTOK_")}),
                            "zlozka": str(publish_folder(cfg))},
@@ -1185,7 +1193,10 @@ def make_server(port: int = PORT):
                 self._json({"ok": True})
             elif path == "/api/otvor":
                 which = body.get("co")
-                open_folder(publish_folder(cfg) if which == "mobil" else ROOT / "footage" / "vlastne")
+                if which in ("kapelove", "ambientne"):
+                    (ROOT / "footage" / "vstup" / which).mkdir(parents=True, exist_ok=True)
+                open_folder(publish_folder(cfg) if which == "mobil" else
+                            ROOT / "footage" / "vstup" / which if which in ("kapelove", "ambientne") else ROOT / "footage" / "vlastne")
                 self._json({"ok": True})
             elif path == "/api/rozober":
                 self._json({k: fmt_num(v) for k, v in rozober_metriky(body.get("text", "")).items()})
@@ -1346,7 +1357,11 @@ def make_server(port: int = PORT):
                 if ext not in VIDEO_EXT:
                     return self._json({"chyba": "pošli video (MP4 alebo MOV)"}, 400)
                 nika = re.sub(r"[^a-z_]", "", q.get("nika", ""))
-                d = ROOT / "footage" / "vlastne" / nika if nika else ROOT / "footage" / "vlastne"
+                kat = q.get("kat", "")
+                if kat in ("kapelove", "ambientne"):  # dve databázy; vstup sa sám nareže na klipy 5–10 s, 9:16
+                    d = ROOT / "footage" / "vstup" / kat
+                else:
+                    d = ROOT / "footage" / "vlastne" / nika if nika else ROOT / "footage" / "vlastne"
                 dst = d / name
             elif ciel == "screenshot":
                 if ext not in IMG_EXT:
@@ -1556,7 +1571,9 @@ td,th{padding:6px;border-bottom:1px solid var(--line);text-align:left;vertical-a
 
 <section id="zabery"><div class="row" style="margin-bottom:10px"><h2 style="margin:0">Zábery ÁNO / NIE</h2>
 <button class="btn" onclick="run('zabery')">Nájsť nové zábery</button>
-<button class="btn" onclick="post('/api/otvor',{co:'vlastne'})">Otvoriť zložku s mojimi videami</button></div>
+<button class="btn" onclick="post('/api/otvor',{co:'vlastne'})">Otvoriť zložku s mojimi videami</button>
+<button class="btn" onclick="post('/api/otvor',{co:'kapelove'})">Kapelové zábery (zložka)</button>
+<button class="btn" onclick="post('/api/otvor',{co:'ambientne'})">Ambientné zábery (zložka)</button></div>
 <p class="mut">Platí pre všetky zábery: tvoje z mobilu, stock aj z internetu. „Nájsť nové zábery“ nareže tvoje videá a stiahne nových kandidátov. Šípky: → ÁNO, ← NIE.</p>
 <details class="card" id="zmodel" ontoggle="if(this.open)loadZm()"><summary><b>Model záberov: čo sa oplatí sťahovať</b> <span class="mut" id="zmsum"></span></summary>
 <p class="mut">Každý klip má skóre z tvojich ÁNO/NIE a z výkonu videí na TikToku, ktoré podobné zábery použili ((zdieľania + uloženia) na 1000 zhliadnutí). Na začiatku rozhodujú tvoje hlasy, s pribúdajúcimi metrikami rastie váha TikToku (najviac 70 %). Hľadania, ktoré dávajú schválené a úspešné zábery, idú dopredu; opakovane zamietané sa zrežú a kandidáti so slabým odhadom sa vôbec nestiahnu.</p>
@@ -1661,7 +1678,7 @@ async function poll(){const j=await get('/api/uloha');if(!j.id)return;$('job').s
  if(j.bezi)setTimeout(poll,1500);else if(lastJob!==j.id){lastJob=j.id;tab(curTab);refreshBadge()}}
 async function loadOv(){const o=await get('/api/prehlad');
  $('mvety').innerHTML=o.model.vety.map(v=>'<p>'+esc(v)+'</p>').join('');
- const z=o.zabery;$('zstat').textContent=`${z.spolu} záberov v katalógu: ${z.ano} schválených, ${z.nie} zamietnutých, ${z.zostava} čaká na hlas, ${z.vlastne} tvojich.`;
+ const z=o.zabery;$('zstat').textContent=`${z.spolu} záberov v katalógu: ${z.ano} schválených, ${z.nie} zamietnutých, ${z.zostava} čaká na hlas, ${z.vlastne} tvojich.`+(o.cerstve&&Object.keys(o.cerstve).length?' Čerstvé zábery na účet (ešte nepoužité): '+Object.entries(o.cerstve).map(([k,v])=>k+' '+v).join(', ')+'.':'');
  const opts=o.piesne.map(s=>`<option value="${esc(s.id)}" ${s.id===o.tyzdenna?'selected':''}>${esc(s.nazov)}${s.audio?'':' (chýba nahrávka)'}</option>`).join('');
  $('song').innerHTML=opts;$('wsong').innerHTML=opts;
  $('nast').innerHTML=`Kľúč Pixabay: ${o.nastavenia.pixabay?'✓':'chýba'} · Pexels (voliteľný): ${o.nastavenia.pexels?'✓':'nie'} · TikTok metriky: ${o.nastavenia.tiktok?'✓ automaticky':'ručne'}<br>Zložka na mobil: ${esc(o.nastavenia.zlozka)}<br>Synchronizácia s projektom: ${o.git?'zapnutá':'vypnutá (nevadí)'}`;
@@ -1676,7 +1693,7 @@ async function loadAsks(){const j=await get('/api/dotazy');badge(j.dotazy.length
  $('asks').innerHTML=j.dotazy.map((d,i)=>{let a='';
   if(d.typ==='text')a=`<div class="row"><input type="text" id="a${i}" style="flex:1"><button class="btn yes" onclick="ans(${i})">Uložiť</button></div>`;
   else if(d.typ==='ano_nie')a=`<div class="row"><button class="btn yes" onclick="ans(${i},'ÁNO')">ÁNO</button><button class="btn no" onclick="ans(${i},'NIE')">NIE</button></div>`;
-  else if(d.typ==='subor')a=`<div class="row">${d.ciel==='vlastne'?'<select id="n'+i+'"><option value="">nika: neviem</option>'+NIKY.map(n=>'<option>'+n+'</option>').join('')+'</select>':''}<input type="file" id="a${i}" ${d.ciel==='vlastne'?'multiple':''} accept="${esc(d.prijima||'')}"><button class="btn yes" onclick="up(${i})">Nahrať</button><span id="u${i}" class="mut"></span></div>`;
+  else if(d.typ==='subor')a=`<div class="row">${d.ciel==='vlastne'&&!d.kat?'<select id="n'+i+'"><option value="">nika: neviem</option>'+NIKY.map(n=>'<option>'+n+'</option>').join('')+'</select>':''}<input type="file" id="a${i}" ${d.ciel==='vlastne'?'multiple':''} accept="${esc(d.prijima||'')}"><button class="btn yes" onclick="up(${i})">Nahrať</button><span id="u${i}" class="mut"></span></div>`;
   else if(d.typ==='akcia')a=d.akcia?`<button class="btn yes" onclick="run('${d.akcia}')">Urobiť</button>`:`<p class="mut">${esc(d.navod)}</p>`;
   else if(d.typ==='karta')a=`<button class="btn yes" onclick="tab('${d.karta}')">Otvoriť</button>`;
   const z=d.id.startsWith('_')?'':`<button class="btn" style="float:right" onclick="ans(${i},'',true)">Nechcem odpovedať</button>`;
@@ -1688,7 +1705,7 @@ async function upload(file,params){const u='/api/nahraj?'+new URLSearchParams(Ob
  const r=await fetch(u,{method:'POST',body:file});return r.json()}
 async function up(i){const d=ASKS[i];const files=[...$('a'+i).files];if(!files.length)return;
  for(const [k,f] of files.entries()){$('u'+i).textContent=`nahrávam ${k+1}/${files.length} …`;
-  const p=d.ciel==='audio'?{ciel:'audio',piesen:d.piesen}:d.ciel==='vlastne'?{ciel:'vlastne',nika:$('n'+i).value}:{ciel:'dotaz',id:d.id};
+  const p=d.ciel==='audio'?{ciel:'audio',piesen:d.piesen}:d.ciel==='vlastne'?{ciel:'vlastne',nika:d.kat?'':$('n'+i).value,kat:d.kat||''}:{ciel:'dotaz',id:d.id};
   const j=await upload(f,p);if(j.chyba){alert(j.chyba);return}}
  $('u'+i).textContent='hotovo';if(d.ciel==='vlastne'&&confirm('Nahraté. Narezať ich hneď na klipy na hlasovanie?'))run('zabery');setTimeout(loadAsks,800)}
 async function loadVids(){const j=await get('/api/videa');VS=j.piesen;const v=j.videa;
