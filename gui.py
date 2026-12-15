@@ -1329,6 +1329,10 @@ def make_server(port: int = PORT):
                     return self._json({"chyba": "pošli obrázok (PNG alebo JPG)"}, 400)
                 vid = re.sub(r"[^\w-]", "", q.get("video_id", ""))[:40] or "bez-videa"
                 dst = SCREENS / f"{dt.date.today()}_{vid}_{int(time.time())}{ext}"
+            elif ciel == "spotify_csv":  # export zo Spotify for Artists: uloží sa so dňom, nič sa neprepíše
+                if ext != ".csv":
+                    return self._json({"chyba": "pošli CSV export zo Spotify for Artists"}, 400)
+                dst = ROOT / "strategy" / "data" / "raw" / f"{dt.date.today()}_{name}"
             elif ciel == "dotaz":
                 id_ = dotazy.bezpecne_id(q.get("id", ""))
                 if ext not in IMG_EXT + VIDEO_EXT + AUDIO_EXT + (".csv", ".txt", ".pdf", ".xlsx"):
@@ -1486,6 +1490,7 @@ td,th{padding:6px;border-bottom:1px solid var(--line);text-align:left;vertical-a
 <li>Vlož token sem a odkaz na seba na Spotify (profil umelca, prípadne aj odkazy na piesne, oddelené čiarkou). Token sa uloží len do súboru <code>.env</code> na tomto počítači, nikdy do Gitu, a panel ho ukáže iba zamaskovaný.</li></ol>
 <p class="mut">Ide o verejné čísla (celkové prehratia, mesační poslucháči). Uloženia a poslucháčov piesne Spotify dáva len v Spotify for Artists exporte.</p>
 <div class="row"><input type="password" id="v-apify" placeholder="Apify token" autocomplete="off" style="flex:1"><input type="text" id="v-apify-url" placeholder="odkaz(y) na Spotify" style="flex:1"><button class="btn yes" onclick="setS('apify',{hodnota:$('v-apify').value,odkazy:$('v-apify-url').value})">Uložiť a overiť</button></div>
+<div class="row"><span class="mut">Raz týždenne CSV zo Spotify for Artists (Music → Songs, Audience → download):</span><input type="file" id="v-s4a" accept=".csv" multiple><button class="btn" onclick="s4a()">Nahrať CSV</button><span class="mut" id="s4a-ok"></span></div>
 <div class="row"><span class="mut" id="apify-info"></span><span style="flex:1"></span><button class="btn" onclick="run('spotify')">Spustiť prvý zber</button></div><div class="mut ov"></div></details>
 
 <details class="card" id="k-tiktok_app"><summary><b>3. TikTok aplikácia (nepovinné)</b> <span class="st"></span></summary>
@@ -1714,6 +1719,8 @@ async function loadSet(){const j=await get('/api/nastavenie');
 async function setS(k,b){const c=$('k-'+(k==='tiktok_over'?'tiktok_ucty':k));c.querySelector('.ov').textContent='overujem …';
  const j=await post('/api/nastavenie',Object.assign({krok:k},b));c.querySelectorAll('input').forEach(i=>i.value='');
  c.querySelector('.ov').innerHTML=`<span style="color:${j.ok?'var(--ok)':'#e74c3c'}">${esc(j.text||j.chyba)}</span>`;setTimeout(loadSet,300);refreshBadge()}
+async function s4a(){const fs=[...$('v-s4a').files];let n=0;for(const f of fs){const j=await upload(f,{ciel:'spotify_csv'});if(j.chyba){$('s4a-ok').textContent=j.chyba;return}n++}
+ $('s4a-ok').textContent=n?`${n} uložené ✓`:'vyber súbor';$('v-s4a').value=''}
 async function ttAcc(u){const j=await post('/api/nastavenie/tiktok',{ucet:u});if(!j.ok)alert(j.sprava);poll()}
 async function inbox(i){const j=await post('/api/tiktok/schranka',{kluc:MOB[i].kluc});if(!j.ok)alert(j.sprava);else poll()}
 function cp(b,i,m){navigator.clipboard.writeText(Object.values(MOB[i].texty)[m]);b.textContent='Skopírované ✓'}
