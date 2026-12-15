@@ -62,6 +62,25 @@ class BezpecnostTest(unittest.TestCase):
         pr["pravdive_fakty"] = [bezpecnost.norm("napísal som to o sebe")]
         self.assertEqual(bezpecnost.skontroluj("napísal som to o sebe na párty", pr), [])
 
+    def test_band_claims_always_rejected(self):
+        pr = bezpecnost.pravidla()
+        self.assertEqual(pr["pravdive_fakty"], [])  # rozhodnutie 2026-12-15: nikdy nepovoliť
+        for t in ["napísal som to o sebe", "sme 4 z Bratislavy", "nahrali sme to naživo", "bez autotune",
+                  "chalani povedali, že to nikto nebude počúvať", "naša pieseň", "štyria študenti z Bratislavy",
+                  "bicie, klavír, akustika, basa"]:
+            self.assertTrue(bezpecnost.skontroluj(t, pr), t)
+        for t in ["sociálna batéria 3 % a ešte sme len prišli", "komu by si to poslal?", "poznáš to? Špaky"]:
+            self.assertEqual(bezpecnost.skontroluj(t, pr), [], t)
+
+    def test_shipped_texts_have_no_band_claims(self):
+        import csv
+        pr = bezpecnost.pravidla()
+        root = Path(__file__).resolve().parent.parent / "strategy"
+        for f, cols in (("captions.csv", ("on_screen_text", "caption")), ("caption-sablony.csv", ("text",))):
+            for r in csv.DictReader(open(root / f, encoding="utf-8")):
+                for c in cols:
+                    self.assertEqual(bezpecnost.skontroluj(r[c], pr), [], r[c])
+
 
 if __name__ == "__main__":
     unittest.main()

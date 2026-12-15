@@ -23,7 +23,7 @@ Footage: nezobrazovať zblízka fajčenie ani alkohol. TikTok také videá obmed
 ## Pravidlá (proti spamu a klamaniu)
 - Bez „počkaj do konca“, falošných čísel, #fyp/#viral, cudzích trendových hashtagov bez súvislosti.
 - Výzva k zdieľaniu len konkrétna a pravdivá („pošli tomu, s kým…“), max 1 výzva na video.
-- Stock footage nezobrazovať ako kapelu; „sme 4 študenti“ len v popise.
+- Stock footage nezobrazovať ako kapelu; žiadne texty z pohľadu kapely (pravidlo od 2026-12-15), len pohľad poslucháča.
 
 ## Plán testu (matematika)
 - Bunka = niche × cta_type. Týždeň 1–2: každú niku rovnomerne (12 videí/týždeň, 2 denne).

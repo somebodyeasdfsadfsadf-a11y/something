@@ -56,7 +56,13 @@ kategorie:
             '\bsom (to |ho |ju |tuto |tento )?(na)?pisal', '\b(refren|vers|pies\w*|text|track|song)\w* (sme|som) (na)?pisal', '\bked som (to )?pisal', '\bked sme (to )?pisali',
             '\bta(to|uto) pies[en]\w* je o\b', '\bpies[en]\w* (je )?o mojej', '\bvypredan', '\bture\b', '\bturne', '\bzlat\w* platn',
             '\bplatinov', '\bmilion\w* (streamov|zhliadnuti|vypoct)', '\bcislo 1\b', '\b#1\b', '\btop 1\b', '\bv radiu\b',
-            '\bocenen', '\bnominac', '\bpodpisali sme', '\bnas koncert v', '\bhrali sme v', '\bvyhrali sme']
+            '\bocenen', '\bnominac', '\bpodpisali sme', '\bnas koncert v', '\bhrali sme v', '\bvyhrali sme',
+            # pravidlo 2026-12-15: ziadne texty z pohladu kapely, len z pohladu posluchaca
+            '\b(napisal|napisala|napisali|zlozil|zlozili|nahral|nahrali|nahrala|vydal|vydali|zahral|zahrali|skomponoval|skomponovali|spievam|spievame)\b',
+            '\bsme (4|5|3|styria|stvorica|kapela|studenti|chalani|z bratislavy|z kosic|z nitry)\b', '\b(styria|4) (studenti|chalani|kamosi)',
+            '\b(nasa|nasu|nase|nas|nasej|nasim) (kapela|pies\w*|song|track|singel|album|tvorba|hudba|koncert|novinka|skusobna|studio)',
+            '\b(chalani|kluci|kapela) (povedali|vravia|hovoria|tvrdia|hraju|nahrali|vydali)', '\bbez autotune', '\bnazivo\b',
+            '\b(bicie|klavir|akustika|gitara),? (klavir|akustika|basa|bicie)', '\bkapela\b.{0,20}\b(hra|hral|nahrala|vydala)']
   clickbait_a_vyhrazky:
     popis: klamlivý clickbait, nátlak a vyhrážky
     vzory: ['\bmusis vidiet', '\bneuveris', '\bsok\b', '\bsokuj', '\bnikto ti (to )?nepovie', '\btajomstv', '\b100 ?%',
@@ -66,8 +72,7 @@ kategorie:
 # Niky a zameranie účtov: názov niky aj jej opis musia prejsť tými istými pravidlami, a tieto niky sú navyše zakázané.
 zakazane_niky: [politika, nabozenstvo, konspiracie, alkohol, party_drogy, sex, drama, hejt, kauzy]
 
-# Overené pravdivé tvrdenia o kapele (napr. "napísal som to"), ktoré smú prejsť pravidlom vymyslene_tvrdenia.
-# Dopíš sem presnú vetu (bez diakritiky na veľkosti nezáleží), keď je naozaj pravdivá.
+# MUSÍ ZOSTAŤ PRÁZDNE (rozhodnutie 2026-12-15): žiadne texty z pohľadu kapely sa nezverejňujú, ani pravdivé.
 pravdive_fakty: []
 
 # Bezpečné náhrady: použijú sa, keď popis alebo hashtagy neprejdú. {title} = názov piesne.
