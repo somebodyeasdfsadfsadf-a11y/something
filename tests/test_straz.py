@@ -65,3 +65,19 @@ class TestBestFile(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestHladajPriNedostatku(unittest.TestCase):
+    def test_malo_klipov_a_nic_nebezi_spusti_hladanie(self):
+        import tempfile
+        from unittest import mock
+        d = Path(tempfile.mkdtemp())
+        con = object()
+        with mock.patch("zabery.counts", lambda c: {"zostava": 10}):
+            self.assertIn("len 10 klipov", straz.treba_hladat(con, d, NOW))
+            r = straz.kontrola(d, NOW, con=con)
+            self.assertIn("stahovanie", r["restart"])
+            self.assertEqual(straz.treba_hladat(con, d, NOW + dt.timedelta(minutes=5)), "")      # pauza 20 min
+            self.assertTrue(straz.treba_hladat(con, d, NOW + dt.timedelta(minutes=30)))
+        with mock.patch("zabery.counts", lambda c: {"zostava": 80}):
+            self.assertEqual(straz.treba_hladat(con, d, NOW + dt.timedelta(hours=2)), "")        # dosť klipov

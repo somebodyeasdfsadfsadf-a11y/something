@@ -19,6 +19,8 @@ from pathlib import Path
 import beh
 
 NULOVY_PRIRASTOK_H = 24
+MIN_NA_HLASOVANIE = 50     # pod týmto počtom nehlasovaných (a naozaj zobraziteľných) klipov sa sťahovanie spustí samo
+PAUZA_HLADANIA_MIN = 20    # najskôr po takomto čase sa spustí ďalšie hľadanie, aby sa nezacyklilo
 CHYBY_V_RADE = 3
 
 
@@ -85,6 +87,28 @@ def posledny_prirastok(con) -> dt.datetime | None:
         return None
 
 
+def treba_hladat(con, d: Path, now: dt.datetime, prah: int = MIN_NA_HLASOVANIE) -> str:
+    """Neprázdny text = treba spustiť hľadanie: málo klipov na hlasovanie a nič nebeží. Prázdny text = netreba."""
+    if con is None:
+        return ""
+    try:
+        import zabery
+        zostava = zabery.counts(con)["zostava"]
+    except Exception:  # noqa: BLE001
+        return ""
+    if zostava >= prah:
+        return ""
+    if beh.zive(d, now):
+        return ""            # niečo už beží
+    posl = (_citaj(_stav_subor(d)) or {}).get("posledne_hladanie", "")
+    try:
+        if posl and (now - dt.datetime.fromisoformat(posl)).total_seconds() < PAUZA_HLADANIA_MIN * 60:
+            return ""
+    except ValueError:
+        pass
+    return f"na hlasovanie je len {zostava} klipov (prah {prah}) a nič nebeží, spúšťam hľadanie"
+
+
 def kontrola(d: Path | None = None, now: dt.datetime | None = None, con=None, ukonci_fn=ukonci, oprav_fn=oprav_schemu,
              limit_h: float = NULOVY_PRIRASTOK_H) -> dict:
     """Jedna kontrola. Vráti {'upozornenia': [...], 'opravy': [...], 'restart': [fazy]}; zapíše straz.json."""
@@ -116,9 +140,16 @@ def kontrola(d: Path | None = None, now: dt.datetime | None = None, con=None, uk
         koniec = dt.datetime.fromisoformat(ok_stah[-1]["koniec"])
         if (now - koniec).total_seconds() < 3600 * limit_h and p is not None and (now - p).total_seconds() > 3600 * limit_h:
             upoz.append(f"sťahovanie beží, ale posledných {limit_h:g} h nepribudol žiadny nový klip")
-    res = {"cas": now.isoformat(timespec="seconds"), "upozornenia": upoz, "opravy": opravy, "restart": restart,
-           "opravene_chyby_do": prev}
     old = _citaj(_stav_subor(d)) or {}
+    posledne_hladanie = old.get("posledne_hladanie", "")
+    dovod = treba_hladat(con, d, now) if "stahovanie" not in restart else ""
+    if dovod:
+        opravy.append(dovod)
+        restart.append("stahovanie")
+    if "stahovanie" in restart:
+        posledne_hladanie = now.isoformat(timespec="seconds")
+    res = {"cas": now.isoformat(timespec="seconds"), "upozornenia": upoz, "opravy": opravy, "restart": restart,
+           "opravene_chyby_do": prev, "posledne_hladanie": posledne_hladanie}
     res["denne"] = old.get("denne", "")
     if res["denne"] != now.date().isoformat() and now.hour >= 7:
         res["denne"] = now.date().isoformat()
