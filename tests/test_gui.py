@@ -298,3 +298,40 @@ class TestServer(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestPanelStart(unittest.TestCase):
+    """Panel sa nesmie po štarte „rozsypať“: JavaScript musí byť platný a karta Stav musí mať dáta aj v prázdnom stave."""
+
+    def test_javascript_je_platny(self):
+        import re
+        import shutil
+        import subprocess
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node nie je nainštalovaný")
+        js = re.findall(r"<script>(.*?)</script>", gui.APP, re.S)[-1]
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d) / "app.js"
+            f.write_text(js, encoding="utf-8")
+            r = subprocess.run([node, "--check", str(f)], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_stav_v_prazdnom_stave_bez_nastavenia_a_so_starym_zamkom(self):
+        import automat
+        import stav
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            lock = root / "automat.lock"
+            lock.write_text("Náhrada za NIE", encoding="utf-8")   # starý zámok z predošlej verzie
+            with mock.patch.object(gui, "FRONTA_NASTAVENIE", root / "chyba.json"), mock.patch.object(automat, "ZAMOK", lock):
+                p = gui.priority_stav()
+                r = stav.prehlad({}, gui.JOB, root=root, bd=root) | {"priority": p}
+        self.assertEqual([x["id"] for x in p["poradie"]], gui.PREDVOLENE_PORADIE)
+        self.assertTrue(p["predvolene"])
+        for k in ("fronta", "beh", "priority"):
+            self.assertIn(k, r)
+        self.assertIn("zamok", r["beh"])
+        self.assertIn("subezne", p)
+        json.dumps(r)   # odpoveď musí byť serializovateľná
