@@ -333,12 +333,15 @@ def read_approval(cfg: dict, song: str) -> dict:
         return {"hlasy": {}}
 
 
-def set_approval(cfg: dict, song: str, video_id: str, hlas: int | None) -> dict:
+def set_approval(cfg: dict, song: str, video_id: str, hlas: int | None, niky=None) -> dict:
     d = read_approval(cfg, song)
     if hlas is None:
         d["hlasy"].pop(video_id, None)
+        (d.get("niky") or {}).pop(video_id, None)
     else:
         d["hlasy"][video_id] = int(hlas)
+        if isinstance(niky, list) and niky:  # voliteľné značky z rýchleho hlasovania (1–9)
+            d.setdefault("niky", {})[video_id] = [n for n in niky if isinstance(n, str) and re.fullmatch(r"[a-z_]+", n)][:10]
     f = approval_file(cfg, song)
     f.parent.mkdir(parents=True, exist_ok=True)
     f.write_text(json.dumps(d, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -376,7 +379,7 @@ def videos_for_review(cfg: dict, song: str) -> list[dict]:
 
 def schvalovanie(cfg: dict) -> tuple[str, float]:
     pc = cfg.get("publish") or {}
-    return ("ano" if str(pc.get("schvalovanie") or "auto").lower() == "ano" else "auto"), float(pc.get("veto_okno_h", 20))
+    return ("auto" if str(pc.get("schvalovanie") or "ano").lower() == "auto" else "ano"), float(pc.get("veto_okno_h", 20))
 
 
 def rel_url(f: Path) -> str:
@@ -1182,7 +1185,7 @@ def make_server(port: int = PORT):
                 s, vid = body.get("piesen", ""), body.get("video_id", "")
                 if not re.fullmatch(r"[\w-]+", s or "") or not vid or not (body.get("hlas") is None or type(body.get("hlas")) is int and body["hlas"] in (0, 1)):
                     return self._json({"chyba": "zlé dáta"}, 400)
-                set_approval(cfg, s, vid, body.get("hlas"))
+                set_approval(cfg, s, vid, body.get("hlas"), body.get("niky"))
                 nahrada = ""
                 if body.get("hlas") == 0:  # NIE: stiahni z Buffera, ak ešte nevyšlo, a vyrob náhradu (iný záber/text)
                     ok, msg = start_job("zamietni", s)
@@ -1588,13 +1591,15 @@ td,th{padding:6px;border-bottom:1px solid var(--line);text-align:left;vertical-a
 
 <div id="rv" style="display:none;position:fixed;inset:0;z-index:50;background:#000;color:#fff;flex-direction:column;align-items:center;justify-content:center">
 <div id="rvtop" style="position:absolute;top:10px;left:16px;right:16px;display:flex;gap:16px;font-size:18px"><b id="rvcnt"></b><span style="flex:1"></span><span id="rvmsg"></span><button class="btn" onclick="rvClose()">Zavrieť (Esc)</button></div>
-<video id="rvv" muted autoplay loop playsinline style="max-height:78vh;max-width:96vw;aspect-ratio:9/16;background:#111;border-radius:10px"></video>
+<video id="rvv" autoplay loop playsinline style="max-height:78vh;max-width:96vw;aspect-ratio:9/16;background:#111;border-radius:10px"></video>
 <div id="rvtxt" style="margin-top:8px;font-size:20px;text-align:center;max-width:90vw"></div>
-<div style="margin-top:8px;display:flex;gap:12px"><button class="btn no" onclick="rvVote(0)">← NIE (N)</button><button class="btn" onclick="rvUndo()">Z späť</button><button class="btn" onclick="rvSkip()">S preskoč</button><button class="btn yes" onclick="rvVote(1)">ÁNO → (Y)</button></div>
+<div id="rvchips" style="margin-top:6px;display:flex;flex-wrap:wrap;gap:6px;justify-content:center;max-width:90vw;font-size:13px"></div>
+<div style="margin-top:8px;display:flex;gap:12px"><button class="btn no" onclick="rvVote(0)">A NIE</button><button class="btn" onclick="rvUndo()">W späť</button><button class="btn" onclick="rvSkip()">S preskoč</button><button class="btn yes" onclick="rvVote(1)">D ÁNO</button></div>
+<div style="margin-top:8px;font-size:13px;opacity:.8;text-align:center;max-width:94vw"><b>D</b> ÁNO · <b>A</b> NIE · <b>S</b> preskočiť · <b>W</b> späť · <b>Q</b> znova · <b>medzerník</b>/<b>E</b> pauza · <b>1–9</b> niky · <b>Z</b>/<b>X</b>/<b>C</b> pomalšie/rýchlejšie/1× · <b>M</b> zvuk · šípky → ÁNO, ← NIE · Esc zavrieť</div>
 <div id="rvend" style="display:none;font-size:28px;text-align:center">Hotovo. Žiadne ďalšie videá na schválenie.</div></div>
 <section id="videa"><div class="row" style="margin-bottom:10px"><h2 style="margin:0">Videá na schválenie</h2>
 <span class="mut" id="vsum"></span><span style="flex:1"></span>
-<button class="btn" id="rvbtn" onclick="rvOpen()" title="Celá obrazovka, len klávesnica: → ÁNO, ← NIE, Z späť">⚡ Rýchle hlasovanie</button>
+<button class="btn" id="rvbtn" onclick="rvOpen()" title="Celá obrazovka, jednou rukou: D ÁNO, A NIE, S preskočiť, W späť, Q znova, medzerník pauza">⚡ Rýchle hlasovanie</button>
 <button class="btn" onclick="run('nahrad',{piesen:VS})" title="Za každé video s NIE vyrobí nové (iný záber alebo text). Zamietnutý záber sa už nepoužije.">Doplniť náhrady za NIE</button>
 <button class="big" id="pub" onclick="run('zverejni',{piesen:VS})">Pripraviť schválené na mobil</button></div>
 <p class="mut" id="vrez"></p><div class="grid" id="vids"></div></section>
@@ -1719,29 +1724,35 @@ async function loadVids(){const j=await get('/api/videa');VS=j.piesen;const v=j.
 async function sch(id,h){const j=await post('/api/schval',{piesen:VS,video_id:id,hlas:h});loadVids();refreshBadge();if(j.nahrada)poll()}
 let RV={q:[],i:0,done:[],pend:null,lock:0,open:false};
 async function rvOpen(){const j=await get('/api/videa');VS=j.piesen;
- RV={q:j.videa.filter(x=>x.hlas==null&&!x.naplanovane&&x.subor),i:0,done:[],pend:null,lock:0,open:true};
- $('rv').style.display='flex';rvShow();window.focus()}
-function rvShow(){const x=RV.q[RV.i],v=$('rvv');$('rvcnt').textContent=`Zostáva ${RV.q.length-RV.i}`;
+ RV={q:j.videa.filter(x=>x.hlas==null&&!x.naplanovane&&x.subor),i:0,done:[],pend:null,lock:0,open:true,t0:Date.now(),n:0,sel:new Set()};
+ $('rv').style.display='flex';rvShow();window.focus();clearInterval(RV.iv);RV.iv=setInterval(rvRate,5000)}
+function rvRate(){const m=(Date.now()-RV.t0)/60000;return RV.n?` · ${RV.n} hlasov · ${(RV.n/Math.max(m,.2)).toFixed(0)}/min`:''}
+function rvChips(){const x=RV.q[RV.i];RV.sel=new Set(x&&x.niky_hlas||[]);rvPaintChips()}
+function rvPaintChips(){$('rvchips').innerHTML=NIKY.map((n,i)=>`<span style="padding:4px 9px;border-radius:12px;background:${RV.sel.has(n)?'#2980b9':'#333'}">${i<9?(i+1)+' ':''}${esc(n)}</span>`).join('')}
+function rvTag(i){const x=RV.q[RV.i];if(!x||i>=NIKY.length)return;const n=NIKY[i];RV.sel.has(n)?RV.sel.delete(n):RV.sel.add(n);x.niky_hlas=[...RV.sel];rvPaintChips()}
+function rvShow(){const x=RV.q[RV.i],v=$('rvv');$('rvcnt').textContent=`Zostáva ${RV.q.length-RV.i}${rvRate()}`;rvChips();
  $('rvend').style.display=x?'none':'block';v.style.display=x?'':'none';$('rvtxt').textContent=x?x.text:'';
- if(x){v.src=x.subor;v.play().catch(()=>{})}else v.removeAttribute('src')}
+ if(x){v.src=x.subor;v.muted=!!RV.muted;v.playbackRate=RVSP[RV.sp||0];v.play().catch(()=>{})}else v.removeAttribute('src')}
+const RVSP=[1,1.5,2,3,4];
+function rvSpeed(d){RV.sp=d===0?0:Math.max(0,Math.min(RVSP.length-1,(RV.sp||0)+d));$('rvv').playbackRate=RVSP[RV.sp];rvMsg('Rýchlosť '+RVSP[RV.sp]+'×')}
 function rvMsg(t){$('rvmsg').textContent=t}
-async function rvSend(id,h){const j=await post('/api/schval',{piesen:VS,video_id:id,hlas:h});if(j.nahrada)poll();refreshBadge()}
-function rvFlush(){if(RV.pend){clearTimeout(RV.pend.t);const p=RV.pend;RV.pend=null;rvSend(p.id,p.h)}}
+async function rvSend(id,h,niky){const j=await post('/api/schval',{piesen:VS,video_id:id,hlas:h,niky});if(j.nahrada)poll();refreshBadge()}
+function rvFlush(){if(RV.pend){clearTimeout(RV.pend.t);const p=RV.pend;RV.pend=null;rvSend(p.id,p.h,p.niky)}}
 function rvVote(h){const x=RV.q[RV.i];if(!x||Date.now()<RV.lock)return;RV.lock=Date.now()+300;rvFlush();
- RV.done.push({id:x.video_id,h,sent:h===1});RV.i++;
- if(h===1){rvSend(x.video_id,1);rvMsg('ÁNO ✓ (Z = späť)')}
- else{const p={id:x.video_id,h:0};p.t=setTimeout(()=>{if(RV.pend===p){RV.pend=null;RV.done.forEach(d=>{if(d.id===p.id)d.sent=true});rvSend(p.id,0)}},2500);RV.pend=p;rvMsg('NIE ✗ (Z do 2,5 s = späť)')}
+ RV.done.push({id:x.video_id,h,sent:h===1});RV.i++;RV.n++;
+ if(h===1){rvSend(x.video_id,1,x.niky_hlas);rvMsg('ÁNO ✓ (Z = späť)')}
+ else{const p={id:x.video_id,h:0,niky:x.niky_hlas};p.t=setTimeout(()=>{if(RV.pend===p){RV.pend=null;RV.done.forEach(d=>{if(d.id===p.id)d.sent=true});rvSend(p.id,0,p.niky)}},2500);RV.pend=p;rvMsg('NIE ✗ (Z do 2,5 s = späť)')}
  rvShow()}
 function rvSkip(){if(!RV.q[RV.i]||Date.now()<RV.lock)return;RV.lock=Date.now()+300;RV.done.push({id:RV.q[RV.i].video_id,h:undefined});RV.i++;rvMsg('Preskočené');rvShow()}
-function rvUndo(){const d=RV.done.pop();if(!d)return;RV.i--;
+function rvUndo(){const d=RV.done.pop();if(!d)return;RV.i--;if(d.h!==undefined)RV.n=Math.max(0,RV.n-1);
  if(d.h===undefined){}
  else if(RV.pend&&RV.pend.id===d.id){clearTimeout(RV.pend.t);RV.pend=null}
  else rvSend(d.id,null);
  rvMsg('Vrátené');rvShow()}
-function rvClose(){rvFlush();RV.open=false;$('rv').style.display='none';$('rvv').removeAttribute('src');loadVids()}
+function rvClose(){rvFlush();RV.open=false;clearInterval(RV.iv);$('rv').style.display='none';$('rvv').removeAttribute('src');loadVids()}
 addEventListener('keydown',e=>{if(!RV.open)return;const t=e.target&&e.target.tagName;
  if(/INPUT|TEXTAREA|SELECT/.test(t)||e.ctrlKey||e.metaKey||e.altKey)return;
- const k=e.key,m={ArrowRight:()=>rvVote(1),y:()=>rvVote(1),ArrowLeft:()=>rvVote(0),n:()=>rvVote(0),z:rvUndo,s:rvSkip,Escape:rvClose,' ':()=>{const v=$('rvv');v.paused?v.play():v.pause()}}[k.length===1?k.toLowerCase():k];
+ const k=e.key,pa=()=>{const v=$('rvv');v.paused?v.play():v.pause()},m={ArrowRight:()=>rvVote(1),d:()=>rvVote(1),y:()=>rvVote(1),ArrowLeft:()=>rvVote(0),a:()=>rvVote(0),n:()=>rvVote(0),w:rvUndo,z:()=>rvSpeed(-1),x:()=>rvSpeed(1),c:()=>rvSpeed(0),s:rvSkip,q:()=>{const v=$('rvv');v.currentTime=0;v.play()},e:pa,' ':pa,m:()=>{RV.muted=!RV.muted;$('rvv').muted=RV.muted;rvMsg(RV.muted?'Zvuk vypnutý':'Zvuk zapnutý')},Escape:rvClose}[k.length===1?k.toLowerCase():k]||(/^[1-9]$/.test(k)?()=>rvTag(+k-1):null);
  if(!m)return;e.preventDefault();if(!e.repeat)m()});
 async function loadMob(){const j=await get('/api/mobil');
  $('mfold').innerHTML=`Zložka: ${esc(j.zlozka)}`+(j.predvolena?' · <b>Tip:</b> nastav zložku Google Drive/OneDrive v okne „Čo potrebujem od teba“, potom máš videá rovno v mobile.':'');
