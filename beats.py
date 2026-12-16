@@ -55,18 +55,39 @@ def estimate_beats(env: np.ndarray, dur: float, bpm_lo=70, bpm_hi=170) -> tuple[
     return [b for b in beats if b < dur], conf
 
 
+def grid_from_bpm(bpm: float, first_beat_s: float, start: float, dur: float) -> list[float]:
+    """Mriežka dôb zo zadaného tempa (song.yaml: bpm, prvy_doch_s); časy sú relatívne k začiatku úryvku."""
+    if bpm <= 0:
+        return []
+    per = 60.0 / bpm
+    k0 = int(np.ceil((start - first_beat_s) / per - 1e-9))
+    k0 += (-k0) % 8  # mriežka začína na hranici taktu (4 aj 8 dôb), aby `every` sedelo na takt
+    t = first_beat_s + k0 * per - start
+    out = []
+    while t < dur:
+        out.append(round(t, 4))
+        t += per
+    return out
+
+
+def beats_per_cut(bpm: float | None) -> int:
+    """LV-1: strih po takte (4 doby); pri rýchlej piesni (>160 BPM) po 8 dobách, aby záber nebol kratší ako ~3 s."""
+    return 8 if bpm and bpm > 160 else 4
+
+
 def plan_cuts(dur: float, n_clips: int, beats: list[float] | None, every: int = 4,
-              first_min: float = 3.0, min_seg: float = 1.2) -> list[float]:
+              first_min: float = 3.0, min_seg: float = 1.2, tail_s: float = 1.5) -> list[float]:
     """Časy strihov (n_clips-1) na osi videa. Prvý záber je dlhší (háčik sa musí prečítať).
     Strihy na každú `every`-tú dobu; bez dôb pevné, rovnomerné kroky."""
     k = max(n_clips - 1, 0)
     if k == 0:
         return []
-    targets = [first_min + (dur - first_min - min_seg) * i / max(k, 1) for i in range(k)]
+    last = dur - max(min_seg, tail_s)  # LV-1: posledných tail_s sa nestrihá (doznie posledné slovo, dá sa zacykliť)
+    targets = [first_min + (last - first_min) * i / max(k, 1) for i in range(k)]
     if not beats:
         return [round(t, 3) for t in targets]
     cand = [b for i, b in enumerate(beats) if i % every == 0] or beats
-    cand = [c for c in cand if first_min - 0.4 <= c <= dur - min_seg]
+    cand = [c for c in cand if first_min - 0.4 <= c <= last]
     cuts: list[float] = []
     for t in targets:
         free = [c for c in cand if all(abs(c - x) >= min_seg for x in cuts) and c >= (cuts[-1] if cuts else 0) + min_seg]
