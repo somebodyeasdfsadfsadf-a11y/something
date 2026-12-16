@@ -1,5 +1,7 @@
 # LaVide – automatické videá k vydaniu
 
+Prehľad celého systému na jednej strane: [docs/JAK-TO-FUNGUJE.md](docs/JAK-TO-FUNGUJE.md).
+
 ## Ovládací panel (najjednoduchšie, bez terminálu)
 
 **Dvojklik na `gui.bat`** (Mac: `gui.command`, Linux: `./gui.sh`). Na Windows sa panel otvorí ako aplikácia vo vlastnom okne (bez čierneho okna) a na ploche aj v ponuke Štart pribudne ikona **LaVide**, odteraz stačí klik na ňu. Pri prvom spustení sa všetko samo nainštaluje (pár minút); chýba len Python, ak ho nemáš, `gui.bat` otvorí stránku na stiahnutie (pri inštalácii zaškrtni „Add python.exe to PATH“). Aplikáciu vypneš zavretím okna; ak práve beží úloha, dobehne potichu na pozadí. Výpisy sú v `app.log`. Ikonu znova vytvoríš príkazom `powershell -ExecutionPolicy Bypass -File tools\zastupca.ps1`. Mac a Linux: panel sa otvorí v prehliadači.
@@ -14,6 +16,12 @@
 | **Metriky** | Vlož text skopírovaný z TikTok Studia (alebo 5 čísel) a panel ho rozoberie, alebo nahraj screenshot. **Uložiť a naučiť model**. |
 | **Model** | Stav modelu v pár vetách, katalóg záberov a nastavenia. |
 | **Denník a postup** | Len na kontrolu: čo systém robil a zlepšil, súhrn za 7 dní, zdravie (čo zlyhalo, čo sa opravilo) a zmeny v projekte. |
+| **Nastavenie** | Kľúče, zložka na mobil, pripojenia (jednorazovo). |
+| **Stav** | Čo práve beží, čo čaká na teba, posledné reálne behy, čistenie disku a orientačné odhady dokončenia. Len číta, nič nespúšťa (okrem tlačidiel čistenia). |
+| **Buffer** | Fronta zverejňovania cez Buffer a posledné odoslanie. |
+| **Audit** | Týždenné návrhy projektu na jedno kliknutie a cieľ na 6 mesiacov. |
+| **Automatika** | Úlohy na pozadí (Plánovač), čo bežalo a s akým výsledkom. |
+| **Bezpečnosť** | Kontrola textov, popisov a hashtagov (`bezpecnost.yaml`), čo neprešlo a prečo. |
 
 Ak je priečinok klon z GitHubu, panel pred dávkou stiahne novinky a po nej pošle `strategy/` späť, takže projekt v Claude vidí všetko bez kopírovania.
 
@@ -37,7 +45,7 @@ Všetko beží na tvojom počítači, bez Claude a bez tokenov. Žiadne AI zábe
 1. Whisper nájde, kedy sa spieva ktoré slovo (zarovná `lyrics.txt` s nahrávkou).
 2. Vyberú sa háčiky zo `strategy/hooky.csv` a texty, popisy, hashtagy, niky a časy zo `strategy/captions.csv` a `strategy/posting_slots.csv` (pripravené v projekte). Ak pieseň v týchto súboroch nie je, skript vezme refrén a začiatok piesne sám. Každý úryvok má cca 13 s.
 3. Stiahnu sa skutočné stock zábery z Pexels/Pixabay podľa textu piesne (vlak, dážď, auto, noc …). Hľadajú sa „surové“ zábery z ruky (POV, handheld, phone) a vyradia sa drony, timelapse a reklamné zábery.
-4. FFmpeg poskladá videá: úryvok × záber × text na obrazovke × štýl. Stock dostane „mobilný“ vzhľad (zrnitosť, jemné chvenie, tlmené farby, vinetácia), aby nevyzeral ako reklama. Text sa vysvieti slovo po slove ako karaoke.
+4. FFmpeg poskladá videá: úryvok × záber × text na obrazovke × štýl. Stock dostane „mobilný“ vzhľad (zrnitosť, jemné chvenie, tlmené farby, vinetácia), aby nevyzeral ako reklama. Text je biely s obrysom (veta hore, verš dole), bez karaoke a bez emoji.
 5. Videá a popisy pre TikTok, Instagram Reels a YouTube Shorts idú do zložky na zverejnenie s plánom (časy podľa `posting_slots.csv`, max. 2 denne). Postup v časti [Zverejňovanie zadarmo](#zverejňovanie-zadarmo-bez-postizu).
 6. Každé video sa zapíše do `strategy/videa-log.csv` (pieseň, úryvok, formát, zdroj záberu, čas). Týždenný beh nájde zverejnené príspevky a stiahne metriky do `strategy/metriky.csv`.
 
@@ -84,7 +92,7 @@ Potom nahraj `strategy/videa-log.csv` a `strategy/metriky.csv` do projektu v Cla
 - `footage/stock/`: faceless zábery (sťahujú sa samy).
 - `footage/vlastne/`: tvoje zábery, napr. mobil pri bicích, keď hráš pieseň, alebo staré videá z koncertov a skúšok. Dlhé videá netreba strihať: skript si z nich zakaždým vyberie iný úsek.
 - Pomer nastavíš v `config.yaml` → `render.footage_mix` (napr. `stock: 0.5, vlastne: 0.5`). V logu je to stĺpec `zdroj_zaberu`, takže analýza vie porovnať faceless a vlastné zábery.
-- Štýly (`render.styles`): `text-hore` (háčik hore + karaoke), `len-text` (veľký POV text), `karaoke` (iba spievaný text). Striedajú sa automaticky.
+- Štýly (`render.styles`): od 2026-12-15 sú zapnuté len `rytmus-4` a `rytmus-6` (strih viacerých rôznych klipov do rytmu). Jednoklipové štýly (A-dennik, B-vers, veta-vers, len-veta, len-vers, karaoke-jemne) sú v configu vypnuté.
 
 ## Strih viacerých klipov do rytmu (testovacie ramená)
 
@@ -143,7 +151,7 @@ Týždenný beh píše `strategy/tyzden-sumar.md` (čo sa zmenilo vo váhách, a
 
 ## Jemné karaoke a rýchlosť
 
-- Štýl `karaoke-jemne` (v `config.yaml` → `render.styles`): biely text s obrysom, slová sa rozsvecujú z 55 % na 100 % nepriehľadnosti, bez farby. Je len jedným zo 4 striedajúcich sa štýlov. Vypneš ho zmazaním riadkov v `styles`.
+- Štýl `karaoke-jemne` (slová sa rozsvecujú z 55 % na 100 %) je v kóde, ale v `config.yaml` je vypnutý (zapneš ho vrátením do `render.styles`).
 - `python lavide.py render spaky --preview`: rýchly náhľad (540x960, prvých 6 s, ultrafast), ukladá do `output/<pieseň>/preview/`, nezapisuje do logu ani dávok.
 - Kódovanie: `render.encoder: auto` použije grafickú kartu (NVENC), ak ju ffmpeg aj karta zvládnu, inak CPU. Vynútiť môžeš `cpu` alebo `nvenc`. Pri zlyhaní NVENC sa automaticky kóduje na CPU.
 

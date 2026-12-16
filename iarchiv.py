@@ -8,11 +8,12 @@
 Postup (všetko automaticky, len oficiálne API archive.org, pomalé tempo):
 1. Dopyty podľa tém (noc, ulica, mesto, dážď, okno, retro) -> kandidáti z advancedsearch.
 2. Licencia z metadát. Prejde len: (a) kolekcia Prelinger Archives (verejná doména) bez opačnej licencie,
-   (b) položka s Public Domain / CC0 URL a rokom <= 1930 (používateľom zadanú licenciu bez roka neberieme).
+   (b) položka s Public Domain / CC0 URL a rokom <= 1930 (používateľom zadanú licenciu bez roka neberieme);
+   pozor: výber filmov berie len farebné od 1950, takže vetva (b) dnes v praxi nič neprinesie.
    CC BY, SA, NC, ND, bez licencie, novšie ako 1930 = preskočené. Dôvod sa zapíše do tabuľky ia_filmy.
 3. Filter: dĺžka filmu, rozlíšenie (výška >= 480), dátový tok, bez reklám, vojny, detí, alkoholu a pod.
-4. Sťahuje sa jeden film, vyberú sa úseky bez strihu a tmy, každý sa orežie na 9:16 (1080x1920), s ľahkým
-   odšumením a náhodným posunom výrezu (každý klip vyzerá inak). Zrno a farby pridá render (look "phone").
+4. Sťahuje sa jeden film, vyberú sa úseky bez strihu a tmy, každý ostane celý v pôvodnom pomere strán
+   (bez orezu; letterbox ho vloží do zvislého rámu), s ľahkým odšumením. Zrno a farby pridá render (look "phone").
 5. Zaeviduje sa do katalógu (zdroj "archive"); Picker potom nepoužije ten istý záber dvakrát na jednom účte.
 """
 from __future__ import annotations
@@ -205,10 +206,6 @@ def zhoda_tem(meta: dict, tema: str, kw: str = "") -> tuple[float, str]:
     s, w = _pocet(tagy, silne), [t for t in _pocet(tagy, slabe) if t not in _pocet(tagy, silne)]
     body = 2 * len(s) + len(w)
     return round(min(1.0, body / 4), 2), ", ".join(s + w)[:80]
-
-
-def najlepsia_tema(meta: dict) -> tuple[str, float]:
-    return max(((t, zhoda_tem(meta, t)[0]) for t in THEME_TAGS), key=lambda x: x[1])
 
 
 def zapis_zhodu(con, ident: str, zhoda: float, tagy: str) -> None:
