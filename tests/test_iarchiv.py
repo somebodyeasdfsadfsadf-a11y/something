@@ -107,10 +107,15 @@ class Temp(unittest.TestCase):
         zabery.ROOT, zabery.KAT = self.tmp, self.tmp / "footage" / "katalog"
         zabery.DB_PATH = zabery.KAT / "katalog.sqlite"
         self.con = zabery.connect(zabery.DB_PATH)
+        import fronta   # test nesmie čakať na skutočný zámok databázy, ktorý drží bežiaci panel
+        self.old_fronta = (fronta.SUBOR, fronta.INFO)
+        fronta.SUBOR, fronta.INFO = self.tmp / "db.lock", self.tmp / "db.info"
 
     def tearDown(self):
         self.con.close()
         zabery.ROOT, zabery.KAT, zabery.DB_PATH = self.old
+        import fronta
+        fronta.SUBOR, fronta.INFO = self.old_fronta
         shutil.rmtree(self.tmp, ignore_errors=True)
 
 
@@ -194,6 +199,14 @@ class TestMarkPoDoplneniStlpcov(Temp):
         iarchiv.zapis_zhodu(self.con, "x", 0.5, "city")       # pridá stĺpce zhoda a tagy
         iarchiv.mark(self.con, "film_1", "ok", "dôvod", 3, "mesto")   # predtým: table ia_filmy has 8 columns but 6 values
         self.assertEqual(self.con.execute("SELECT klipov FROM ia_filmy WHERE id='film_1'").fetchone()[0], 3)
+
+
+class TestBadSlova(unittest.TestCase):
+    def test_bez_falosnych_zhod(self):
+        for ok in ("zoom lens over the city", "factory smoke at dusk", "zoology lecture on rivers"):
+            self.assertFalse(iarchiv.bad_content({"title": ok}), ok)
+        for bad in ("a man smoking", "visit the zoo", "child playing"):
+            self.assertTrue(iarchiv.bad_content({"title": bad}), bad)
 
 
 if __name__ == "__main__":
