@@ -361,6 +361,7 @@ def videos_for_review(cfg: dict, song: str) -> list[dict]:
     ap = read_approval(cfg, song)["hlasy"]
     done = published_ids()
     rezim, okno = schvalovanie(cfg)
+    haky = {r.get("lyric_ref"): r.get("uryvok_text", "") for r in read_csv(S / "hooky.csv") if r.get("lyric_ref")}
     out = []
     for i, v in enumerate(latest_variants(cfg, song)):
         f = Path(v.get("file", ""))
@@ -371,9 +372,22 @@ def videos_for_review(cfg: dict, song: str) -> list[dict]:
         out.append({"video_id": v["video_id"], "batch": v.get("batch", ""), "subor": rel_url(f) if f.exists() else "",
                     "text": v.get("overlay", ""), "popis": text, "styl": (v.get("style") or {}).get("name", ""),
                     "nika": (v.get("caption_row") or {}).get("niche", ""), "hlas": ap.get(v["video_id"]),
+                    "tema": (v.get("caption_row") or {}).get("niche", "") or "bez témy", "hook": v.get("hook_id", ""),
+                    "hook_text": v.get("uryvok_text") or haky.get(v.get("hook_id", ""), ""),
+                    "format": (v.get("caption_row") or {}).get("format", ""), "pesnicka": v.get("title") or song,
                     "naplanovane": v["video_id"] in done,
                     "ide_od": (dt.datetime.fromtimestamp(f.stat().st_mtime) + dt.timedelta(hours=okno)).isoformat(timespec="minutes")
                     if rezim == "auto" and f.exists() else ""})
+    # radenie podľa témy (stabilne: v rámci témy podľa hooku), aby bolo jasné, kde sa začína nová téma
+    out.sort(key=lambda x: (x["tema"], x["hook"]))
+    pocty: dict[str, int] = {}
+    for x in out:
+        pocty[x["tema"]] = pocty.get(x["tema"], 0) + 1
+    poradie = {t: i + 1 for i, t in enumerate(pocty)}
+    pos: dict[str, int] = {}
+    for x in out:
+        pos[x["tema"]] = pos.get(x["tema"], 0) + 1
+        x.update({"tema_n": pocty[x["tema"]], "tema_i": pos[x["tema"]], "tema_poradie": poradie[x["tema"]], "tem_spolu": len(pocty)})
     return out
 
 
@@ -1592,10 +1606,13 @@ td,th{padding:6px;border-bottom:1px solid var(--line);text-align:left;vertical-a
 <div id="rv" style="display:none;position:fixed;inset:0;z-index:50;background:#000;color:#fff;flex-direction:column;align-items:center;justify-content:center">
 <div id="rvtop" style="position:absolute;top:10px;left:16px;right:16px;display:flex;gap:16px;font-size:18px"><b id="rvcnt"></b><span style="flex:1"></span><span id="rvmsg"></span><button class="btn" onclick="rvClose()">Zavrieť (Esc)</button></div>
 <video id="rvv" autoplay loop playsinline style="max-height:78vh;max-width:96vw;aspect-ratio:9/16;background:#111;border-radius:10px"></video>
+<div id="rvdiv" style="display:none;position:absolute;inset:0;z-index:5;background:#0b1a2b;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:10px;padding:20px"></div>
+<div id="rvtema" style="margin-top:6px;font-size:15px;opacity:.9;text-align:center;max-width:92vw"></div>
 <div id="rvtxt" style="margin-top:8px;font-size:20px;text-align:center;max-width:90vw"></div>
+<div id="rvpop" style="margin-top:4px;font-size:13px;opacity:.75;text-align:center;max-width:90vw;max-height:3.6em;overflow:hidden"></div>
 <div id="rvchips" style="margin-top:6px;display:flex;flex-wrap:wrap;gap:6px;justify-content:center;max-width:90vw;font-size:13px"></div>
 <div style="margin-top:8px;display:flex;gap:12px"><button class="btn no" onclick="rvVote(0)">A NIE</button><button class="btn" onclick="rvUndo()">W späť</button><button class="btn" onclick="rvSkip()">S preskoč</button><button class="btn yes" onclick="rvVote(1)">D ÁNO</button></div>
-<div style="margin-top:8px;font-size:13px;opacity:.8;text-align:center;max-width:94vw"><b>D</b> ÁNO · <b>A</b> NIE · <b>S</b> preskočiť · <b>W</b> späť · <b>Q</b> znova · <b>medzerník</b>/<b>E</b> pauza · <b>1–9</b> niky · <b>Z</b>/<b>X</b>/<b>C</b> pomalšie/rýchlejšie/1× · <b>M</b> zvuk · šípky → ÁNO, ← NIE · Esc zavrieť</div>
+<div style="margin-top:8px;font-size:13px;opacity:.8;text-align:center;max-width:94vw"><b>D</b> ÁNO · <b>A</b> NIE · <b>S</b> preskočiť · <b>W</b> späť · <b>Q</b> znova · <b>medzerník</b>/<b>E</b> pauza · <b>1–9</b> niky · <b>Z</b>/<b>X</b>/<b>C</b> pomalšie/rýchlejšie/1× · <b>M</b> zvuk · deliaca obrazovka témy: ľubovoľná kláves · šípky → ÁNO, ← NIE · Esc zavrieť</div>
 <div id="rvend" style="display:none;font-size:28px;text-align:center">Hotovo. Žiadne ďalšie videá na schválenie.</div></div>
 <section id="videa"><div class="row" style="margin-bottom:10px"><h2 style="margin:0">Videá na schválenie</h2>
 <span class="mut" id="vsum"></span><span style="flex:1"></span>
@@ -1718,9 +1735,9 @@ async function loadVids(){const j=await get('/api/videa');VS=j.piesen;const v=j.
  $('vsum').textContent=v.length?`${v.length} videí · ${y} schválených · ${c} `+(j.rezim==='auto'?'pôjde von samo':'čaká'):'';
  $('vrez').textContent=j.rezim==='auto'?`Predvolene schválené: video bez hlasu ide von samo ${j.okno_h} h po výrobe (automatika ho zaradí do Buffera). NIE ho kedykoľvek pred zverejnením stiahne, aj z Buffera, a vyrobí náhradu s iným záberom alebo textom. Režim zmeníš v karte Automatika.`:'Čaká sa na tvoje ÁNO: von ide len to, čo schváliš. NIE = nikdy sa nezverejní a hneď sa vyrobí náhrada. Režim zmeníš v karte Automatika.';$('pub').disabled=!y;$('pub').textContent=`Pripraviť schválené na mobil (${y})`;
  if(!v.length){$('vids').innerHTML='<div class="card">Zatiaľ tu nie sú žiadne videá. Vyrob ich v karte Týždenná dávka.</div>';return}
- $('vids').innerHTML=v.map(x=>`<div class="vid ${x.hlas===1?'y':x.hlas===0?'n':''}">${x.subor?`<video src="${esc(x.subor)}" controls preload="metadata" playsinline></video>`:'<p class="mut">video chýba</p>'}
-  <div class="mut">${esc(x.styl)} · ${esc(x.nika)} ${x.naplanovane?' · už v pláne':x.hlas==null&&x.ide_od?' · ide von od '+esc(x.ide_od.replace('T',' ')):''}</div><div><b>${esc(x.text)}</b></div><div class="pop">${esc(x.popis)}</div>
-  <div class="row"><button class="btn no" onclick="sch('${esc(x.video_id)}',0)">✗ NIE</button><button class="btn yes" onclick="sch('${esc(x.video_id)}',1)">✓ ÁNO</button>${x.hlas!=null?`<button class="btn" onclick="sch('${esc(x.video_id)}',null)">↶</button>`:''}</div></div>`).join('')}
+ let lt=null;$('vids').innerHTML=v.map(x=>{const hd=x.tema!==lt?`<h3 style="grid-column:1/-1;width:100%;margin:14px 0 4px;border-top:2px solid var(--ac);padding-top:8px">Nová téma ${x.tema_poradie}/${x.tem_spolu}: ${esc(x.tema)} · ${x.tema_n} videí</h3>`:'';lt=x.tema;return hd+`<div class="vid ${x.hlas===1?'y':x.hlas===0?'n':''}">${x.subor?`<video src="${esc(x.subor)}" controls preload="metadata" playsinline></video>`:'<p class="mut">video chýba</p>'}
+  <div class="mut"><b>${esc(x.tema)}</b> · ${esc(x.hook)} · ${esc(x.styl)} ${x.naplanovane?' · už v pláne':x.hlas==null&&x.ide_od?' · ide von od '+esc(x.ide_od.replace('T',' ')):''}</div><div><b>${esc(x.text)}</b></div><div class="pop">${esc(x.popis)}</div>
+  <div class="row"><button class="btn no" onclick="sch('${esc(x.video_id)}',0)">✗ NIE</button><button class="btn yes" onclick="sch('${esc(x.video_id)}',1)">✓ ÁNO</button>${x.hlas!=null?`<button class="btn" onclick="sch('${esc(x.video_id)}',null)">↶</button>`:''}</div></div>`}).join('')}
 async function sch(id,h){const j=await post('/api/schval',{piesen:VS,video_id:id,hlas:h});loadVids();refreshBadge();if(j.nahrada)poll()}
 let RV={q:[],i:0,done:[],pend:null,lock:0,open:false};
 async function rvOpen(){const j=await get('/api/videa');VS=j.piesen;
@@ -1730,9 +1747,13 @@ function rvRate(){const m=(Date.now()-RV.t0)/60000;return RV.n?` · ${RV.n} hlas
 function rvChips(){const x=RV.q[RV.i];RV.sel=new Set(x&&x.niky_hlas||[]);rvPaintChips()}
 function rvPaintChips(){$('rvchips').innerHTML=NIKY.map((n,i)=>`<span style="padding:4px 9px;border-radius:12px;background:${RV.sel.has(n)?'#2980b9':'#333'}">${i<9?(i+1)+' ':''}${esc(n)}</span>`).join('')}
 function rvTag(i){const x=RV.q[RV.i];if(!x||i>=NIKY.length)return;const n=NIKY[i];RV.sel.has(n)?RV.sel.delete(n):RV.sel.add(n);x.niky_hlas=[...RV.sel];rvPaintChips()}
+function rvDiv(x){const d=$('rvdiv'),same=RV.q.filter(y=>y.tema===x.tema);const hs=[...new Set(same.map(y=>y.hook+(y.hook_text?' – '+y.hook_text.split('/')[0].trim():'')))].slice(0,6);
+ d.innerHTML=`<div style="opacity:.7;font-size:18px">Nová téma ${x.tema_poradie} z ${x.tem_spolu}</div><div style="font-size:44px;font-weight:700">${esc(x.tema)}</div><div style="font-size:22px">${same.length} videí na schválenie (v téme celkom ${x.tema_n})</div><div style="font-size:15px;opacity:.8;max-width:80vw">Hooky: ${hs.map(esc).join(' · ')}</div><div style="margin-top:14px;opacity:.7">Skontroluj, či skript, tón a estetika sedia téme. Pokračuj ľubovoľnou klávesou (W = späť).</div>`;d.style.display='flex'}
 function rvShow(){const x=RV.q[RV.i],v=$('rvv');$('rvcnt').textContent=`Zostáva ${RV.q.length-RV.i}${rvRate()}`;rvChips();
+ const pr=RV.q[RV.i-1];RV.div=!!(x&&(!pr||pr.tema!==x.tema)&&RV.dv!==RV.i);if(RV.div){RV.dv=RV.i;rvDiv(x);v.pause()}else $('rvdiv').style.display='none';
+ $('rvtema').innerHTML=x?`<b>Téma: ${esc(x.tema)}</b> (${x.tema_i}/${x.tema_n}) · ${esc(x.hook)} · ${esc(x.pesnicka)}${x.format?' · '+esc(x.format):''}${x.styl?' · '+esc(x.styl):''}<br><span style="opacity:.75">${esc((x.hook_text||'').replace(/\n/g,' / '))}</span>`:'';$('rvpop').textContent=x?x.popis:'';
  $('rvend').style.display=x?'none':'block';v.style.display=x?'':'none';$('rvtxt').textContent=x?x.text:'';
- if(x){v.src=x.subor;v.muted=!!RV.muted;v.playbackRate=RVSP[RV.sp||0];v.play().catch(()=>{})}else v.removeAttribute('src')}
+ if(x){v.src=x.subor;v.muted=!!RV.muted;v.playbackRate=RVSP[RV.sp||0];if(!RV.div)v.play().catch(()=>{})}else v.removeAttribute('src')}
 const RVSP=[1,1.5,2,3,4];
 function rvSpeed(d){RV.sp=d===0?0:Math.max(0,Math.min(RVSP.length-1,(RV.sp||0)+d));$('rvv').playbackRate=RVSP[RV.sp];rvMsg('Rýchlosť '+RVSP[RV.sp]+'×')}
 function rvMsg(t){$('rvmsg').textContent=t}
@@ -1752,6 +1773,7 @@ function rvUndo(){const d=RV.done.pop();if(!d)return;RV.i--;if(d.h!==undefined)R
 function rvClose(){rvFlush();RV.open=false;clearInterval(RV.iv);$('rv').style.display='none';$('rvv').removeAttribute('src');loadVids()}
 addEventListener('keydown',e=>{if(!RV.open)return;const t=e.target&&e.target.tagName;
  if(/INPUT|TEXTAREA|SELECT/.test(t)||e.ctrlKey||e.metaKey||e.altKey)return;
+ if(RV.div&&e.key!=='Escape'&&(e.key.length===1||/^(Arrow|Enter)/.test(e.key))){e.preventDefault();if(e.repeat)return;RV.div=false;$('rvdiv').style.display='none';if(e.key.toLowerCase()==='w'){rvUndo();return}$('rvv').play().catch(()=>{});return}
  const k=e.key,pa=()=>{const v=$('rvv');v.paused?v.play():v.pause()},m={ArrowRight:()=>rvVote(1),d:()=>rvVote(1),y:()=>rvVote(1),ArrowLeft:()=>rvVote(0),a:()=>rvVote(0),n:()=>rvVote(0),w:rvUndo,z:()=>rvSpeed(-1),x:()=>rvSpeed(1),c:()=>rvSpeed(0),s:rvSkip,q:()=>{const v=$('rvv');v.currentTime=0;v.play()},e:pa,' ':pa,m:()=>{RV.muted=!RV.muted;$('rvv').muted=RV.muted;rvMsg(RV.muted?'Zvuk vypnutý':'Zvuk zapnutý')},Escape:rvClose}[k.length===1?k.toLowerCase():k]||(/^[1-9]$/.test(k)?()=>rvTag(+k-1):null);
  if(!m)return;e.preventDefault();if(!e.repeat)m()});
 async function loadMob(){const j=await get('/api/mobil');
