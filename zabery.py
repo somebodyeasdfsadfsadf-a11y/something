@@ -159,7 +159,18 @@ def frames(path: Path, start: float = 0, dur: float | None = None) -> list[dict]
     except ImportError:  # bez numpy pomalá čistá verzia
         np = None
     if np is None:
-        return _frames_py(raw, n)
+        out = _frames_py(raw, n)
+    else:
+        out = _frames_np(np, raw, k)
+    for t in scene_strihy(path, start, dur):   # snímky okolo tvrdého strihu alebo bliknutia (presná detekcia na pôvodných snímkach) sú zlé: úsek sa tam rozdelí
+        i = int(t * AFPS)
+        for j in range(max(0, i - 1), min(len(out), i + 2)):
+            out[j]["strih"] = True
+    return out
+
+
+def _frames_np(np, raw: bytes, k: int) -> list[dict]:
+    n = AW * AH * 3
     a = np.frombuffer(raw[:k * n], dtype=np.uint8).reshape(k, AH, AW, 3).astype(np.float32)
     lum = (0.299 * a[..., 0] + 0.587 * a[..., 1] + 0.114 * a[..., 2]) / 255      # (k, AH, AW)
     mx, mn = a.max(axis=3), a.min(axis=3)
@@ -186,11 +197,6 @@ def _frames_py(raw: bytes, n: int) -> list[dict]:
         diff = sum(abs(a - c) for a, c in zip(lum, prev)) / len(lum) if prev else 0.0
         out.append({"jas": sum(lum) / len(lum), "sytost": sat / (AW * AH), "ostrost": grad, "diff": diff})
         prev = lum
-    if out:   # snímky okolo tvrdého strihu alebo bliknutia (presná detekcia na pôvodných snímkach) sú zlé: úsek sa tam rozdelí
-        for t in scene_strihy(path, start, dur):
-            i = int(t * AFPS)
-            for j in range(max(0, i - 1), min(len(out), i + 2)):
-                out[j]["strih"] = True
     return out
 
 
