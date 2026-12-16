@@ -1675,8 +1675,8 @@ def set_votes(cfg: dict, song: str, votes: dict[str, int]) -> None:
 def approval_mode(cfg: dict) -> tuple[str, float]:
     """(režim, okno na veto v h): auto = video bez hlasu ide von po okne (NIE ho zastaví), ano = len s ÁNO."""
     pc = cfg.get("publish") or {}
-    mode = str(pc.get("schvalovanie") or "auto").lower()
-    return ("ano" if mode == "ano" else "auto"), float(pc.get("veto_okno_h", 20))
+    mode = str(pc.get("schvalovanie") or "ano").lower()  # predvolene len po ÁNO
+    return ("auto" if mode == "auto" else "ano"), float(pc.get("veto_okno_h", 20))
 
 
 def made_at(v: dict) -> dt.datetime | None:

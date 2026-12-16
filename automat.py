@@ -407,7 +407,7 @@ def prehlad() -> dict:
     except Exception:  # noqa: BLE001
         pc = {}
     return {"windows": sys.platform.startswith("win"), "linux": lin, "ulohy": ulohy, "bezi": zamok_drzi(),
-            "rezim": "ano" if str(pc.get("schvalovanie") or "auto").lower() == "ano" else "auto",
+            "rezim": "auto" if str(pc.get("schvalovanie") or "ano").lower() == "auto" else "ano",
             "chyby": sum(1 for u in ulohy if u["vysledok"] == "chyba")}
 
 

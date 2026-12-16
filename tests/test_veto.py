@@ -57,9 +57,9 @@ class VetoTest(unittest.TestCase):
         self.assertEqual({v["video_id"] for v in out}, {"stare", "ano"})
         self.assertEqual(waiting, 1)
 
-    def test_default_is_auto_and_ano_mode(self):
+    def test_default_is_ano_and_auto_mode(self):
         vs = [self.video("stare", 21), self.video("ano", 1)]
-        self.assertEqual(lavide.approval_mode({})[0], "auto")
+        self.assertEqual(lavide.approval_mode({})[0], "ano")  # bez hlasu ÁNO nikdy von
         out, _ = lavide.publishable({"publish": {"schvalovanie": "ano"}}, vs, {"ano": 1}, True)
         self.assertEqual([v["video_id"] for v in out], ["ano"])
 
