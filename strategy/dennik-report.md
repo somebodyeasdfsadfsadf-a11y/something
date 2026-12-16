@@ -1,40 +1,37 @@
 # Denník – report
 
-_Automaticky z `dennik.py`, 2026-12-16 07:03. Zdroj: `strategy/dennik.csv`._
+_Automaticky z `dennik.py`, 2026-12-16 13:24. Zdroj: `strategy/dennik.csv`._
 
 ## Zdravie
 
 - ✅ Posledná dávka: 15.12. 09:49.
-- ✅ Metriky naposledy: 15.12..
-- ❌ Neopravená chyba: Filter zachytil text zo zdroja (popis) (2026-12-16 07:03): v11: sme 4 z Bratislavy · vymyslene_tvrdenia. Oprav zdroj textu (captions.csv, šablóny).
+- ✅ Metriky naposledy: 16.12..
+- ❌ Neopravená chyba: Automatika: Doplnenie Buffera (2026-12-16 12:45): Nespustila sa, 45 min bežalo: Náhrada za NIE. Skúsi sa nabudúce.
 
 ## Posledných 7 dní
 
-- Záznamy za posledných 7 dní: 56, chyby: 16.
+- Záznamy za posledných 7 dní: 53, chyby: 5.
 - Projekt: 8×, naposledy 2026-12-15 14:46 – Synchronizácia s projektom
-- Nastavenia: 6×, naposledy 2026-12-15 10:55 – Apify pripojený
-- Príprava na mobil: 24×, naposledy 2026-12-16 06:17 – Automatika: Doplnenie Buffera (schválenie: 1 z 18 videí ide na zverejnenie · ! [rejected] HEAD -> main (fetch first) · error: failed to push some refs )
+- Nastavenia: 8×, naposledy 2026-12-16 12:52 – Automatika: vypnutá Doplnenie Buffera
+- Príprava na mobil: 28×, naposledy 2026-12-16 13:19 – Buffer (-> Buffer: 0 nových príspevkov naplánovaných. Vo fronte: tt-noc 0, tt-vnutro 0, tt-hudba 0.)
 - Dávky videí: 2×, naposledy 2026-12-15 09:49 – Automatika: Týždenná dávka (-> dávka R02: 63 videí v C:\Users\matej\Music\Marketing\lavide-video\output\spaky (súbory R02_*.mp4) · -> dávka čaká na )
-- Zábery: 2×, naposledy 2026-12-14 14:21 – Hľadám nové zábery (-> vlastné: 0 nových klipov z 0 videí · náhľadové listy: 24 klipov -> C:\Users\matej\Music\Marketing\lavide-video\footag)
-- Metriky: 2×, naposledy 2026-12-15 08:41 – Automatika: Metriky (! účet tt-vnutro: Zatiaľ len podozrenie (1–2 videá). Nič nemeň, model tieto videá neučí. Ak budú ďalšie 3 po sebe s ~0 z)
-- Chyby: 12×, naposledy 2026-12-16 07:03 – Filter zachytil text zo zdroja (popis) (v11: sme 4 z Bratislavy · vymyslene_tvrdenia. Oprav zdroj textu (captions.csv, šablóny).)
+- Zábery: 3×, naposledy 2026-12-16 13:24 – Hľadám nové zábery (! 0661_Opportunities_Unlimited: table ia_filmy has 8 columns but 6 values were supplied · ! Internet Archive: table ia_f)
+- Metriky: 3×, naposledy 2026-12-16 06:20 – Automatika: Metriky (-> 65 hodnôt do C:\Users\matej\Music\Marketing\lavide-video\strategy\metriky.csv · -> C:\Users\matej\Music\Marketing\lav)
+- Chyby: 1×, naposledy 2026-12-16 12:45 – Automatika: Doplnenie Buffera (Nespustila sa, 45 min bežalo: Náhrada za NIE. Skúsi sa nabudúce.)
 
 ## Posledné záznamy
 
 | čas | typ | udalosť | výsledok | detail |
 |---|---|---|---|---|
-| 2026-12-16 07:03 | chyba | Filter zachytil text zo zdroja (popis) | chyba | v11: sme 4 z Bratislavy · vymyslene_tvrdenia. Oprav zdroj textu (captions.csv, šablóny). |
-| 2026-12-16 07:03 | chyba | Filter zachytil text zo zdroja (popis) | chyba | v10: sme 4 z Bratislavy · vymyslene_tvrdenia. Oprav zdroj textu (captions.csv, šablóny). |
-| 2026-12-16 07:03 | chyba | Filter zachytil text zo zdroja (popis) | chyba | v9: sme 4 z Bratislavy · vymyslene_tvrdenia. Oprav zdroj textu (captions.csv, šablóny). |
-| 2026-12-16 07:03 | chyba | Filter zachytil text zo zdroja (popis) | chyba | v8: sme 4 z Bratislavy · vymyslene_tvrdenia. Oprav zdroj textu (captions.csv, šablóny). |
-| 2026-12-16 07:03 | chyba | Filter zachytil text zo zdroja (popis) | chyba | v7: sme 4 z Bratislavy · vymyslene_tvrdenia. Oprav zdroj textu (captions.csv, šablóny). |
-| 2026-12-16 07:03 | chyba | Filter zachytil text zo zdroja (popis) | chyba | v6: sme 4 z Bratislavy · vymyslene_tvrdenia. Oprav zdroj textu (captions.csv, šablóny). |
-| 2026-12-16 07:03 | chyba | Filter zachytil text zo zdroja (popis) | chyba | v5: sme 4 z Bratislavy · vymyslene_tvrdenia. Oprav zdroj textu (captions.csv, šablóny). |
-| 2026-12-16 07:03 | chyba | Filter zachytil text zo zdroja (popis) | chyba | v4: sme 4 z Bratislavy · vymyslene_tvrdenia. Oprav zdroj textu (captions.csv, šablóny). |
-| 2026-12-16 07:03 | chyba | Filter zachytil text zo zdroja (popis) | chyba | v3: sme 4 z Bratislavy · vymyslene_tvrdenia. Oprav zdroj textu (captions.csv, šablóny). |
-| 2026-12-16 07:03 | chyba | Filter zachytil text zo zdroja (popis) | chyba | v2: sme 4 z Bratislavy · vymyslene_tvrdenia. Oprav zdroj textu (captions.csv, šablóny). |
-| 2026-12-16 07:03 | chyba | Filter zachytil text zo zdroja (popis) | chyba | v1: sme 4 z Bratislavy · vymyslene_tvrdenia. Oprav zdroj textu (captions.csv, šablóny). |
-| 2026-12-16 07:03 | chyba | Filter zachytil text zo zdroja (popis) | chyba | v0: sme 4 z Bratislavy · vymyslene_tvrdenia. Oprav zdroj textu (captions.csv, šablóny). |
+| 2026-12-16 13:24 | zabery | Hľadám nové zábery | ok | ! 0661_Opportunities_Unlimited: table ia_filmy has 8 columns but 6 values were supplied · ! Internet Archive: table ia_filmy has 8 columns b |
+| 2026-12-16 13:19 | zverejnenie | Buffer | ok | -> Buffer: 0 nových príspevkov naplánovaných. Vo fronte: tt-noc 0, tt-vnutro 0, tt-hudba 0. |
+| 2026-12-16 13:16 | zverejnenie | Buffer | ok | -> Buffer: 0 nových príspevkov naplánovaných. Vo fronte: tt-noc 0, tt-vnutro 0, tt-hudba 0. |
+| 2026-12-16 13:11 | zverejnenie | Buffer | ok | -> Buffer: 0 nových príspevkov naplánovaných. Vo fronte: tt-noc 0, tt-vnutro 0, tt-hudba 0. |
+| 2026-12-16 12:52 | nastavenie | Automatika: vypnutá Doplnenie Buffera | info |  |
+| 2026-12-16 12:45 | chyba | Automatika: Doplnenie Buffera | chyba | Nespustila sa, 45 min bežalo: Náhrada za NIE. Skúsi sa nabudúce. |
+| 2026-12-16 10:17 | nastavenie | Apify pripojený | info |  |
+| 2026-12-16 07:53 | zverejnenie | Buffer | ok | -> Buffer: 0 nových príspevkov naplánovaných. Vo fronte: tt-noc 0, tt-vnutro 0, tt-hudba 0. |
+| 2026-12-16 06:20 | metriky | Automatika: Metriky | ok | -> 65 hodnôt do C:\Users\matej\Music\Marketing\lavide-video\strategy\metriky.csv · -> C:\Users\matej\Music\Marketing\lavide-video\strategy\t |
 | 2026-12-16 06:17 | zverejnenie | Automatika: Doplnenie Buffera | ok | schválenie: 1 z 18 videí ide na zverejnenie · ! [rejected] HEAD -> main (fetch first) · error: failed to push some refs to 'https://github.c |
 | 2026-12-16 06:15 | zverejnenie | Buffer | ok | ✓ Sat 19.12. 08:30 2026-12-19/0830_spaky-SP-L5-12503d.mp4 -> tt-noc · -> Buffer: 1 nových príspevkov naplánovaných. Vo fronte: tt-noc 10, tt |
 | 2026-12-15 21:18 | zverejnenie | Automatika: Doplnenie Buffera | ok | -> log: C:\Users\matej\Music\Marketing\lavide-video\strategy\videa-log.csv · ✓ Sat 19.12. 08:45 2026-12-19/0845_spaky-SP-L3-ba008f.mp4 -> tt |
@@ -53,3 +50,6 @@ _Automaticky z `dennik.py`, 2026-12-16 07:03. Zdroj: `strategy/dennik.csv`._
 | 2026-12-15 09:48 | projekt | Audit: použité | info | Prijať cieľ na 6 mesiacov (do 14. 6. 2027) |
 | 2026-12-15 09:48 | projekt | Audit: použité | info | 20 % videí každej niky dať na iný TikTok účet |
 | 2026-12-15 09:39 | zverejnenie | Automatika: Doplnenie Buffera | ok | ✓ Wed 16.12. 20:15 2026-12-16/2015_spaky-SP-L1-8cfa5d.mp4 -> tt-vnutro · ✓ Thu 17.12. 08:45 2026-12-17/0845_spaky-SP-L3-f20e5d.mp4 -> tt-vnu |
+| 2026-12-15 09:24 | zverejnenie | Automatika: Doplnenie Buffera | ok | ✓ Wed 16.12. 20:15 2026-12-16/2015_spaky-SP-L1-8cfa5d.mp4 -> tt-hudba · ✓ Thu 17.12. 08:45 2026-12-17/0845_spaky-SP-L3-f20e5d.mp4 -> tt-hudb |
+| 2026-12-15 09:18 | zverejnenie | Buffer | ok | -> Buffer: 0 nových príspevkov naplánovaných. Vo fronte: tt-noc 1, tt-vnutro 9, tt-hudba 0. |
+| 2026-12-15 08:41 | metriky | Automatika: Metriky | ok | ! účet tt-vnutro: Zatiaľ len podozrenie (1–2 videá). Nič nemeň, model tieto videá neučí. Ak budú ďalšie 3 po sebe s ~0 zhliadnutiami, odporu |
