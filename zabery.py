@@ -131,6 +131,29 @@ def frames(path: Path, start: float = 0, dur: float | None = None) -> list[dict]
           ["-vf", f"fps={AFPS},scale={AW}:{AH}", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]
     raw = subprocess.run(cmd, capture_output=True).stdout
     n = AW * AH * 3
+    k = len(raw) // n
+    if not k:
+        return []
+    try:
+        import numpy as np
+    except ImportError:  # bez numpy pomalá čistá verzia
+        np = None
+    if np is None:
+        return _frames_py(raw, n)
+    a = np.frombuffer(raw[:k * n], dtype=np.uint8).reshape(k, AH, AW, 3).astype(np.float32)
+    lum = (0.299 * a[..., 0] + 0.587 * a[..., 1] + 0.114 * a[..., 2]) / 255      # (k, AH, AW)
+    mx, mn = a.max(axis=3), a.min(axis=3)
+    sat = np.where(mx > 0, (mx - mn) / np.where(mx > 0, mx, 1), 0).sum(axis=(1, 2)) / (AW * AH)
+    flat = lum.reshape(k, -1)
+    grad = np.abs(np.diff(lum, axis=2)).sum(axis=(1, 2)) / flat.shape[1]   # rozdiely len v rámci riadku
+    diff = np.zeros(k)
+    if k > 1:
+        diff[1:] = np.abs(flat[1:] - flat[:-1]).sum(axis=1) / flat.shape[1]
+    jas = flat.mean(axis=1)
+    return [{"jas": float(jas[i]), "sytost": float(sat[i]), "ostrost": float(grad[i]), "diff": float(diff[i])} for i in range(k)]
+
+
+def _frames_py(raw: bytes, n: int) -> list[dict]:
     out, prev = [], None
     for k in range(len(raw) // n):
         b = raw[k * n:(k + 1) * n]
