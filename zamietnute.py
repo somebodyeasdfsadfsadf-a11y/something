@@ -41,6 +41,48 @@ KATEGORIE = [   # poradie: od najkonkrétnejšieho (dôvod filtra slov kedysi ob
 # Ľudia a tvár NIE SÚ filter (rozhodnutie používateľa 2026-12-16); staré dôvody „ľudia alebo tvár“ spadnú do „Iný dôvod“.
 
 
+def veta(dovod: str) -> str:
+    """Technický dôvod zamietnutia -> jedna zrozumiteľná veta: čo sa zistilo a prečo to vadí."""
+    d = (dovod or "").strip()
+    dl = d.lower()
+    m = re.search(r"skóre (-?\d+) \(povolené: ([^;]*); zakázané: ([^)]*)\)", d)
+    if m:
+        zak = m.group(3).strip()
+        if zak and zak != "-":
+            return f"V názve alebo popise filmu sú slová, ktoré naznačujú nevhodný druh filmu ({zak}), preto sa nesťahoval."
+        return ("Popis filmu nemal žiadne slovo, podľa ktorého by sa dal posúdiť; starý filter ho preto zamietol, "
+                "teraz sa takýto film posúdi znova.")
+    if "zjavne nevhodný" in dl:
+        return "Film má v názve alebo popise zjavne nevhodný obsah (napr. erotika, nacizmus), takže sa nepoužije nikdy."
+    m = re.search(r"zhoda s témou (\w+) ([0-9.]+)", d)
+    if m:
+        return (f"Názov ani popis filmu nesedí k žiadnej téme videí (mesto, ulica, voda, noc, príroda ...), "
+                f"takže by zábery nesúviseli s ostatnými (zhoda {m.group(2)}).")
+    m = re.search(r"rok (\d+)", d)
+    if m:
+        return f"Film je z roku {m.group(1)}; farebné filmy sú až od roku 1950, staršie sú čiernobiele."
+    pravidla = [
+        (r"čiernobiel|sépiov", "Záber je čiernobiely alebo sépiový, do farebných videí sa nehodí."),
+        (r"titulná karta|text, karta|grafik", "V zábere je text, titulok alebo grafika, čo vo videu pôsobí ako cudzí titulok."),
+        (r"dierky", "Na okraji obrazu sú vidieť dierky filmovej pásky, záber by pôsobil ako chyba."),
+        (r"artefakty|pásik", "V obraze sú pruhy zo starej filmovej pásky, záber by pôsobil ako chyba."),
+        (r"tmav|takmer čierne", "Záber je takmer celý čierny, na mobile by nebolo nič vidieť."),
+        (r"ostrosť|rozmazan", "Záber je rozmazaný, na mobile by pôsobil nekvalitne."),
+        (r"malé rozlíšenie|zväčšenie", "Záber má príliš malé rozlíšenie, po zväčšení na mobil by bol rozmazaný."),
+        (r"nedá prečítať", "Súbor záberu je poškodený alebo nemá obraz."),
+        (r"zvislý", "Záber je na výšku, do videí idú len zábery na šírku."),
+        (r"deti", "V zábere sú deti, také zábery sa nepoužívajú nikdy."),
+        (r"alkohol|fajčen", "V zábere je alkohol alebo fajčenie."),
+        (r"licencia|obmedzený", "Film nemá voľnú licenciu, nesmie sa použiť."),
+        (r"príliš krátky|žiadny použiteľný", "Vo filme sa nenašiel žiadny čistý úsek bez strihu a tmy."),
+        (r"čaká na premeranie", "Záber čaká na nové meranie kvality, potom sa posúdi znova."),
+    ]
+    for rx, t in pravidla:
+        if re.search(rx, dl):
+            return t
+    return d[:160]
+
+
 def kategoria(dovod: str) -> tuple[str, str]:
     d = (dovod or "").lower()
     for rx, nazov, kam in KATEGORIE:
@@ -148,7 +190,7 @@ def prehlad(con, cfg: dict | None = None, vzorka: int = VZORKA) -> dict:
         if k["id"].lower() in posud:
             pass
         elif len(g["vzorka"]) < vzorka:
-            g["vzorka"].append({"typ": "klip", "id": k["id"], "dovod": k["dovod"], "film": k["film"],
+            g["vzorka"].append({"typ": "klip", "id": k["id"], "dovod": k["dovod"], "veta": veta(k["dovod"]), "film": k["film"],
                                 "nahlad": "/api/zamietnute/nahlad?id=" + k["id"], "video": "/video/" + k["id"]})
     try:
         filmy = con.execute("SELECT id, dovod FROM ia_filmy WHERE stav='preskoceny' ORDER BY cas DESC").fetchall()
@@ -161,7 +203,7 @@ def prehlad(con, cfg: dict | None = None, vzorka: int = VZORKA) -> dict:
         if fid.lower() in posud:
             pass
         elif len(g["vzorka"]) < vzorka:
-            g["vzorka"].append({"typ": "film", "id": fid, "dovod": dov, "film": fid,
+            g["vzorka"].append({"typ": "film", "id": fid, "dovod": dov, "veta": veta(dov), "film": fid,
                                 "nahlad": f"https://archive.org/services/img/{fid}", "odkaz": f"https://archive.org/details/{fid}"})
     for v in posud.values():   # počty posúdení podľa kategórie (aj filmy, ktoré už nie sú v stave „preskočený“)
         skup(v["kategoria"], next((k for _, n, k in KATEGORIE if n == v["kategoria"]), ""))["dobre" if v["dobre"] else "spravne"] += 1

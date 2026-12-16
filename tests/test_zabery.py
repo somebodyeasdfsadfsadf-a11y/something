@@ -212,8 +212,10 @@ class TestPicker(Temp):
             self.add(f"good{k}", text="rain window", hlas=1, stock=0.3)
             self.add(f"bad{k}", text="drone city", hlas=0, stock=0.8)
         self.add("new-drone", text="drone city", stock=0.8)
-        pk = zabery.Picker(self.con, seed="q")
+        pk = zabery.Picker(self.con, seed="q", min_p=0.45)
         self.assertNotIn("new-drone", {r["id"] for r, _ in pk.clips})
+        # predvolene (jedna vrstva filtra): neodhlasovaný klip je použiteľný hneď, model ho len radí
+        self.assertIn("new-drone", {r["id"] for r, _ in zabery.Picker(self.con, seed="q").clips})
 
     def test_apply_to_variants(self):
         self.add("vl-x", zdroj="vlastne", niky="introvert", stock=0.2)

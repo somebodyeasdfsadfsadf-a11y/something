@@ -1371,7 +1371,17 @@ def cmd_render(cfg: dict, song: str, n: int | None = None, typ: str = "test", pr
         import zabery
         if not preview:
             zabery.auto_vstup(cfg)  # nové video vo footage/vstup sa samo nareže na klipy 5–10 s
+        chcel = len(variants)
         variants = zabery.apply_to_variants(cfg, variants, record=not preview)
+        if vzorka and not preview and not pokracuj and len(variants) < chcel and planf.exists():
+            # video zo vzorky sa nevyrobilo (málo záberov k jeho téme): nahradí ho ďalšie z plánu, nech je vzorka úplná
+            zvysok = json.loads(planf.read_text(encoding="utf-8"))
+            for _ in range(3):
+                if len(variants) >= chcel or not zvysok:
+                    break
+                skus, zvysok = zvysok[:chcel - len(variants)], zvysok[chcel - len(variants):]
+                variants += zabery.apply_to_variants(cfg, skus, record=True, uz_v_davke=variants)
+            planf.write_text(json.dumps(zvysok, ensure_ascii=False, indent=1), encoding="utf-8")
     except ImportError:
         pass
     print(f"=== dávka {batch} ({'NÁHĽAD 540x960' if preview else 'TEST' if typ == 'test' else 'VYDANIE'}) · {song} ===")
@@ -1395,6 +1405,9 @@ def cmd_render(cfg: dict, song: str, n: int | None = None, typ: str = "test", pr
             v["preskocene"] = True
     if not preview:
         variants = [v for v in variants if not v.get("preskocene")]
+        if not variants and not pokracuj:
+            sys.exit("Nevyrobilo sa ani jedno video: v katalógu nie je dosť k sebe patriacich záberov "
+                     "(pozri riadky s „!“ vyššie). Skús „Nájsť nové zábery“ v karte Zábery a potom znova.")
     if preview:
         print(f"  -> náhľad {len(variants)} videí v {outdir} (nezapisuje sa do logu ani dávok)")
         return variants
