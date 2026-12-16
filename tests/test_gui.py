@@ -135,6 +135,28 @@ class TestApprovalFilter(unittest.TestCase):
             shutil.rmtree(d)
 
 
+class TestRadenieTem(unittest.TestCase):
+    def test_videa_zoradene_podla_temy(self):
+        d = Path(tempfile.mkdtemp())
+        old = gui.ROOT, gui.S
+        try:
+            gui.ROOT, gui.S = d, d / "strategy"
+            (d / "strategy").mkdir()
+            out = d / "output" / "spaky"
+            out.mkdir(parents=True)
+            vs = [{"video_id": f"v{i}", "hook_id": h, "overlay": "t", "caption_row": {"niche": n}}
+                  for i, (n, h) in enumerate([("zly_den", "SP-L2"), ("introvert", "SP-L1"), ("zly_den", "SP-L1"), ("introvert", "SP-L3")])]
+            (out / "variants.json").write_text(json.dumps(vs), encoding="utf-8")
+            r = gui.videos_for_review({"_dir": d, "paths": {"output": "output"}}, "spaky")
+            self.assertEqual([x["tema"] for x in r], ["introvert", "introvert", "zly_den", "zly_den"])
+            self.assertEqual([x["tema_i"] for x in r], [1, 2, 1, 2])
+            self.assertEqual({x["tema_n"] for x in r}, {2})
+            self.assertEqual([x["tema_poradie"] for x in r], [1, 1, 2, 2])
+        finally:
+            gui.ROOT, gui.S = old
+            shutil.rmtree(d)
+
+
 class TestServer(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
