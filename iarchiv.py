@@ -295,7 +295,7 @@ def seen(con) -> set[str]:
 
 
 def mark(con, ident: str, stav: str, dovod: str = "", klipov: int = 0, tema: str = "") -> None:
-    con.execute("INSERT OR REPLACE INTO ia_filmy VALUES(?,?,?,?,?,?)",
+    con.execute("INSERT OR REPLACE INTO ia_filmy(id, stav, dovod, klipov, tema, cas) VALUES(?,?,?,?,?,?)",
                 (ident, stav, dovod, klipov, tema, dt.datetime.now().isoformat(timespec="seconds")))
     con.commit()
 

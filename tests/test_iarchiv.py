@@ -188,5 +188,13 @@ class TestObsahFilmu(unittest.TestCase):
         self.assertLess(iarchiv.zhoda_tem({"description": "a quiet street"}, "ulica")[0], 1.0)
 
 
+class TestMarkPoDoplneniStlpcov(Temp):
+    def test_mark_funguje_aj_po_alter_table(self):
+        self.con.execute(iarchiv.SCHEMA)
+        iarchiv.zapis_zhodu(self.con, "x", 0.5, "city")       # pridá stĺpce zhoda a tagy
+        iarchiv.mark(self.con, "film_1", "ok", "dôvod", 3, "mesto")   # predtým: table ia_filmy has 8 columns but 6 values
+        self.assertEqual(self.con.execute("SELECT klipov FROM ia_filmy WHERE id='film_1'").fetchone()[0], 3)
+
+
 if __name__ == "__main__":
     unittest.main()
