@@ -1140,12 +1140,24 @@ def _stock_ok(r) -> bool:
     return float(f.get("ludia", 0)) + float(f.get("tvar", 0)) < STOCK_LUDIA_MAX
 
 
+def schvalene_ano(con: sqlite3.Connection) -> set[str]:
+    """Klipy s hlasom ÁNO alebo označené „Toto bolo dobré“ v karte Zamietnuté (malé písmená)."""
+    out: set[str] = set()
+    for q in ("SELECT lower(id) FROM klipy WHERE hlas=1", "SELECT lower(id) FROM rucne_povolene"):
+        try:
+            out |= {r[0] for r in con.execute(q)}
+        except sqlite3.Error:
+            pass
+    return out
+
+
 def all_clips(con: sqlite3.Connection, exclude: set[str] | None = None, aj_nezmerane: bool = False) -> list:
     try:   # klip, ktorý používateľ v karte „Zamietnuté“ označil ako dobrý, sa pustí do hlasovania (veto hlas=0 a nezmerané ostáva)
         povol = {r[0].lower() for r in con.execute("SELECT id FROM rucne_povolene")}
     except sqlite3.Error:
         povol = set()
-    ex = {x.lower() for x in exclude or set()} | zamietnute(con) | ((s_ludmi(con) | vyradene_kvalitou(con)) - povol) | (set() if aj_nezmerane else nezmerane(con))  # ľudia/tvár (CLIP), kvalita: nikdy, aj v hlasovaní
+    ano = schvalene_ano(con)   # klip s ÁNO: tvoje rozhodnutie platí, automatická kontrola kvality ho už nevyradí
+    ex = {x.lower() for x in exclude or set()} | zamietnute(con) | (s_ludmi(con) - povol) | (vyradene_kvalitou(con) - povol - ano) | (set() if aj_nezmerane else nezmerane(con))  # ľudia/tvár (CLIP), kvalita: nikdy, aj v hlasovaní
     return [r for r in con.execute(f"SELECT * FROM klipy WHERE {zdroj_sql()}")
             if _stock_ok(r) and r["id"].lower() not in ex and Path(r["subor"]).stem.lower() not in ex and absf(r["subor"]).exists()]
 
@@ -1690,7 +1702,7 @@ def apply_to_variants(cfg: dict, variants: list[dict], record: bool = True, db: 
         print(f"  ! kontrola strihov zlyhala ({e})")   # ľudia v zábere: nikdy (len ambientné zábery)
     if _lb_aktivne(cfg):   # letterbox potrebuje celý zdroj: klipy už orezané na 9:16 sa nepoužijú (vlastné zvislé idú s pruhmi)
         excl |= {r[0].lower() for r in con.execute("SELECT id FROM klipy WHERE vyska > sirka AND zdroj != 'vlastne'")}
-        excl |= nekvalitne_klipy(cfg, con)   # titulné karty, text, dierky pásky, tma, rozmazanie: kontrola kvality aj pre katalóg
+        excl |= nekvalitne_klipy(cfg, con) - schvalene_ano(con)   # tá istá (jediná) kontrola kvality ako pri sťahovaní; ÁNO ju prebije
 
     def make_picker() -> Picker:
         return Picker(con, seed=variants[0].get("video_id", ""), exclude=excl, min_p=zc.get("min_p", 0.45),

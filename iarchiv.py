@@ -504,7 +504,7 @@ def process_film(con, http, ident: str, md: dict, info: dict, tema: str, kw: str
         with http.get(f"{IA_DL}{ident}/{f['name']}", stream=True, timeout=300) as r, open(src, "wb") as fh:
             for chunk in r.iter_content(1 << 20):
                 fh.write(chunk)
-        fr = Z.frames(src, 0, min(info["dur"], 1200))   # celý film do 20 min: viac rôznych záberov z jedného filmu
+        fr = Z.frames(src, 0, min(info["dur"], 720))   # prvých 12 min filmu (dlhšie by sťahovanie zbytočne spomalilo)
         segs = pick_segments(jeden_na_zaber(Z.segments(fr, clip_s)), per_film)
         meta, (lic_tier, lic_txt, lic_url) = info["meta"], info["licence"]
         text = f"{tema} {kw} {meta.get('title', '')} {' '.join(as_list(meta.get('subject')))}"
