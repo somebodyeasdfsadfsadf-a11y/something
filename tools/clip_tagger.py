@@ -214,9 +214,13 @@ def text_bank(enc) -> dict[str, list]:
     return bank
 
 
-def run(con, enc, n_frames: int = 5, all_: bool = False) -> int:
-    bank = text_bank(enc)
+def run(con, enc, n_frames: int = 5, all_: bool = False, limit: int = 0) -> int:
     rows = [r for r in zabery.all_clips(con) if all_ or not r["ext_json"]]
+    if limit:
+        rows = rows[:limit]
+    if not rows:
+        return 0
+    bank = text_bank(enc)
     done = 0
     for i, r in enumerate(rows, 1):
         f = zabery.absf(r["subor"])
