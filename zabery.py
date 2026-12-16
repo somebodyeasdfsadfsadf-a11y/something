@@ -1634,7 +1634,12 @@ def model_stats(con: sqlite3.Connection) -> dict:
 def counts(con: sqlite3.Connection) -> dict:
     r = con.execute("SELECT COUNT(*) n, SUM(hlas=1) a, SUM(hlas=0) nie, SUM(hlas IS NULL) z, SUM(zdroj='vlastne') v FROM klipy "
                       f"WHERE {zdroj_sql()}").fetchone()
-    return {"spolu": r["n"] or 0, "ano": r["a"] or 0, "nie": r["nie"] or 0, "zostava": r["z"] or 0, "vlastne": r["v"] or 0}
+    # „zostáva“ = len to, čo sa naozaj ukáže v hlasovaní (bez klipov vyradených filtrom kvality, farby, ľudí a obsahu)
+    try:
+        zostava = sum(1 for c in all_clips(con) if c["hlas"] is None)
+    except sqlite3.Error:
+        zostava = r["z"] or 0
+    return {"spolu": r["n"] or 0, "ano": r["a"] or 0, "nie": r["nie"] or 0, "zostava": zostava, "vlastne": r["v"] or 0}
 
 
 PAGE = """<!doctype html><html lang="sk"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
