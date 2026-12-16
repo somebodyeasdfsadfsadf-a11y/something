@@ -58,12 +58,12 @@ render:
   # mimo spodných 300 px. Klipy pod prahom kvality sa preskočia. Prahy sú odhady (TikTok číselný prah nezverejňuje).
   letterbox:
     enabled: true
-    max_zoom: 2.0
-    min_height: 480
-    min_bright: 8          # tma a noc sú v poriadku (rozhodnutie 2026-12-16); vyradí sa len úplná čierna, šum zachytí min_sharp
-    min_sat: 0.08          # pod touto sýtosťou farieb (čiernobiele, sépia) sa klip vyradí
+    max_zoom: 2.5          # efektívne zväčšenie v renderi (pás 1080 px na šírku); 2026-12-16 uvoľnené, klip je menší ako celá obrazovka
+    min_height: 300
+    min_bright: 8          # tma a noc sú povolené, vyradí sa len takmer čierny klip
+    min_sat: 0.09          # relatívna sýtosť bez tmavých pixelov; klip je čiernobiely, keď je tak väčšina z 6 snímok (aj sépia)
     peciatka: [handycam]   # dátumová pečiatka len pre tieto filtre (handycam = účet tt-vnutro), [] = nikde
-    min_sharp: 1.2
+    min_sharp: 0.95
     default: handycam
     ucty: {tt-vnutro: handycam, tt-noc: vhs, tt-hudba: kompakt}
   min_free_gb: 2         # pod toto voľné miesto sa render zastaví s jasnou správou

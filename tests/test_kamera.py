@@ -18,9 +18,10 @@ class Pravidla(unittest.TestCase):
     def test_zoom_a_prahy(self):
         self.assertAlmostEqual(kamera.zoom(640, 480, 1080, 1920), 1.6875)
         self.assertTrue(kamera._posudok(640, 480, 120, 2.0, N, 1080, 1920)[0])
-        self.assertFalse(kamera._posudok(480, 360, 120, 2.0, N, 1080, 1920)[0])   # 480x360 -> 2,25x, výška 360
+        self.assertFalse(kamera._posudok(320, 240, 120, 2.0, N, 1080, 1920)[0])   # 320x240 -> 3,4x, výška 240
+        self.assertTrue(kamera._posudok(480, 360, 120, 2.0, N, 1080, 1920)[0])    # 480x360 -> 2,25x: v páse 1080 px ešte stačí
         self.assertFalse(kamera._posudok(1280, 720, 3, 2.0, N, 1080, 1920)[0])    # takmer čierne
-        self.assertTrue(kamera._posudok(1280, 720, 20, 2.0, N, 1080, 1920)[0])    # nočný záber je povolený
+        self.assertTrue(kamera._posudok(1280, 720, 20, 2.0, N, 1080, 1920)[0])    # tma a noc sú povolené
         self.assertFalse(kamera._posudok(1280, 720, 120, 0.2, N, 1080, 1920)[0])  # rozmazané
         self.assertFalse(kamera._posudok(1280, 720, 120, 2.0, N, 1080, 1920, 0.9, 0.0)[0])  # titulná karta, logo, text
         self.assertFalse(kamera._posudok(1280, 720, 120, 2.0, N, 1080, 1920, 0.0, 0.8)[0])  # pásky filmovej pásky
@@ -112,3 +113,39 @@ class Render(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Farba(unittest.TestCase):
+    """2026-12-16: farebné nočné a tmavé zábery s čiernymi pruhmi sa vyraďovali ako čiernobiele (sýtosť 0,00-0,08)."""
+
+    def snimka(self, rgb, pruhy=True, jas=1.0):
+        import numpy as np
+        rng = np.random.default_rng(1)
+        a = np.zeros((90, 160, 3), dtype=np.float32)
+        base = np.array(rgb, dtype=np.float32) * jas
+        a[:] = base + rng.normal(0, 6, (90, 160, 3))
+        if pruhy:
+            a[:15], a[-15:] = 0, 0
+        return np.clip(a, 0, 255).astype(np.uint8)
+
+    def test_tmava_farebna_noc_nie_je_cb(self):
+        import numpy as np
+        a = self.snimka((10, 20, 45))               # tmavomodrá noc s pruhmi
+        a[40:50, 60:100] = (230, 180, 40)           # svetlá
+        x = kamera.farba_snimky(a)
+        self.assertFalse(kamera.cb_snimka(x, 0.09), x)
+        stara = float(((a.astype(np.float32).max(axis=2) - a.min(axis=2)) / 255.0).mean())
+        self.assertLess(stara, 0.12)                # staré meranie by ho vyradilo
+
+    def test_cb_a_sepia(self):
+        self.assertTrue(kamera.cb_snimka(kamera.farba_snimky(self.snimka((120, 120, 120))), 0.09))
+        self.assertTrue(kamera.cb_snimka(kamera.farba_snimky(self.snimka((160, 125, 95))), 0.09))    # sépia
+
+    def test_farebna_priroda(self):
+        import numpy as np
+        a = self.snimka((60, 120, 50))
+        a[:45] = np.clip(self.snimka((120, 160, 210))[:45], 0, 255)   # obloha
+        self.assertFalse(kamera.cb_snimka(kamera.farba_snimky(a), 0.09))
+
+    def test_cela_tma_sa_neda_posudit(self):
+        self.assertIsNone(kamera.farba_snimky(self.snimka((5, 5, 5), pruhy=False)))

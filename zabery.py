@@ -1372,6 +1372,14 @@ def montage(files: list[tuple[Path, float]], out: Path, W: int = 1080, H: int = 
     return subprocess.run(cmd).returncode == 0 and out.exists()
 
 
+def zvisly(r) -> bool:
+    """Klip na výšku (výška > šírka)."""
+    try:
+        return int(r["vyska"] or 0) > int(r["sirka"] or 0) > 0
+    except (TypeError, ValueError, IndexError, KeyError):
+        return False
+
+
 def nekvalitne_klipy(cfg: dict, con: sqlite3.Connection) -> set[str]:
     """ID klipov z katalógu (okrem vlastných), ktoré neprejdú kontrolou kvality kamery (kamera.kvalita_ok).
     Výsledok sa pamätá v output/.kvalita-klipov.json, takže sa každý klip meria len raz."""
@@ -1382,7 +1390,10 @@ def nekvalitne_klipy(cfg: dict, con: sqlite3.Connection) -> set[str]:
         cf = Path(cfg.get("_dir", ROOT)) / "output" / ".kvalita-klipov.json"
         cache = kamera.nacitaj_cache(cf)
         n0 = len(cache)
-        for r in con.execute("SELECT id, subor FROM klipy WHERE zdroj != 'vlastne'"):
+        for r in con.execute("SELECT id, subor, sirka, vyska FROM klipy WHERE zdroj != 'vlastne'"):
+            if zvisly(r):   # zvislé smú byť len vlastné zábery (archív, Commons, Pixabay: len 16:9 alebo 4:3)
+                out.add(r["id"].lower())
+                continue
             f = absf(r["subor"])
             if f.exists() and not kamera.kvalita_ok(f, nast, cache=cache)[0]:
                 out.add(r["id"].lower())
@@ -1754,6 +1765,26 @@ def model_stats(con: sqlite3.Connection) -> dict:
                                               "predfilter": sk.n >= PREDFILTER_MIN_HLASOV}}
 
 
+def schvalene(con: sqlite3.Connection, zdroj: str = "", nika: str = "", limit: int = 300) -> dict:
+    """Prehľad schválených záberov (hlas ÁNO) pre panel: zoznam s filtrom podľa zdroja a niky + počty podľa zdroja
+    (ÁNO / NIE / čaká), aby bolo vidieť, odkiaľ zábery v hlasovaní pochádzajú."""
+    rows = [r for r in con.execute(f"SELECT * FROM klipy WHERE hlas=1 AND {zdroj_sql()} ORDER BY hlas_cas DESC")]
+    druh = lambda r: "vlastne" if r["zdroj"] == "vlastne" else ("archive" if r["zdroj"] == "archive" else "stock")  # noqa: E731
+    out = [{"id": r["id"], "druh": druh(r), "zdroj": r["zdroj"], "poskytovatel": r["poskytovatel"] or "",
+            "niky": sorted(all_niches(r)), "film": r["rodic"] or "", "cas": r["hlas_cas"] or "",
+            "rozmer": f"{r['sirka']}x{r['vyska']}"} for r in rows]
+    if zdroj:
+        out = [x for x in out if x["druh"] == zdroj]
+    if nika:
+        out = [x for x in out if nika in x["niky"]]
+    pocty: dict[str, dict] = {}
+    for r in con.execute(f"SELECT zdroj, COALESCE(NULLIF(poskytovatel,''), zdroj) p, SUM(hlas=1) a, SUM(hlas=0) n, "
+                         f"SUM(hlas IS NULL) c FROM klipy WHERE {zdroj_sql()} GROUP BY zdroj, p ORDER BY zdroj, p"):
+        pocty[f"{r['zdroj']}/{r['p']}"] = {"ano": r["a"] or 0, "nie": r["n"] or 0, "caka": r["c"] or 0}
+    niky = sorted({n for x in out for n in x["niky"]})
+    return {"klipy": out[:limit], "spolu": len(out), "pocty": pocty, "niky": niky}
+
+
 def counts(con: sqlite3.Connection) -> dict:
     r = con.execute("SELECT COUNT(*) n, SUM(hlas=1) a, SUM(hlas=0) nie, SUM(hlas IS NULL) z, SUM(zdroj='vlastne') v FROM klipy "
                       f"WHERE {zdroj_sql()}").fetchone()
@@ -1779,7 +1810,7 @@ video{width:100%;height:100%;object-fit:contain;background:#000}#info{max-width:
 <div id="top"><span id="cnt"></span> · <span id="rate"></span></div>
 <div id="keys"><span class="k y"><b>D</b> ÁNO</span><span class="k n"><b>A</b> NIE</span><span class="k"><b>S</b> preskočiť</span><span class="k"><b>W</b> späť</span><span class="k"><b>Q</b> znova</span><span class="k"><b>E</b>/medzerník pauza</span><span class="k"><b>1–9</b> niky</span><span class="k">(šípky: → áno, ← nie)</span></div>
 <div id="wrap"><video id="v" autoplay muted loop playsinline></video></div>
-<div id="info"></div><div id="chips"></div>
+<div id="zdrojb" style="font-weight:700;font-size:15px;padding:4px 12px;border-radius:12px;margin-top:6px"></div><div id="info"></div><div id="chips"></div>
 <div id="btns"><button id="no">✗ NIE</button><button id="undo">↶</button><button id="yes">✓ ÁNO</button></div>
 <div id="done"><p id="dmsg" style="font-size:18px">Zatiaľ nič na hlasovanie.</p>
 <button id="najdi" style="font-size:18px;padding:14px 26px;border:0;border-radius:10px;cursor:pointer;background:#2980b9;color:#fff">Nájsť nové zábery</button>
@@ -1794,12 +1825,13 @@ let stav={ano:0,nie:0};
 $('najdi').onclick=()=>{if(parent!==window&&parent.run){parent.run('zabery');$('dmsg').textContent='Hľadám nové zábery … (priebeh vpravo dole)'}else alert('Spusti zabery.bat alebo tlačidlo v ovládacom paneli.')};
 function flash(c){const w=$('wrap');w.className=c;setTimeout(()=>w.className='',160)}
 function rate(){const m=(Date.now()-start)/60000;$('rate').textContent=done?`${done} hlasov · ${(done/Math.max(m,.2)).toFixed(0)}/min`:''}
+function zdrojOdznak(c){const z=c.zdroj==='vlastne'?['Vlastný záber','#2e7d32']:c.zdroj==='archive'?['Archív (Internet Archive)','#1565c0']:['Stock: '+(c.poskytovatel||c.zdroj),'#c62828'];const b=$('zdrojb');b.textContent=z[0];b.style.background=z[1]}
 function next(){cur=q.shift();t0=Date.now();if(!cur){$('wrap').style.display='none';$('btns').style.display='none';$('done').style.display='block';
  $('dmsg').textContent=(stav.ano+stav.nie)?`Všetko odhlasované (${stav.ano} áno, ${stav.nie} nie). Ďalšie nájdeš tlačidlom nižšie.`:'Zatiaľ nič na hlasovanie.';return}
  $('wrap').style.display='';$('btns').style.display='';$('done').style.display='none';
  $('v').onloadedmetadata=()=>{const v=$('v');if(v.videoWidth&&v.videoHeight)$('wrap').style.aspectRatio=v.videoWidth+'/'+v.videoHeight};$('v').onerror=()=>{if(cur){const c=cur;cur=null;seen.add(c.id);next()}};$('v').src='/video/'+encodeURIComponent(cur.id);$('v').load();sel=new Set((cur.niky||'').split(',').filter(Boolean));cur.sel=[...sel];
  document.querySelectorAll('.chip').forEach(c=>c.classList.toggle('on',sel.has(c.dataset.n)));
- $('info').textContent=`${cur.id} · ${cur.zdroj}/${cur.poskytovatel||''} · hľadanie: ${cur.hladanie||'-'} · model P(áno) ${Math.round(cur.p*100)} % · stock ${cur.stock}${cur.film?` · film ${cur.film} skóre ${Math.round(cur.film_skore*100)} % (${cur.film_hlasov} hlasov)`:''} · ${cur.licencia||''} ${cur.autor||''}`}
+ zdrojOdznak(cur);$('info').textContent=`${cur.id} · ${cur.zdroj}/${cur.poskytovatel||''} · hľadanie: ${cur.hladanie||'-'} · model P(áno) ${Math.round(cur.p*100)} % · stock ${cur.stock}${cur.film?` · film ${cur.film} skóre ${Math.round(cur.film_skore*100)} % (${cur.film_hlasov} hlasov)`:''} · ${cur.licencia||''} ${cur.autor||''}`}
 const seen=new Set();
 async function refill(){const r2=await fetch('/api/front');const f=(await r2.json()).front;q=q.concat(f.filter(x=>x.id!==cur?.id&&!seen.has(x.id)&&!q.some(y=>y.id===x.id)))}
 async function send(h,skip){if(!cur)return;const c=cur;const ms=Date.now()-t0;
