@@ -309,6 +309,9 @@ def _main() -> None:
         if "zoznam" in sys.argv:
             zoznam_fronty(cfg)
             return
+        if not buffer_cfg(cfg)["enabled"]:   # vypnutý Buffer nič nenahráva ani nedopĺňa, nech ho spúšťa čokoľvek (panel, automat)
+            print("-> Buffer je vypnutý (publish.buffer.enabled: false): nič sa nenahráva ani nedopĺňa.")
+            return
         res = run(cfg, requests)
     except (RuntimeError, KeyError, requests.RequestException) as e:
         sys.exit(f"! Buffer: {e}")
