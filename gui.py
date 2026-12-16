@@ -1482,6 +1482,25 @@ def make_server(port: int = PORT):
                         con.close()
                 elif u.path == "/api/bezpecnost":
                     self._json(bezpecnost.prehlad(cfg))
+                elif u.path == "/api/zamietnute":
+                    import zamietnute
+                    con = zabery.connect()
+                    try:
+                        self._json(zamietnute.prehlad(con, cfg))
+                    finally:
+                        con.close()
+                elif u.path == "/api/zamietnute/nahlad":
+                    import zamietnute
+                    con = zabery.connect()
+                    try:
+                        b = zamietnute.nahlad_klip(con, q.get("id", ""))
+                    finally:
+                        con.close()
+                    if not b:
+                        self.send_error(404)
+                    else:
+                        self.send_response(200); self.send_header("Content-Type", "image/jpeg")
+                        self.send_header("Cache-Control", "max-age=86400"); self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
                 elif u.path == "/subor":
                     f = Path(q.get("p", ""))
                     roots = [ROOT / "output", publish_folder(cfg)]
@@ -1643,6 +1662,15 @@ def make_server(port: int = PORT):
                 if git_ready() and not JOB["bezi"]:
                     start_job("git")  # rozhodnutie hneď na GitHub, nech ho Claude vidí
                 self._json({"ok": True, "stav": r["stav"]})
+            elif path == "/api/zamietnute":
+                import zamietnute
+                typ = "film" if body.get("typ") == "film" else "klip"
+                con = zabery.connect()
+                try:
+                    zamietnute.posud(con, typ, str(body.get("id", "")), bool(body.get("dobre")), str(body.get("dovod", "")))
+                finally:
+                    con.close()
+                self._json({"ok": True})
             elif path == "/api/audit/videne":
                 audit.videl(re.sub(r"[^\d-]", "", str(body.get("datum", "")))[:10])
                 self._json({"ok": True})
@@ -1933,7 +1961,7 @@ td,th{padding:6px;border-bottom:1px solid var(--line);text-align:left;vertical-a
 <button data-t="dotazy">Čo potrebujem od teba<span id="nd" class="badge" hidden></span></button>
 <button data-t="stav">Stav</button><button data-t="zabery">Zábery</button><button data-t="tyzden">Týždenná dávka</button>
 <button data-t="videa">Videá</button><button data-t="mobil">Na mobil</button><button data-t="buffer">Buffer</button>
-<button data-t="metriky">Metriky</button><button data-t="model">Model</button><button data-t="audit">Audit<span id="na" class="badge" hidden></span></button><button data-t="automat">Automatika<span id="nau" class="badge" hidden></span></button><button data-t="bezpecnost">Bezpečnosť</button><button data-t="dennik">Denník a postup</button>
+<button data-t="metriky">Metriky</button><button data-t="model">Model</button><button data-t="audit">Audit<span id="na" class="badge" hidden></span></button><button data-t="automat">Automatika<span id="nau" class="badge" hidden></span></button><button data-t="zamietnute">Zamietnuté</button><button data-t="bezpecnost">Bezpečnosť</button><button data-t="dennik">Denník a postup</button>
 <span style="flex:1"></span><span id="ver" class="mut" style="margin-right:10px;text-align:right"></span><button class="btn" id="off">Vypnúť panel</button></nav>
 <main>
 <section id="stav"><h2>Stav <span class="mut" id="st-cas" style="font-size:13px"></span></h2>
@@ -2073,6 +2101,9 @@ Ak je TikTok pripojený (Model → Nastavenia), čísla sa stiahnu samy a nemus�
 <div class="row"><label><input type="radio" name="rez" value="ano" onchange="rezim('ano')"> Čakať na moje ÁNO</label></div><div class="mut" id="rezok"></div></div>
 <div class="card" id="vmcard" hidden><div class="row"><b>Virtuálny stroj</b><span style="flex:1"></span><button class="btn no" onclick="vypniVm()">Vypnúť VM</button></div><div class="mut" id="vmsprava">Korektne vypne VM, v ktorej tento panel beží. Kým je vypnutá, nebežia úlohy LaVide. Zapneš ju ikonou LaVide panel na PC.</div></div>
 <div class="card" id="aubuf" hidden></div><div id="aulist"></div></section>
+<section id="zamietnute"><h2>Zamietnuté zábery a filmy</h2>
+<p class="mut">Len prehľad, nič sa nemení samo. Pri každom dôvode vidíš vzorku. „Toto bolo dobré“ pustí klip do hlasovania (film sa pri ďalšom sťahovaní spracuje bez filtra obsahu). Keď vrátiš viac ako 30 % z aspoň 5 posúdených, ukážem návrh uvoľniť prah.</p>
+<div id="zam"></div></section>
 <section id="bezpecnost"><h2>Bezpečnosť obsahu</h2>
 <p class="mut">Tvrdý filter: text na obrazovke, popis, hashtagy aj nika musia prejsť týmito pravidlami, inak sa nezverejnia. Popis sa nahradí bezpečným, video s nevhodným textom sa stiahne aj z Buffera a vyrobí sa náhrada. Model sa ho nemá ako naučiť obísť, lebo nevhodné texty sa do výberu vôbec nedostanú. Pravidlá sú v súbore bezpecnost.yaml.</p>
 <div class="card"><b>Zakázané témy</b><table><tbody id="bzkat"></tbody></table><div class="mut" id="bznik"></div></div>
@@ -2097,7 +2128,7 @@ document.querySelectorAll('nav button[data-t]').forEach(b=>b.onclick=()=>tab(b.d
 function tab(t){curTab=t;document.querySelectorAll('nav button[data-t]').forEach(b=>b.classList.toggle('on',b.dataset.t===t));
  document.querySelectorAll('section').forEach(s=>s.classList.toggle('on',s.id===t));
  if(t==='zabery'){if($('zf').src.endsWith('blank'))$('zf').src='/zabery';else{const w=$('zf').contentWindow;const d=w&&w.document.getElementById('done');if(d&&d.style.display==='block'&&w.load)w.load()}}if(t==='zabery')$('zf').contentWindow.focus();
- ({stav:loadStav,nastavenie:loadSet,dotazy:loadAsks,videa:loadVids,mobil:loadMob,buffer:loadBuf,metriky:loadMet,model:loadOv,tyzden:loadOv,dennik:loadDen,audit:loadAud,automat:loadAuto,bezpecnost:loadBz})[t]?.()}
+ ({stav:loadStav,nastavenie:loadSet,dotazy:loadAsks,videa:loadVids,mobil:loadMob,buffer:loadBuf,metriky:loadMet,model:loadOv,tyzden:loadOv,dennik:loadDen,audit:loadAud,automat:loadAuto,bezpecnost:loadBz,zamietnute:loadZam})[t]?.()}
 $('off').onclick=async()=>{if(!confirm('Vypnúť panel?'))return;await post('/api/vypni');document.body.innerHTML='<p style="padding:40px">Panel je vypnutý. Znova ho spustíš dvojklikom na gui.bat.</p>'};
 let PORADIE=[];async function fr(b){const r=await fetch('/api/fronta',{method:'POST',headers:{'Content-Type':'application/json','X-LaVide':'1'},body:JSON.stringify(b)});let j=await r.json();if(j.sila&&confirm(j.sprava))j=await (await fetch('/api/fronta',{method:'POST',headers:{'Content-Type':'application/json','X-LaVide':'1'},body:JSON.stringify(Object.assign({sila:true},b))})).json();else if(j.sprava&&!j.ok&&!j.sila)alert(j.sprava);loadStav();poll()}
 async function frPor(i,d){const j=await get('/api/stav');const p=j.priority.poradie.map(x=>x.id);const k=i+d;if(k<0||k>=p.length)return;[p[i],p[k]]=[p[k],p[i]];await fr({akcia:'poradie',poradie:p})}
@@ -2263,6 +2294,13 @@ async function loadAuto(j){j=await auBadge(j);const z=j.ulohy.filter(u=>u.zapnut
  const bf=j.buffer;$('aubuf').hidden=!bf||!j.linux;if(bf)$('aubuf').innerHTML='<b>Fronta Buffera</b> <span class="mut">'+(bf.zapnuty?'zapnutý':'vypnutý')+(bf.kluc?'':' · chýba kľúč')+'</span><p>'+(Object.entries(bf.fronta||{}).map(([k,v])=>esc(k)+': '+v+' / '+bf.limit).join(' · ')||'prázdna')+'</p><p class="mut">Posledné doplnenie: '+esc(bf.posledne||'zatiaľ nebolo')+'</p>';
  document.querySelectorAll('input[name=rez]').forEach(e=>e.checked=e.value===j.rezim);
  $('aulist').innerHTML=j.ulohy.map(auRow).join('')}
+async function loadZam(){const j=await get('/api/zamietnute');$('zam').innerHTML=!j.dovody.length?'<p class="mut">Zatiaľ nič zamietnuté.</p>':
+ `<p class="mut">Spolu zamietnuté: ${j.spolu}, ručne vrátených: ${j.povolenych}</p>`+j.dovody.map((g,gi)=>`<div class="card"><b>${esc(g.kategoria)}</b> <span class="mut">${g.pocet}× (dobré ${g.dobre}, správne ${g.spravne})</span>
+ ${g.navrh?`<p style="color:#f1c40f">⚠ ${esc(g.navrh)}</p>`:''}
+ <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:8px">${g.vzorka.map(v=>`<div style="width:180px" id="zv-${gi}-${esc(v.id)}"><img loading="lazy" src="${esc(v.nahlad)}" style="width:180px;height:110px;object-fit:cover;background:#222" onerror="this.alt='bez náhľadu'">
+ <div class="mut" style="font-size:11px">${v.odkaz?`<a href="${esc(v.odkaz)}" target="_blank">${esc(v.id.slice(0,24))}</a>`:esc(v.id.slice(0,28))}<br>${esc(v.dovod.slice(0,90))}</div>
+ <button class="btn yes" onclick="zamPosud(this,'${v.typ}','${esc(v.id)}',true,'${esc(v.dovod.replace(/'/g,''))}')">Toto bolo dobré</button> <button class="btn" onclick="zamPosud(this,'${v.typ}','${esc(v.id)}',false,'${esc(v.dovod.replace(/'/g,''))}')">Správne zamietnuté</button></div>`).join('')}</div></div>`).join('')}
+async function zamPosud(b,typ,id,dobre,dovod){b.parentElement.style.opacity=.3;await post('/api/zamietnute',{typ,id,dobre,dovod});b.parentElement.remove()}
 async function loadZm(){const j=await get('/api/zabery-model');const st=j.stahovanie;const pc=x=>x==null?'–':Math.round(x*100)+' %';
  $('zmsum').textContent=`· ${j.hlasov} hlasov, ${j.zmeranych_klipov} klipov zmeraných na TikToku, váha TikToku ${pc(j.vaha_tiktok)}`;
  $('zmstah').textContent=`Za 30 dní: stiahnutých ${st.stiahnute}, preskočených predfiltrom ${st.preskocene}`+(st.s_na_klip?`, ${st.s_na_klip} s na klip (${st.mb_s} MB/s)`:'')+(st.predfilter?'':' · predfilter sa zapne po 20 hlasoch');

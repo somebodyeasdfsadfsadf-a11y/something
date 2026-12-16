@@ -1,0 +1,186 @@
+"""LaVide – prehľad zamietnutých záberov a filmov (karta „Zamietnuté“ v paneli).
+
+Len PREHĽAD: nemení žiadny filter. Ukáže počty podľa dôvodu, vzorku s náhľadmi a dve tlačidlá:
+  „Toto bolo dobré“ – klip sa pustí do hlasovania (tabuľka rucne_povolene), film sa pri ďalšom sťahovaní spracuje bez filtra obsahu;
+  „Správne zamietnuté“ – vzorka sa skryje a počíta sa do štatistiky.
+Ak používateľ vráti viac ako 30 % z aspoň 5 posúdených v jednom dôvode, ukáže sa návrh uvoľniť príslušný prah (len text).
+"""
+from __future__ import annotations
+
+import datetime as dt
+import json
+import re
+import sqlite3
+import subprocess
+from pathlib import Path
+
+import zabery as Z
+
+VZORKA = 20
+MIN_POSUDENYCH = 5
+PODIEL_NAVRH = 0.30
+CACHE_DIR = Z.ROOT / "output" / ".nahlady-zamietnute"
+
+# (regulárny výraz na dôvod) -> (kategória, kam v nastavení sa dá uvoľniť)
+KATEGORIE = [
+    (r"čiernobiel|sépiov", "Čiernobiele alebo sépiové", "render.letterbox.min_sat (nižšie = povolí menej sýte)"),
+    (r"tmav", "Príliš tmavé", "render.letterbox.min_bright (nižšie = povolí tmavšie)"),
+    (r"titulná karta|text|grafik|karta", "Text, titulky, karta, logo", "archiv/zabery: GRAFIKA_MAX (vyššie = povolí viac) alebo render.letterbox.max_flat"),
+    (r"dierky|pásky|artefakty", "Perforácia a artefakty pásky", "render.letterbox.max_holes a max_strips (vyššie = povolí viac)"),
+    (r"malé rozlíšenie|zväčšenie|ostrosť|rozmazan|dátový tok|mp4", "Nízka kvalita (rozlíšenie, ostrosť, tok)", "render.letterbox.min_height, max_zoom, min_sharp"),
+    (r"deti|dieťa", "Deti", "DETI_MAX (deti ostávajú zakázané vždy, uvoľnenie neodporúčam)"),
+    (r"ľudia|tvár", "Ľudia alebo tvár", "zabery.ludia_max"),
+    (r"nevhodný obsah|obsah:|predfilter", "Film nevhodný obsahom (predfilter)", "archiv.predfilter (min_skore nižšie = povolí viac)"),
+    (r"zhoda s témou", "Film nesedí k téme", "archiv.predfilter.min_zhoda (nižšie = povolí viac)"),
+    (r"rok \d+", "Film starší ako 1950", "MIN_YEAR v iarchiv.py"),
+    (r"licencia|obmedzený", "Licencia alebo prístup", "licenciu neuvoľňovať"),
+    (r"príliš krátky|žiadny použiteľný", "Film príliš krátky alebo bez použiteľného úseku", "MIN_DUR v iarchiv.py"),
+]
+
+
+def kategoria(dovod: str) -> tuple[str, str]:
+    d = (dovod or "").lower()
+    for rx, nazov, kam in KATEGORIE:
+        if re.search(rx, d):
+            return nazov, kam
+    return "Iný dôvod", ""
+
+
+def _tabulky(con) -> None:
+    con.execute("CREATE TABLE IF NOT EXISTS rucne_povolene(id TEXT PRIMARY KEY, cas TEXT)")
+    con.execute("CREATE TABLE IF NOT EXISTS zamietnute_verdikt(id TEXT PRIMARY KEY, typ TEXT, kategoria TEXT, dobre INTEGER, cas TEXT)")
+
+
+def povolene_rucne(con) -> set[str]:
+    try:
+        return {r[0].lower() for r in con.execute("SELECT id FROM rucne_povolene")}
+    except sqlite3.Error:
+        return set()
+
+
+def _klipy_zamietnute(con, cfg: dict) -> list[dict]:
+    """Klipy mimo hlasovania s dôvodom: kvalita, obsah filmu, deti, grafika (a ľudia, ak je zapnutý prah)."""
+    out: dict[str, dict] = {}
+    rows = {r["id"].lower(): r for r in con.execute("SELECT id, subor, zdroj, rodic, ext_json FROM klipy WHERE zdroj != 'vlastne'")}
+    try:
+        import kamera
+        nast = kamera.nastavenie(cfg)
+        cache = kamera.nacitaj_cache(Path(cfg.get("_dir", Z.ROOT)) / "output" / ".kvalita-klipov.json")
+    except Exception:  # noqa: BLE001
+        kamera, nast, cache = None, {}, {}
+    try:
+        vyr = [r[0] for r in con.execute("SELECT id FROM kvalita_vyradene")]
+    except sqlite3.Error:
+        vyr = []
+    for i in vyr:
+        r = rows.get(i.lower())
+        if not r:
+            continue
+        dov = "vyradené kontrolou kvality"
+        if kamera:
+            try:
+                f = Z.absf(r["subor"])
+                if f.exists():
+                    ok, dov = kamera.kvalita_ok(f, nast, cache=cache)
+            except Exception:  # noqa: BLE001
+                pass
+        out[i.lower()] = {"id": r["id"], "dovod": dov, "film": r["rodic"] or ""}
+    try:
+        for i, film, dov in con.execute("SELECT id, film, dovod FROM obsah_vyradene"):
+            r = rows.get(i.lower())
+            if r:
+                out[i.lower()] = {"id": r["id"], "dovod": "nevhodný obsah filmu: " + (dov or ""), "film": film}
+    except sqlite3.Error:
+        pass
+    for r in rows.values():
+        if r["id"].lower() in out or not r["ext_json"]:
+            continue
+        try:
+            f = json.loads(r["ext_json"])
+        except ValueError:
+            continue
+        dov = ""
+        if "deti" in f and float(f.get("deti", 0)) >= Z.DETI_MAX:
+            dov = f"deti (CLIP {float(f['deti']):.2f})"
+        elif float(f.get("grafika", 0)) >= Z.GRAFIKA_MAX:
+            dov = f"text, karta alebo grafika (CLIP {float(f['grafika']):.2f})"
+        elif Z.LUDIA_MAX and float(f.get("ludia", 0)) + float(f.get("tvar", 0)) >= Z.LUDIA_MAX:
+            dov = "ľudia alebo tvár"
+        if dov:
+            out[r["id"].lower()] = {"id": r["id"], "dovod": dov, "film": r["rodic"] or ""}
+    return list(out.values())
+
+
+def prehlad(con, cfg: dict | None = None, vzorka: int = VZORKA) -> dict:
+    cfg = cfg or {}
+    _tabulky(con)
+    povol, posud = povolene_rucne(con), {r[0].lower(): r for r in con.execute("SELECT id, typ, kategoria, dobre FROM zamietnute_verdikt")}
+    skupiny: dict[str, dict] = {}
+
+    def skup(nazov: str, kam: str) -> dict:
+        return skupiny.setdefault(nazov, {"kategoria": nazov, "kam": kam, "pocet": 0, "dobre": 0, "spravne": 0, "vzorka": []})
+
+    for k in _klipy_zamietnute(con, cfg):
+        if k["id"].lower() in povol:
+            continue
+        nazov, kam = kategoria(k["dovod"])
+        g = skup(nazov, kam)
+        g["pocet"] += 1
+        if k["id"].lower() in posud:
+            pass
+        elif len(g["vzorka"]) < vzorka:
+            g["vzorka"].append({"typ": "klip", "id": k["id"], "dovod": k["dovod"], "film": k["film"],
+                                "nahlad": "/api/zamietnute/nahlad?id=" + k["id"]})
+    try:
+        filmy = con.execute("SELECT id, dovod FROM ia_filmy WHERE stav='preskoceny' ORDER BY cas DESC").fetchall()
+    except sqlite3.Error:
+        filmy = []
+    for fid, dov in filmy:
+        nazov, kam = kategoria(dov)
+        g = skup(nazov, kam)
+        g["pocet"] += 1
+        if fid.lower() in posud:
+            pass
+        elif len(g["vzorka"]) < vzorka:
+            g["vzorka"].append({"typ": "film", "id": fid, "dovod": dov, "film": fid,
+                                "nahlad": f"https://archive.org/services/img/{fid}", "odkaz": f"https://archive.org/details/{fid}"})
+    for v in posud.values():   # počty posúdení podľa kategórie (aj filmy, ktoré už nie sú v stave „preskočený“)
+        skup(v["kategoria"], next((k for _, n, k in KATEGORIE if n == v["kategoria"]), ""))["dobre" if v["dobre"] else "spravne"] += 1
+    out = sorted(skupiny.values(), key=lambda g: -g["pocet"])
+    for g in out:
+        n = g["dobre"] + g["spravne"]
+        g["navrh"] = ""
+        if n >= MIN_POSUDENYCH and g["dobre"] / n > PODIEL_NAVRH:
+            g["navrh"] = (f"Vrátil si {g['dobre']} z {n} posúdených ({100 * g['dobre'] // n} %): filter je tu pravdepodobne príliš prísny. "
+                          f"Navrhujem uvoľniť: {g['kam'] or 'príslušný prah'}.")
+    return {"dovody": out, "spolu": sum(g["pocet"] for g in out), "povolenych": len(povol)}
+
+
+def posud(con, typ: str, ident: str, dobre: bool, dovod: str = "") -> None:
+    """Zapíše posúdenie. dobre=True: klip ide do hlasovania, film sa pri ďalšom sťahovaní spracuje bez filtra obsahu."""
+    _tabulky(con)
+    now = dt.datetime.now().isoformat(timespec="seconds")
+    nazov = kategoria(dovod)[0]
+    con.execute("INSERT OR REPLACE INTO zamietnute_verdikt VALUES(?,?,?,?,?)", (ident, typ, nazov, int(dobre), now))
+    if dobre and typ == "klip":
+        con.execute("INSERT OR REPLACE INTO rucne_povolene VALUES(?,?)", (ident, now))
+    elif dobre and typ == "film":
+        con.execute("UPDATE ia_filmy SET stav='povolene', dovod='ručne povolené' WHERE id=?", (ident,))
+    con.commit()
+
+
+def nahlad_klip(con, ident: str) -> bytes | None:
+    """JPEG z jednej snímky klipu (cache v output/.nahlady-zamietnute)."""
+    r = con.execute("SELECT subor FROM klipy WHERE id=?", (ident,)).fetchone()
+    if not r:
+        return None
+    f = Z.absf(r["subor"])
+    if not f.exists():
+        return None
+    CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    c = CACHE_DIR / (re.sub(r"[^A-Za-z0-9_-]", "_", ident) + ".jpg")
+    if not c.exists():
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", "1", "-i", str(f), "-frames:v", "1", "-vf", "scale=360:-2", str(c)])
+        if not c.exists():
+            subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(f), "-frames:v", "1", "-vf", "scale=360:-2", str(c)])
+    return c.read_bytes() if c.exists() else None

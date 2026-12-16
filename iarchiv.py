@@ -502,6 +502,30 @@ def prefetch(http, lim: Limiter, ident: str, kol: dict | None = None, pn: dict |
     return out
 
 
+def spracuj_povolene(con, http, rng: random.Random, per_film: int, clip_s: float, kol: dict, lim: Limiter) -> int:
+    """Filmy, ktoré používateľ v karte „Zamietnuté“ označil ako dobré (stav 'povolene'): bez filtra obsahu, ostáva licencia a kontrola súboru."""
+    try:
+        ids = [r[0] for r in con.execute("SELECT id FROM ia_filmy WHERE stav='povolene'")]
+    except Exception:  # noqa: BLE001
+        return 0
+    added = 0
+    for ident in ids:
+        try:
+            lim.wait()
+            md = http.get(IA_META + ident).json()
+            st, info = judge(ident, md, kol)
+            if st != "ok":
+                mark(con, ident, "preskoceny", "ručne povolené, ale: " + info["dovod"])
+                continue
+            n = process_film(con, http, ident, md, info, "", "", rng, per_film, clip_s, Z.KAT / "ia_raw")
+            mark(con, ident, "ok" if n else "bez-klipov", "ručne povolené", n)
+            added += n
+        except Exception as e:  # noqa: BLE001
+            print(f"  ! povolený film {ident}: {e}")
+            mark(con, ident, "chyba", str(e)[:80])
+    return added
+
+
 def cmd_ia(con, pridaj: int = 24, pauza: float = 1.5, seed=None, http=None, per_film: int = 4, clip_s: float = 6.0,
            max_filmov: int = 60, rows: int = 100, dry: bool = False, vlakna: int = 4) -> int:
     """Dotiahne až `pridaj` nových klipov z viacerých kolekcií Archive (KOLEKCIE). Preskúmané filmy sa zapamätajú (aj zamietnuté).
@@ -524,6 +548,8 @@ def cmd_ia(con, pridaj: int = 24, pauza: float = 1.5, seed=None, http=None, per_
             print(f"  (náhľad bez CLIP: {e})")
     pool = ThreadPoolExecutor(max_workers=max(1, vlakna))
     try:
+        if not dry:
+            added += spracuj_povolene(con, http, rng, per_film, clip_s, kol, lim)
         for _ in range(max_filmov * 2):   # poistka proti nekonečnému hľadaniu
             if added >= pridaj or looked >= max_filmov:
                 break

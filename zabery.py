@@ -1091,7 +1091,11 @@ def zamietnute_z_db(db: Path, ludia_max: float = 0.0) -> set[str]:
     try:
         con = sqlite3.connect(f"file:{db.as_posix()}?mode=ro", uri=True, timeout=30)
         try:
-            return zamietnute(con) | s_ludmi(con, ludia_max)
+            try:
+                povol = {r[0].lower() for r in con.execute("SELECT id FROM rucne_povolene")}
+            except sqlite3.Error:
+                povol = set()
+            return zamietnute(con) | (s_ludmi(con, ludia_max) - povol)
         finally:
             con.close()
     except sqlite3.Error:
@@ -1130,7 +1134,11 @@ def _stock_ok(r) -> bool:
 
 
 def all_clips(con: sqlite3.Connection, exclude: set[str] | None = None, aj_nezmerane: bool = False) -> list:
-    ex = {x.lower() for x in exclude or set()} | zamietnute(con) | s_ludmi(con) | vyradene_kvalitou(con) | (set() if aj_nezmerane else nezmerane(con))  # ľudia/tvár (CLIP), kvalita: nikdy, aj v hlasovaní
+    try:   # klip, ktorý používateľ v karte „Zamietnuté“ označil ako dobrý, sa pustí do hlasovania (veto hlas=0 a nezmerané ostáva)
+        povol = {r[0].lower() for r in con.execute("SELECT id FROM rucne_povolene")}
+    except sqlite3.Error:
+        povol = set()
+    ex = {x.lower() for x in exclude or set()} | zamietnute(con) | ((s_ludmi(con) | vyradene_kvalitou(con)) - povol) | (set() if aj_nezmerane else nezmerane(con))  # ľudia/tvár (CLIP), kvalita: nikdy, aj v hlasovaní
     return [r for r in con.execute(f"SELECT * FROM klipy WHERE {zdroj_sql()}")
             if _stock_ok(r) and r["id"].lower() not in ex and Path(r["subor"]).stem.lower() not in ex and absf(r["subor"]).exists()]
 
