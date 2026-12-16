@@ -257,6 +257,8 @@ zabery:
 # Vstup: hoď dlhé video (napr. 4-minútový klip) do footage/vstup/. Pri ďalšej dávke (týždenný beh, render) sa samo
 # nareže na klipy 5–10 s na výšku 1080x1920 (bez strihov, tmy a rozmazaných kúskov) + varianty (iný výrez a rýchlosť).
 vstup:
+  cut: 0.16            # prah prestrihu: snímka s väčšou zmenou rozdelí zdroj na čisté úseky
+  fade: 0.25           # fade-in/out: okrajové snímky s jasom mimo ±25 % mediánu úseku sa odrežú (0 = vypnuté)
   min_s: 5
   max_s: 10
   dlzka_s: 7          # cieľová dĺžka klipu

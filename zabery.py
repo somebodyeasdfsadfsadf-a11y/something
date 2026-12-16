@@ -143,13 +143,38 @@ def frames(path: Path, start: float = 0, dur: float | None = None) -> list[dict]
     return out
 
 
-def segments(fr: list[dict], clip_s: float = 6.0, min_s: float = 2.5, cut: float = 0.16, dark: float = 0.03,
-             max_s: float | None = None, blur: float = 0.0) -> list[tuple[int, int]]:
+def seg_prah(kluc: str, default: float) -> float:
+    """Prah strihu/fade z config.yaml (vstup.cut, vstup.fade); bez konfigurácie predvolená hodnota."""
+    try:
+        return float((_cfg().get("vstup") or {}).get(kluc, default))
+    except (TypeError, ValueError):
+        return default
+
+
+def orez_fade(fr: list[dict], a: int, b: int, fade: float) -> tuple[int, int]:
+    """Zo začiatku a konca úseku odreže fade-in/out: snímky, ktorých jas sa líši od mediánu úseku o viac než fade (relatívne)."""
+    if fade <= 0 or b - a < 4:
+        return a, b
+    js = sorted(f["jas"] for f in fr[a:b])
+    med = js[len(js) // 2]
+    tol = fade * max(med, 0.05)
+    while a < b and abs(fr[a]["jas"] - med) > tol:
+        a += 1
+    while b > a and abs(fr[b - 1]["jas"] - med) > tol:
+        b -= 1
+    return a, b
+
+
+def segments(fr: list[dict], clip_s: float = 6.0, min_s: float = 2.5, cut: float | None = None, dark: float = 0.03,
+             max_s: float | None = None, blur: float = 0.0, fade: float | None = None) -> list[tuple[int, int]]:
     """Rozdelí video na úseky bez strihu, bez tmy (vrecko) a bez prudkého švihu, potom na kúsky ~clip_s sekúnd.
     max_s = kúsok nikdy nepresiahne túto dĺžku; blur > 0 = vyradí rozmazané snímky (ostrosť < blur × medián videa).
-    Vracia (od, do) v indexoch snímok."""
+    Prestrih vnútri klipu rozdelí zdroj na čisté úseky (kratké sa zahodia), fade-in/out na okrajoch úseku sa odreže (fade, 0 = vypnuté).
+    Prahy: vstup.cut (predvolene 0.16), vstup.fade (predvolene 0.25) v config.yaml. Vracia (od, do) v indexoch snímok."""
     if not fr:
         return []
+    cut = seg_prah("cut", 0.16) if cut is None else cut
+    fade = seg_prah("fade", 0.25) if fade is None else fade
     med = sorted(f["diff"] for f in fr)[len(fr) // 2]
     med_sharp = sorted(f["ostrost"] for f in fr)[len(fr) // 2]
     bad = [f["jas"] < dark or f["diff"] > max(cut, 4 * med)
@@ -163,6 +188,7 @@ def segments(fr: list[dict], clip_s: float = 6.0, min_s: float = 2.5, cut: float
     out = []
     per, mn = clip_s * AFPS, min_s * AFPS
     for a, b in runs:
+        a, b = orez_fade(fr, a, b, fade)
         if b - a < mn:
             continue
         k = max(1, round((b - a) / per))
@@ -1029,7 +1055,7 @@ def _stock_ok(r) -> bool:
 
 
 def all_clips(con: sqlite3.Connection, exclude: set[str] | None = None) -> list:
-    ex = {x.lower() for x in exclude or set()} | zamietnute(con)
+    ex = {x.lower() for x in exclude or set()} | zamietnute(con) | s_ludmi(con)   # ľudia/tvár (CLIP): nikdy, aj v hlasovaní
     return [r for r in con.execute(f"SELECT * FROM klipy WHERE {zdroj_sql()}")
             if _stock_ok(r) and r["id"].lower() not in ex and Path(r["subor"]).stem.lower() not in ex and absf(r["subor"]).exists()]
 
@@ -1516,7 +1542,7 @@ def counts(con: sqlite3.Connection) -> dict:
 PAGE = """<!doctype html><html lang="sk"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>LaVide – zábery</title><style>
 body{margin:0;background:#111;color:#eee;font:15px system-ui,sans-serif;display:flex;flex-direction:column;align-items:center}
-#top{padding:10px;opacity:.8}#wrap{position:relative;height:72vh;aspect-ratio:9/16;background:#000;border-radius:12px;overflow:hidden}
+#top{padding:10px;opacity:.8}#wrap{position:relative;height:72vh;max-width:96vw;aspect-ratio:9/16;background:#000;border-radius:12px;overflow:hidden}
 video{width:100%;height:100%;object-fit:contain;background:#000}#info{max-width:560px;text-align:center;padding:8px;font-size:13px;opacity:.75}
 #btns{display:flex;gap:14px;margin:8px}button{font-size:20px;padding:14px 30px;border:0;border-radius:10px;cursor:pointer}
 #no{background:#c0392b;color:#fff}#yes{background:#27ae60;color:#fff}#undo{background:#444;color:#ddd;font-size:15px}
@@ -1545,7 +1571,7 @@ function rate(){const m=(Date.now()-start)/60000;$('rate').textContent=done?`${d
 function next(){cur=q.shift();t0=Date.now();if(!cur){$('wrap').style.display='none';$('btns').style.display='none';$('done').style.display='block';
  $('dmsg').textContent=(stav.ano+stav.nie)?`Všetko odhlasované (${stav.ano} áno, ${stav.nie} nie). Ďalšie nájdeš tlačidlom nižšie.`:'Zatiaľ nič na hlasovanie.';return}
  $('wrap').style.display='';$('btns').style.display='';$('done').style.display='none';
- $('v').onerror=()=>{if(cur){const c=cur;cur=null;seen.add(c.id);next()}};$('v').src='/video/'+encodeURIComponent(cur.id);$('v').load();sel=new Set((cur.niky||'').split(',').filter(Boolean));cur.sel=[...sel];
+ $('v').onloadedmetadata=()=>{const v=$('v');if(v.videoWidth&&v.videoHeight)$('wrap').style.aspectRatio=v.videoWidth+'/'+v.videoHeight};$('v').onerror=()=>{if(cur){const c=cur;cur=null;seen.add(c.id);next()}};$('v').src='/video/'+encodeURIComponent(cur.id);$('v').load();sel=new Set((cur.niky||'').split(',').filter(Boolean));cur.sel=[...sel];
  document.querySelectorAll('.chip').forEach(c=>c.classList.toggle('on',sel.has(c.dataset.n)));
  $('info').textContent=`${cur.id} · ${cur.zdroj}/${cur.poskytovatel||''} · hľadanie: ${cur.hladanie||'-'} · model P(áno) ${Math.round(cur.p*100)} % · stock ${cur.stock}${cur.film?` · film ${cur.film} skóre ${Math.round(cur.film_skore*100)} % (${cur.film_hlasov} hlasov)`:''} · ${cur.licencia||''} ${cur.autor||''}`}
 const seen=new Set();

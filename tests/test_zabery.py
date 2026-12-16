@@ -56,6 +56,16 @@ class TestSegments(unittest.TestCase):
         segs = zabery.segments(fr(20) + fr(20, jas=0.0) + fr(20), clip_s=5, min_s=2)
         self.assertTrue(all(b <= 20 or a >= 40 for a, b in segs))
 
+    def test_fade_in_out_trimmed(self):
+        f = [{"jas": 0.05 + 0.025 * i, "sytost": 0.2, "ostrost": 0.05, "diff": 0.01} for i in range(8)]   # fade-in
+        f += fr(40)
+        f += [{"jas": 0.3 - 0.03 * i, "sytost": 0.2, "ostrost": 0.05, "diff": 0.01} for i in range(8)]   # fade-out
+        (a, b), = zabery.segments(f, clip_s=60, min_s=2, fade=0.25)
+        self.assertGreaterEqual(a, 6)
+        self.assertLessEqual(b, len(f) - 4)
+        (a2, b2), = zabery.segments(f, clip_s=60, min_s=2, fade=0)
+        self.assertEqual((a2, b2), (0, len(f)))
+
     def test_short_dropped(self):
         self.assertEqual(zabery.segments(fr(5), clip_s=6, min_s=2.5), [])
 
