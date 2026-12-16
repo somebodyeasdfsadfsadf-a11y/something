@@ -25,6 +25,9 @@ class Pravidla(unittest.TestCase):
         self.assertFalse(kamera._posudok(1280, 720, 120, 2.0, N, 1080, 1920, 0.0, 0.8)[0])  # pásky filmovej pásky
         self.assertTrue(kamera._posudok(1280, 720, 120, 2.0, N, 1080, 1920, 0.1, 0.1)[0])
         self.assertFalse(kamera._posudok(1280, 720, 120, 2.0, N, 1080, 1920, 0.0, 0.0, 0.22)[0])  # dierky filmovej pásky
+        self.assertFalse(kamera._posudok(1280, 720, 120, 2.0, N, 1080, 1920, 0.0, 0.0, 0.0, 0.03)[0])  # čiernobiely
+        self.assertEqual(kamera.peciatka("vhs", "v1", 1080, 1920, N, 1000, "x.ttf"), "")   # pečiatka len na handycam
+        self.assertIn("drawtext", kamera.peciatka("handycam", "v1", 1080, 1920, N, 1000, "x.ttf"))
 
     def test_ucet_filter(self):
         self.assertEqual(kamera.filter_pre(N, "tt-noc"), "vhs")

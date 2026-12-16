@@ -1116,7 +1116,8 @@ def render_one(cfg: dict, al: dict, v: dict, audio: Path, out: Path, preview: bo
                "colorbalance=rs=0.04:bs=-0.04:rh=0.03:bh=-0.03,noise=alls=14:allf=t,vignette=PI/4.5,")
     if lb:
         font = ff_path(cfg["_dir"] / (rc.get("fonts_dir") or "fonts") / "Inter-Bold.otf")
-        vf += kamera.peciatka(kam, v["video_id"], W, H, lbn, lb_dole, font) + ","
+        pec = kamera.peciatka(kam, v["video_id"], W, H, lbn, lb_dole, font)
+        vf += pec + "," if pec else ""
     dim = v["style"].get("dim", 0.25)
     fontsdir = rc.get("fonts_dir")
     sub = f"ass='{ff_path(ass)}'" + (f":fontsdir='{ff_path(cfg['_dir'] / fontsdir)}'" if fontsdir else "")
