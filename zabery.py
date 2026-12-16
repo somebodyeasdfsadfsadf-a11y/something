@@ -623,7 +623,7 @@ def cmd_sync(con: sqlite3.Connection) -> int:
                           licencia=r.get("licence", ""), licencia_url=r.get("licence_url", ""),
                           kredit=int(r.get("attribution_required") == "ano"))
     con.commit()
-    print(f"  -> zaevidované existujúce zábery: {n}")
+    print(f"  -> súbory z priečinkov, ktoré ešte neboli v katalógu: {n} (stiahnuté klipy sa zapisujú hneď)")
     return n
 
 
@@ -1020,7 +1020,7 @@ def cerstve_na_ucet(cfg: dict, con: sqlite3.Connection | None = None, db: Path |
     con = con or connect(db or base / "footage" / "katalog" / "katalog.sqlite")
     try:
         zc = cfg.get("zabery") or {}
-        pk = Picker(con, exclude=set((cfg.get("render") or {}).get("exclude_clips") or []), min_p=zc.get("min_p", 0.45),
+        pk = Picker(con, exclude=set((cfg.get("render") or {}).get("exclude_clips") or []), min_p=zc.get("min_p", 0.0),
                     potvrdit=zc.get("potvrdit_zdroje") or [])
         out = {}
         for u in (((cfg.get("publish") or {}).get("buffer") or {}).get("ucty") or []):
@@ -1230,11 +1230,12 @@ def kompatibilne(ref, r) -> bool:
 
 class Picker:
     """Výber záberu pre dávku videí.
-    Pravidlá: hlas NIE = nikdy; hlas ÁNO a vlastné majú prednosť; neodhlasované z internetu len ak model dáva P(áno) >= min_p;
+    Pravidlá: hlas NIE = nikdy; hlas ÁNO a vlastné majú prednosť; neodhlasovaný klip, ktorý prešiel filtrom, je použiteľný hneď
+    (model P(áno) ho len radí; zabery.min_p > 0 by ho vyradil, predvolene 0 = jedna vrstva filtra);
     v každom okne 3 videí aspoň 1 vlastný záber (ak existuje); ten istý záber v dávke až keď sa minú ostatné;
     nedávno použité (pouzitia) sú penalizované; dva po sebe nie z toho istého surového videa."""
 
-    def __init__(self, con: sqlite3.Connection, seed: str = "", min_p: float = 0.45, exclude: set[str] | None = None,
+    def __init__(self, con: sqlite3.Connection, seed: str = "", min_p: float = 0.0, exclude: set[str] | None = None,
                  today: dt.date | None = None, potvrdit: list[str] | None = None, vlastne_podiel: float = 1 / OWN_EVERY,
                  kapelove_niky: list[str] | None = None, zaloha_penalta: float = 0.8, stock_podiel: float = 0.2, jeden_film: bool = True, film_prieskum: float = 0.15):
         self.con, self.rng, self.min_p = con, random.Random(seed), min_p
@@ -1614,9 +1615,13 @@ def _zostrih_variantu(cfg: dict, con: sqlite3.Connection, pk: "Picker", v: dict,
     rows = [r for r in rows if r["id"] in prof]
     vyradene: list[str] = []
     if len(rows) >= 3:   # zábery, ktoré ani po dorovnaní nesedia k zvyšku (iná scéna, iné svetlo), von (jedno kolo voči mediánu)
-        c = ZS.ciel([prof[r["id"]] for r in rows])
-        zle = [r for r in rows if (lambda fj: fj[0] > zn["max_farba"] or fj[1] > zn["max_jas"])(
-            ZS.vzdialenost(prof[r["id"]], c, zn["max_zisk"]))]
+        # cieľ farby podľa filmu prvého záberu (on určuje video); zmes rôznych filmov by dala cieľ, ku ktorému nesedí nik
+        jadro = [r for r in rows if r["rodic"] and r["rodic"] == rows[0]["rodic"]]
+        c = ZS.ciel([prof[r["id"]] for r in (jadro if len(jadro) >= 3 else rows)])
+        vz = {r["id"]: ZS.vzdialenost(prof[r["id"]], c, zn["max_zisk"]) for r in rows}
+        zle = [r for r in rows if vz[r["id"]][0] > zn["max_farba"] or vz[r["id"]][1] > zn["max_jas"]]
+        # najviac tretina záberov von (tie najhoršie): kontrola dolaďuje, video nezhodí
+        zle = sorted(zle, key=lambda r: -max(vz[r["id"]][0] / zn["max_farba"], vz[r["id"]][1] / zn["max_jas"]))[:len(rows) // 3]
         vyradene += [r["id"] for r in zle]
         rows = [r for r in rows if r not in zle]
     if vyradene:
@@ -1681,7 +1686,7 @@ ZLOG_FIELDS = ["video_id", "datum", "nika", "strih", "zaber_typ", "pocet_zaberov
 
 
 def apply_to_variants(cfg: dict, variants: list[dict], record: bool = True, db: Path | None = None,
-                      log_csv: Path | None = None, build: bool = True) -> list[dict]:
+                      log_csv: Path | None = None, build: bool = True, uz_v_davke: list[dict] | None = None) -> list[dict]:
     """Volá lavide.py render: zábery variantov nahradí výberom z katalógu (podľa niky riadku captions.csv).
     Strih (jeden / dva / rytmus) sa strieda po variantoch; viac záberov sa spojí do jedného videa (montáž), ktoré
     lavide.py použije ako klip. Do variantu aj do strategy/zabery-log.csv sa zapíše strih, typ záberu a použité klipy.
@@ -1705,7 +1710,7 @@ def apply_to_variants(cfg: dict, variants: list[dict], record: bool = True, db: 
         excl |= nekvalitne_klipy(cfg, con) - schvalene_ano(con)   # tá istá (jediná) kontrola kvality ako pri sťahovaní; ÁNO ju prebije
 
     def make_picker() -> Picker:
-        return Picker(con, seed=variants[0].get("video_id", ""), exclude=excl, min_p=zc.get("min_p", 0.45),
+        return Picker(con, seed=variants[0].get("video_id", ""), exclude=excl, min_p=zc.get("min_p", 0.0),
                       potvrdit=zc.get("potvrdit_zdroje") or [], vlastne_podiel=float(zc.get("vlastne_podiel", 1 / OWN_EVERY)),
                       kapelove_niky=zc.get("kapelove_niky"), zaloha_penalta=float(zc.get("zaloha_penalta", 0.8)),
                       stock_podiel=float(zc.get("stock_podiel", 0.2)), jeden_film=bool(zc.get("jeden_film", True)),
@@ -1742,7 +1747,7 @@ def apply_to_variants(cfg: dict, variants: list[dict], record: bool = True, db: 
         veto = zamietnute(con) | {x.lower() for x in excl}
         return [v for v in variants if Path(str(v.get("clip", ""))).stem.lower() not in veto]
     acct_used: dict[str, set[str]] = {}
-    v_zostrihoch: set[str] = set()
+    v_zostrihoch: set[str] = {skupina(k) for x in uz_v_davke or [] for k in str(x.get("klipy") or "").split(",") if k}
     strihy = [x for x in zc.get("strihy", list(STRIHY)) if x in STRIHY] or ["jeden"]
     out, seen, zlog = [], set(), []
     today = dt.date.today().isoformat()

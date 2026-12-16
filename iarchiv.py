@@ -95,7 +95,7 @@ PRED_ZAKAZANE = ["comedy", "comedies", "feature film", "drama", "serial", "episo
                  "war", "political", "campaign", "propaganda", "military", "sales", "training", "interview", "speech", "ceremony",
                  "nasa connect", "destination tomorrow", "briefing", "press conference", "mission control", "animation", "simulation"]
 # 2026-12-16: ľudia sú povolení (astronaut, crew, student už nie sú zakázané slová); deti vyraďuje CLIP na každom klipe
-PRED_MIN_SKORE = 1
+PRED_MIN_SKORE = 0   # 2026-12-16: zamieta sa len záporné skóre (zakázané slovo); film bez slov (skóre 0) prejde
 MIN_ZHODA = 0.25   # 2026-12-16: 0.35 falošne zamietalo mestá, ulice, vodu (jeden tag v popise = 0.25)
 
 # Slová v metadátach (2026-12-16): vyraďujú LEN zjavne nevhodné filmy. Obsah záberu (deti, alkohol, fajčenie, text) posudzuje CLIP
@@ -716,6 +716,11 @@ def oznac_na_preposudenie(con) -> int:
                     con.execute("DELETE FROM obsah_vyradene WHERE dovod NOT LIKE 'zjavne nevhodný%'")
                 except Exception:  # noqa: BLE001  tabuľka ešte neexistuje
                     pass
+            if nazov == "skore0-2026-12-16":
+                try:   # klipy stiahnutých filmov označené len pre skóre 0 sa vrátia do hlasovania
+                    con.execute("DELETE FROM obsah_vyradene WHERE dovod LIKE 'obsah: skóre 0 %'")
+                except Exception:  # noqa: BLE001  tabuľka ešte neexistuje
+                    pass
             con.execute("INSERT INTO migracie VALUES(?, ?)", (nazov, dt.datetime.now().isoformat(timespec="seconds")))
             con.commit()
         n += len(ids)
@@ -724,7 +729,8 @@ def oznac_na_preposudenie(con) -> int:
 
 # (názov migrácie, dôvody zamietnutia, ktoré sa posúdia znova). Nová migrácia = nový riadok, staré sa nespustia znova.
 MIGRACIE = [("prefiltre-2026-12-16", STARE_DOVODY),
-            ("tema-2026-12-16b", re.compile(r"^zhoda s témou"))]   # prah 0.35 a len téma hľadania -> najlepšia téma, prah 0.25
+            ("tema-2026-12-16b", re.compile(r"^zhoda s témou")),
+            ("skore0-2026-12-16", re.compile(r"^obsah: skóre 0 "))]   # min_skore 1 -> 0: neutrálny film (bez slov) sa nezamieta
 
 
 def relevancia_stiahnutych(con, http, pauza: float) -> int:

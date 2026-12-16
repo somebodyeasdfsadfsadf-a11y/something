@@ -300,5 +300,5 @@ archiv:
   # Bezpečnostný zákaz: kolekcie, z ktorých sa nikdy nebere (vlogs je zakázaná natvrdo aj v kóde, tu sa dajú pridať ďalšie)
   zakazane_kolekcie: [vlogs]
   predfilter:
-    min_skore: 1
+    min_skore: 0          # 2026-12-16: zamieta sa len záporné skóre (aspoň jedno zakázané slovo prevažuje)
     min_zhoda: 0.25        # 2026-12-16: zhoda s najlepšou témou filmu (nie len s témou hľadania)
