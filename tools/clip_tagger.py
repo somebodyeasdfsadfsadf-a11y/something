@@ -220,6 +220,13 @@ def text_bank(enc) -> dict[str, list]:
 
 def run(con, enc, n_frames: int = 5, all_: bool = False, limit: int = 0) -> int:
     rows = [r for r in zabery.all_clips(con, aj_nezmerane=True) if all_ or not r["ext_json"]]
+    # klipy, ktoré výber práve vyradil len preto, že CLIP ešte nemá príznak deti (inak by sa nikdy nedoohodnotili)
+    videne = {r["id"] for r in rows}
+    vyr = zabery.vyradene_kvalitou(con)
+    for r in con.execute("SELECT * FROM klipy WHERE zdroj != 'vlastne' AND hlas IS NOT 0"):
+        if r["id"] not in videne and r["id"].lower() not in vyr and '"deti"' not in (r["ext_json"] or "") \
+                and zabery.absf(r["subor"]).exists():
+            rows.append(r)
     if limit:
         rows = rows[:limit]
     if not rows:
