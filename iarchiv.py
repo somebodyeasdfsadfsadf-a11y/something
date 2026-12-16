@@ -173,8 +173,12 @@ def bad_content(meta: dict) -> bool:
     return bool(BAD.search(txt))
 
 
-def best_file(files: list[dict], min_h: int = MIN_H, max_mb: int = MAX_MB) -> dict | None:
-    """Najlepšie rozlíšenie z mp4 (h.264/MPEG4); súbory bez rozmerov a príliš veľké sa preskočia."""
+PREF_H = 720   # cieľové rozlíšenie zdroja: z dostatočne ostrých súborov sa berie najmenší (rýchlejšie sťahovanie)
+
+
+def best_file(files: list[dict], min_h: int = MIN_H, max_mb: int = MAX_MB, pref_h: int = PREF_H) -> dict | None:
+    """Mp4 (h.264/MPEG4) s výškou >= pref_h a najmenšou veľkosťou; ak taký nie je, najvyššie rozlíšenie nad min_h.
+    Súbory bez rozmerov a príliš veľké sa preskočia."""
     ok = []
     for f in files:
         n = str(f.get("name", "")).lower()
@@ -184,6 +188,9 @@ def best_file(files: list[dict], min_h: int = MIN_H, max_mb: int = MAX_MB) -> di
             continue
         if n.endswith(".mp4") and "/" not in n and h >= min_h and w >= h * 1.0 - 1 and 0 < size <= max_mb * 1e6:
             ok.append((h, size, f))
+    dost = [t for t in ok if t[0] >= pref_h]
+    if dost:
+        return min(dost, key=lambda t: (t[1], -t[0]))[2]
     return max(ok, key=lambda t: (t[0], t[1]))[2] if ok else None
 
 
