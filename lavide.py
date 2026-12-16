@@ -1577,23 +1577,6 @@ def assign_times(cfg: dict, order: list[dict], start: dt.date | None, taken: set
     return out
 
 
-def slots(cfg: dict, n: int, start: dt.date | None, taken: set[str]) -> list[dt.datetime]:
-    sc = cfg["schedule"]
-    tz = ZoneInfo(sc.get("timezone", "Europe/Bratislava"))
-    day = start or (dt.datetime.now(tz).date() + dt.timedelta(days=1))
-    times = [dt.time.fromisoformat(t) for t in sc.get("times", ["18:00"])]
-    out = []
-    while len(out) < n:
-        for t in times[: sc.get("per_day", len(times))]:
-            when = dt.datetime.combine(day, t, tzinfo=tz)
-            if when.isoformat() not in taken:
-                out.append(when)
-            if len(out) == n:
-                break
-        day += dt.timedelta(days=1)
-    return out
-
-
 def caption(cfg: dict, v: dict, i: int) -> str:
     """Popis + hashtagy; čo neprejde PR-bezpečnosťou (bezpecnost.yaml), nahradí sa bezpečným."""
     return bezpecnost.oprav_popis(cfg, v, _caption(cfg, v, i), i)

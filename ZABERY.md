@@ -39,7 +39,7 @@ Hoď videá z mobilu do `footage/vlastne/`. **Názov priečinka = tag**: `footag
 `lavide.py render` (aj týždenný beh) sa katalógu spýta sám, keď existuje `footage/katalog/katalog.sqlite`. Pre každé video podľa niky z `captions.csv`:
 1. vlastný záber k nike, kým sa v dávke neopakuje,
 2. inak záber s najnižšou cenou: stock skóre, (1 − P(áno)), bonus za ÁNO a za zhodu niky, penalizácia za použitie v posledných 21 dňoch, za opakovanie v dávke a za dva klipy po sebe z toho istého surového videa,
-3. **každé 3. video v dávke má vlastný záber** (ak nejaký existuje).
+3. **aspoň `zabery.vlastne_podiel` (0,7) videí v dávke má vlastný záber** (ak nejaký existuje).
 
 Použitia sa zapisujú (tabuľka `pouzitia`), aby sa zábery točili. Bez katalógu funguje render ako doteraz.
 
@@ -105,7 +105,7 @@ Polovica je zdroj (vlastné 0,05, Wikimedia 0,4, Pexels/Pixabay 0,7–0,75), pol
 | Pixabay (záloha) | Content License: zadarmo, bez uvedenia autora, dá sa upravovať; zakázané samostatné predávanie, klamlivé použitie, rozpoznateľné osoby v nemorálnom kontexte, značky na tovar | áno | API (`PIXABAY_API_KEY`) |
 | Wikimedia Commons | podľa súboru; berieme len CC0/PD (a s `--allow-by` CC BY s uvedením autora), nikdy BY-SA/NC/ND | áno, menej lesklé | `tools/archive_fetch.py` + `zabery.py sync` |
 | Mixkit | Free License dovoľuje sociálne siete aj hudobné videá bez uvedenia autora, ale podmienky (bod 9.10) zakazujú skripty/boty na hromadné sťahovanie | len ručne: pár klipov do `footage/stock/mixkit/` + riadok do `zdroje.csv`, potom `zabery.py sync` | ručne |
-| **Internet Archive (hlavný zdroj)** | berie sa len kolekcia Prelinger Archives (verejná doména) alebo položka s PD/CC0 URL a rokom ≤ 1930; licenciu zadanú nahrávajúcim bez roka nebereme; zvuk sa zahadzuje | áno, málo používané retro zábery (4:3 480p sa orezáva na 9:16, zrno a farby pridá render) | `iarchiv.py` (volá ho `zabery.py` automaticky) |
+| **Internet Archive (hlavný zdroj)** | berie sa len kolekcia Prelinger Archives (verejná doména) alebo položka s PD/CC0 URL a rokom ≤ 1930 (v praxi sa ale berú len farebné filmy od 1950, pozri nižšie); licenciu zadanú nahrávajúcim bez roka nebereme; zvuk sa zahadzuje | áno, málo používané retro zábery (celý záber v pôvodnom pomere, letterbox 9:16, zrno a farby pridá render) | `iarchiv.py` (volá ho `zabery.py` automaticky) |
 
 Sťahovanie je zdvorilé: oficiálne API, po jednom, pauza 2 s medzi požiadavkami (`--pauza`), rešpektuje `Retry-After`, identifikácia je len odkaz na projekt (`LAVIDE_CONTACT` ho môže nahradiť verejným https odkazom, napr. stránkou kapely). E-mail sa neposiela nikdy, skript ho ignoruje.
 
@@ -116,7 +116,7 @@ Rozpoznateľní ľudia v záberoch z internetu: nepoužívaj ich tak, aby to pô
 
 ## Internet Archive ako hlavný zdroj (`iarchiv.py`)
 
-`zabery.py` (aj panel) najprv zavolá `iarchiv.py`: dopyty podľa tém (noc, ulica, mesto, dážď, okno, retro), kontrola licencie v metadátach, filter (dĺžka ≥ 40 s, výška ≥ 480 px, dátový tok, bez reklám, vojny, detí, alkoholu), výber úsekov bez strihu a tmy, orez na 9:16 s náhodným posunom výrezu a jemným odšumením. Každý preskúmaný film sa zapíše do tabuľky `ia_filmy` (aj zamietnutý, s dôvodom), takže sa nič nerobí dvakrát.
+`zabery.py` (aj panel) najprv zavolá `iarchiv.py`: dopyty podľa tém (noc, ulica, mesto, dážď, okno, retro), kontrola licencie v metadátach, filter (dĺžka ≥ 40 s, výška ≥ 480 px, dátový tok, bez reklám, vojny, detí, alkoholu), výber úsekov bez strihu a tmy, jemné odšumenie; celý záber v pôvodnom pomere (bez orezu, letterbox ho vloží do zvislého rámu). Berú sa len farebné filmy od 1950 (Prelinger, color; náhľad s nízkou sýtosťou sa nesťahuje), predfilter obsahu a zhoda tagov filmu s témou riadi výber filmov a CLIP tvorí náhľad. Každý preskúmaný film sa zapíše do tabuľky `ia_filmy` (aj zamietnutý, s dôvodom), takže sa nič nerobí dvakrát.
 
 - `python iarchiv.py stav`: koľko filmov prešlo a prečo ostatné nie. `python iarchiv.py --len-meta`: suchý beh bez sťahovania.
 - **Opakovanie**: záber z Archive sa na jednom TikTok účte nepoužije dvakrát (evidencia na účet je v `zabery.py`, `zabery.ucet_znovu_po_dni`), na inom účte smie.
