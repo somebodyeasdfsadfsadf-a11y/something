@@ -356,3 +356,11 @@ class TestZnovaPosudene(Temp):
         iarchiv.mark(self.con, "film_a", "preskoceny", "nevhodný obsah (reklama, ľudia v ťažkej téme, alkohol ...)", 0, "voda", "nasa")
         iarchiv.cmd_ia(self.con, pridaj=2, pauza=0, seed=1, http=FakeHttp(f), per_film=2, max_filmov=1)
         self.assertEqual(self.con.execute("SELECT stav FROM ia_filmy WHERE id='film_a'").fetchone()[0], "ok")
+
+
+class TestRelevancia(unittest.TestCase):
+    def test_prednaska_z_biologie_neprejde(self):
+        pn = iarchiv.pred_nastavenie()
+        self.assertFalse(iarchiv.predfilter({"title": "Fundamentals of Biology, Lecture 3", "description": "life on earth and nature"}, pn)[0])
+        self.assertTrue(iarchiv.predfilter({"title": "[Home Movies: San Francisco]", "description": "street scenes"}, pn)[0])
+        self.assertTrue(iarchiv.predfilter({"title": "Western U.S. travel", "subject": ["highway", "river"]}, pn)[0])

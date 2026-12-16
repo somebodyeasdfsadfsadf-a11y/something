@@ -86,12 +86,12 @@ THEME_TAGS = {
     "vesmir": ["earth", "orbit", "aurora", "sun", "moon", "nebula", "space", "lightning", "clouds", "planet", "galaxy", "satellite"],
 }
 # Predfilter obsahu z metadát (title, subject, description, genre); prepisuje sa v config.yaml (archiv.predfilter)
-PRED_POVOLENE = ["documentary", "travelogue", "travel", "scenic", "nature", "landscape", "city", "urban", "town", "street",
+PRED_POVOLENE = ["home movie", "home movies", "unedited footage", "outtakes", "documentary", "travelogue", "travel", "scenic", "nature", "landscape", "city", "urban", "town", "street",
                  "traffic", "transportation", "railroad", "train", "harbor", "river", "lake", "ocean", "mountain", "forest",
                  "sunset", "skyline", "bridge", "industry", "factory", "architecture", "aerial", "highway", "airport", "sky",
                  "space", "earth", "orbit", "aurora", "moon", "planet", "nebula", "galaxy", "satellite", "weather", "storm", "volcano"]
 PRED_ZAKAZANE = ["comedy", "comedies", "feature film", "drama", "serial", "episode", "newsreel", "news", "cartoon", "animation",
-                 "trailer", "commercial", "advertisement", "western", "musical", "romance", "starring", "directed by", "cast",
+                 "trailer", "commercial", "advertisement", "musical", "romance", "starring", "directed by", "cast",
                  "war", "political", "campaign", "propaganda", "military", "sales", "training", "interview", "speech", "ceremony",
                  "nasa connect", "destination tomorrow", "briefing", "press conference", "mission control", "animation", "simulation"]
 # 2026-12-16: ľudia sú povolení (astronaut, crew, student už nie sú zakázané slová); deti vyraďuje CLIP na každom klipe
@@ -268,14 +268,22 @@ def pred_nastavenie() -> dict:
     return n
 
 
-def predfilter(meta: dict, nast: dict | None = None) -> tuple[bool, int, str]:
-    """Posúdi obsah filmu len z metadát: skóre = povolené slová - 2 x zakázané slová. (ok, skóre, dôvod pre denník)"""
+VZDELAVACIE = ["lecture", "lectures", "lesson", "lessons", "course", "telecourse", "tutorial", "seminar", "biology", "chemistry",
+               "physics", "mathematics", "math", "physiology", "genetics", "algebra", "grammar", "panel discussion",
+               "symposium", "webinar", "podcast", "sermon"]
+
+
+def predfilter(meta: dict, nast: dict | None = None) -> tuple[bool, float, str]:
+    """Relevantnosť filmu z metadát: povolené slovo +1, zakázané -2; od 2026-12-16 aj vzdelávacie slovo (prednáška, biológia,
+    kurz ...) v NÁZVE alebo predmetoch -2, takže prednáška z biológie s jedným „nature“ v popise už neprejde. (ok, skóre, dôvod)"""
     nast = nast or pred_nastavenie()
     silne, slabe = _text_filmu(meta)
-    txt = silne + " " + slabe
-    pov, zak = _pocet(nast["povolene"], txt), _pocet(nast["zakazane"], txt)
-    skore = len(pov) - 2 * len(zak)
-    dov = f"skóre {skore} (povolené: {', '.join(pov[:6]) or '-'}; zakázané: {', '.join(zak[:6]) or '-'})"
+    pov_s = _pocet(nast["povolene"], silne)
+    pov_w = [w for w in _pocet(nast["povolene"], slabe) if w not in pov_s]
+    zak = _pocet(nast["zakazane"], silne + " " + slabe)
+    vzd = _pocet(VZDELAVACIE, silne)
+    skore = len(pov_s) + len(pov_w) - 2 * len(zak) - 2 * len(vzd)
+    dov = (f"skóre {skore:g} (povolené: {', '.join((pov_s + pov_w)[:6]) or '-'}; zakázané: {', '.join((zak + vzd)[:6]) or '-'})")
     return skore >= nast["min_skore"], skore, dov
 
 
@@ -641,6 +649,7 @@ def cmd_ia(con, pridaj: int = 24, pauza: float = 1.5, seed=None, http=None, per_
         if not dry:
             added += spracuj_povolene(con, http, rng, per_film, clip_s, kol, lim)
             oznac_na_preposudenie(con)
+            relevancia_stiahnutych(con, http, pauza)
         znova: dict[tuple[str, str], list[str]] = {}
         if not dry:
             for i, t, k in con.execute("SELECT id, COALESCE(tema,''), COALESCE(kolekcia,'') FROM ia_filmy WHERE stav='znova' "
@@ -718,7 +727,20 @@ MIGRACIE = [("prefiltre-2026-12-16", STARE_DOVODY),
             ("tema-2026-12-16b", re.compile(r"^zhoda s témou"))]   # prah 0.35 a len téma hľadania -> najlepšia téma, prah 0.25
 
 
-def spatne_oznac(con, http=None, pauza: float = 1.0, dry: bool = False) -> tuple[int, int]:
+def relevancia_stiahnutych(con, http, pauza: float) -> int:
+    """Raz (2026-12-16): už stiahnuté filmy sa posúdia novým predfiltrom (vzdelávacie filmy, prednášky) a klipy nevhodných
+    sa vyradia z hlasovania aj výberu (obsah_vyradene, nič sa nemaže). Zhoda s témou sa tu neposudzuje."""
+    con.execute("CREATE TABLE IF NOT EXISTS migracie(nazov TEXT PRIMARY KEY, cas TEXT)")
+    if con.execute("SELECT 1 FROM migracie WHERE nazov='relevancia-2026-12-16'").fetchone():
+        return 0
+    _, n = spatne_oznac(con, http, pauza=pauza / 2, len_obsah=True)
+    con.execute("INSERT OR IGNORE INTO migracie VALUES('relevancia-2026-12-16', ?)", (dt.datetime.now().isoformat(timespec="seconds"),))
+    con.commit()
+    print(f"  -> spätná kontrola stiahnutých filmov: {n} klipov z nevhodných filmov vyradených")
+    return n
+
+
+def spatne_oznac(con, http=None, pauza: float = 1.0, dry: bool = False, len_obsah: bool = False) -> tuple[int, int]:
     """Prejde už stiahnuté filmy, znova posúdi ich obsah z metadát a klipy tých nevhodných OZNAČÍ (tabuľka obsah_vyradene;
     nič nemaže, hlasy ostávajú). Vracia (preskúmaných filmov, označených klipov)."""
     con.execute(SCHEMA)
@@ -736,7 +758,7 @@ def spatne_oznac(con, http=None, pauza: float = 1.0, dry: bool = False) -> tuple
         n_f += 1
         ok, skore, dov = predfilter(meta, pn)
         _t, zh, tg = tema_filmu(meta, tema or "mesto")
-        dovod = "" if ok and zh >= pn["min_zhoda"] else ("obsah: " + dov if not ok else f"zhoda s témou {tema} {zh}")
+        dovod = "" if ok and (len_obsah or zh >= pn["min_zhoda"]) else ("obsah: " + dov if not ok else f"zhoda s témou {tema} {zh}")
         zapis_zhodu(con, ident, zh, tg)
         if not dovod:
             continue
