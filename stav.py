@@ -239,6 +239,16 @@ def davky(cfg: dict, root: Path = ROOT) -> dict:
     return out
 
 
+def cistenie(root: Path = ROOT) -> dict:
+    """Posledné čistenie disku (cistenie-stav.json): kedy, koľko súborov a miesta sa uvoľnilo, voľné miesto, posledný dry-run."""
+    try:
+        d = json.loads((root / "cistenie-stav.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        d = {}
+    d = d if isinstance(d, dict) else {}
+    return {"posledne": d.get("posledne") or {}, "ukaz": d.get("ukaz") or {}}
+
+
 def fronta_buffer(cfg: dict) -> dict:
     try:
         import gui
@@ -337,7 +347,7 @@ def prehlad(cfg: dict, job: dict, root: Path = ROOT, now: dt.datetime | None = N
                       "hotovo": r.get("hotovo"), "celkom": r.get("celkom"), "od": r.get("bezi_od", ""), "zdroj": r.get("zdroj", "")}
                      for r in zive],
             "procesy": procesy, "posledne_behy": posledne_behy(cfg, root, now, bd),
-            "katalog": katalog(), "davky": davky(cfg, root), "buffer": fronta_buffer(cfg),
+            "katalog": katalog(), "cistenie": cistenie(root), "davky": davky(cfg, root), "buffer": fronta_buffer(cfg),
             "chyby": {"denník": nove, "stare": stare, "log": [] if log_stary else log_r, "log_stary": log_r if log_stary else [],
                       "log_cas": log_cas, "hranica_h": CHYBA_STARA_H},
             "blokatory": blokatory(cfg), "verzia": verzia(root)}

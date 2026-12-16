@@ -278,3 +278,13 @@ Pravidlá výberu (`zabery.py`):
 - Na jednom TikTok účte sa ten istý kúsok (aj jeho variant) nepoužije znova (`zabery.ucet_znovu_po_dni: 0` = nikdy); keď nie sú čerstvé zábery, radšej menej videí. Panel ukazuje, koľko čerstvých záberov na účet ostáva.
 - Pri nedostatku čerstvých záberov sa cez oficiálne API (Pixabay/Pexels, kľúč v `.env`) stiahnu nové stock klipy (`zabery.dopln_stock`). Vlastné zábery majú prednosť (`zabery.vlastne_podiel`).
 - Kapelové zábery len pri hudobných nikách (`zabery.kapelove_niky`), texty ostávajú z pohľadu poslucháča.
+
+## Čistenie disku (cistenie.py)
+
+Raz denne (automatika „Čistenie disku“, 4:30; v Linuxe cez panel) sa zmažú nepotrebné súbory: testovacie vzorky `output/<pieseň>/T*.mp4` a náhľady staršie než 2 dni, zamietnuté videá, neplatné a nepoužité zostrihy (`footage/katalog/montaze`), staré logy a záznamy `stav-beh`. Limity sú v `config.yaml` v sekcii `cleanup`.
+Nikdy sa nemaže: schválené, čakajúce na schválenie, naplánované a zverejnené videá, zložka na zverejnenie, katalóg záberov (klipy, hlasy), modely CLIP, `.env`, vlastné zábery, vstup, archív a piesne (kontrolujú to testy).
+
+    python cistenie.py --ukaz    # len vypíše, čo by sa zmazalo (dry-run)
+    python cistenie.py           # zmaže a vypíše, koľko miesta sa uvoľnilo
+
+Posledné čistenie a uvoľnené miesto je v paneli v karte Stav (tam sú aj tlačidlá „Vyčistiť teraz“ a „Len ukáž“).

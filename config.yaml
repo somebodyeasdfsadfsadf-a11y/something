@@ -243,6 +243,14 @@ cleanup:
   reserve_gb: 10
   keep_batches: 2
   keep_top: 20
+  # Denné čistenie (cistenie.py; automatika "cistenie" raz denne, ručne `python cistenie.py [--ukaz]`, tlačidlo v karte Stav).
+  # Maže len chybné a staré súbory: vzorky T* a náhľady, zamietnuté videá, neplatné/nepoužité zostrihy, staré logy.
+  # Nikdy: schválené, čakajúce, naplánované a zverejnené videá, katalóg záberov, modely CLIP, .env, vlastné zábery.
+  sample_dni: 2          # testovacie vzorky (output/<pieseň>/T*.mp4) a náhľady staršie než toto
+  zamietnute_dni: 2      # zamietnuté (NIE) videá, ktoré nie sú v rade na zverejnenie
+  montaze_dni: 14        # cache zostrihov (footage/katalog/montaze), ktorú nepoužíva žiadne video
+  logy_dni: 30           # logy a záznamy stav-beh staršie než toto
+  logy_max_mb: 50        # log nad touto veľkosťou sa skráti na posledný 1 MB
 
 # Katalóg záberov. potvrdit_zdroje: vlastné klipy, ktorých cesta obsahuje tento text, idú do videí až po ÁNO
 # v rýchlom hlasovaní (karta Zábery). Canvas slučky a oficiálny klip: najprv vzorka na 👍/👎, potom aktivácia.
