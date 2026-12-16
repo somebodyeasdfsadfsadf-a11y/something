@@ -19,7 +19,8 @@ class Pravidla(unittest.TestCase):
         self.assertAlmostEqual(kamera.zoom(640, 480, 1080, 1920), 1.6875)
         self.assertTrue(kamera._posudok(640, 480, 120, 2.0, N, 1080, 1920)[0])
         self.assertFalse(kamera._posudok(480, 360, 120, 2.0, N, 1080, 1920)[0])   # 480x360 -> 2,25x, výška 360
-        self.assertFalse(kamera._posudok(1280, 720, 10, 2.0, N, 1080, 1920)[0])   # tmavé
+        self.assertFalse(kamera._posudok(1280, 720, 3, 2.0, N, 1080, 1920)[0])    # takmer čierne
+        self.assertTrue(kamera._posudok(1280, 720, 20, 2.0, N, 1080, 1920)[0])    # nočný záber je povolený
         self.assertFalse(kamera._posudok(1280, 720, 120, 0.2, N, 1080, 1920)[0])  # rozmazané
         self.assertFalse(kamera._posudok(1280, 720, 120, 2.0, N, 1080, 1920, 0.9, 0.0)[0])  # titulná karta, logo, text
         self.assertFalse(kamera._posudok(1280, 720, 120, 2.0, N, 1080, 1920, 0.0, 0.8)[0])  # pásky filmovej pásky
