@@ -6,7 +6,7 @@ Pravidlá (aktualizácia sa nikdy nezablokuje a nič sa nestratí):
   - predtým sa všetko lokálne zálohuje: commity, ktoré nie sú v main, do vetvy zaloha/<čas>; zmenené súbory (aj neuložené)
     a nesledované súbory, ktoré by main prepísal, do zaloha-aktualizacie/<čas>/ (mimo gitu),
   - lokálne zmeny sa potom vrátia: súbor, ktorý main nezmenil, ostane tvoj; zmenený na oboch stranách sa zlúči
-    (dáta v strategy/: oba riadky; nastavenia .yaml: pri spore tvoja hodnota; kód: verzia z main, tvoja je v zálohe),
+    (dáta v strategy/: oba riadky; nastavenia .yaml: po riadkoch, pri spore tvoja hodnota; staršia kópia z main = main; kód: verzia z main, tvoja je v zálohe),
   - ignorované súbory (footage/, output/, .env, katalóg) sa nikdy nemažú ani neprepisujú.
 
 Výsledok poslednej kontroly je v aktualizacia-stav.json (karta Stav ukazuje čas kontroly a verziu).
@@ -210,6 +210,42 @@ def _yaml_ok(b: bytes) -> bool:
         return False
 
 
+def _vyries_spory(text: bytes) -> bytes:
+    """Spory v nastaveniach (výstup merge-file --diff3) po riadkoch: riadok, ktorý zmenil len PC, ostane z PC; ktorý zmenil
+    len main, je z main; zmenený na oboch stranách = tvoje nastavenie z PC. Keď sa bloky líšia počtom riadkov, platí main."""
+    out, blok, cast = [], {"o": [], "z": [], "m": []}, ""
+    for riadok in text.split(b"\n"):
+        if riadok.startswith(b"<<<<<<< ") and not cast:
+            cast = "o"
+        elif riadok.startswith(b"||||||| ") and cast == "o":
+            cast = "z"
+        elif riadok == b"=======" and cast in ("o", "z"):
+            cast = "m"
+        elif riadok.startswith(b">>>>>>> ") and cast == "m":
+            o, z, m = blok["o"], blok["z"], blok["m"]
+            if len(o) == len(m) == len(z):
+                out += [oi if mi == zi else (mi if oi == zi else oi) for oi, zi, mi in zip(o, z, m)]
+            elif len(o) == len(m):
+                out += o
+            else:
+                out += m
+            blok, cast = {"o": [], "z": [], "m": []}, ""
+        elif cast:
+            blok[cast].append(riadok)
+        else:
+            out.append(riadok)
+    return b"\n".join(out)
+
+
+def _stara_kopia(root: Path, ciel_ref: str, cesta: str, obsah: bytes) -> bool:
+    """Lokálny súbor je len staršia verzia z histórie main (nie tvoja zmena)?"""
+    hl = _lf(obsah)
+    for h in _out(root, "log", "--format=%H", "-n", "300", ciel_ref, "--", cesta).splitlines():
+        if _lf(_blob(root, h, cesta)) == hl:
+            return True
+    return False
+
+
 def _zluc(root: Path, cesta: str, nase: bytes, baza: bytes | None, ich: bytes) -> tuple[bytes, str]:
     """Obe strany zmenili ten istý súbor. Dáta (strategy/): oba riadky ostanú (union). Nastavenia (.yaml/.json/.env…):
     3-cestné zlúčenie, pri spore vyhráva hodnota z PC (tvoje nastavenie). Kód: verzia z main (tvoja je v zálohe)."""
@@ -223,9 +259,11 @@ def _zluc(root: Path, cesta: str, nase: bytes, baza: bytes | None, ich: bytes) -
         a, o, b = Path(d) / "a", Path(d) / "o", Path(d) / "b"
         a.write_bytes(_lf(nase)); o.write_bytes(_lf(baza) or b""); b.write_bytes(_lf(ich))
         kw = {"creationflags": NO_WINDOW} if NO_WINDOW else {}
-        r = subprocess.run(["git", "merge-file", "-p", "--union" if data else "--ours", str(a), str(o), str(b)],
+        r = subprocess.run(["git", "merge-file", "-p", "--union" if data else "--diff3", str(a), str(o), str(b)],
                            capture_output=True, timeout=60, **kw)
         vysl = r.stdout if r.returncode >= 0 else b""
+    if vysl and nastavenie:
+        vysl = _vyries_spory(vysl)
     if not vysl or (nastavenie and not _yaml_ok(vysl)):
         return ich, "z main (zlúčenie nevyšlo, tvoja verzia je v zálohe)"
     if b"\r\n" in ich or b"\r\n" in nase:
@@ -279,6 +317,8 @@ def _prejdi_na_main(root: Path, vetva: str, ciel_ref: str, head: str, teraz_vetv
         elif _lf(nase) == _lf(zaklad):       # PC súbor nezmenil: platí main (už je na disku)
             continue
         elif nase is None or ich is None:     # jedna strana zmazala, druhá zmenila: platí main, PC je v zálohe
+            z_main.append(c)
+        elif _stara_kopia(root, ciel_ref, c, nase):   # na PC len staršia kópia z main: platí main
             z_main.append(c)
         else:
             obsah, ako = _zluc(root, c, nase, zaklad, ich)

@@ -117,10 +117,10 @@ class TestAktualizacia(unittest.TestCase):
         g(self.pc, "config", "core.autocrlf", "true")
         g(self.pc, "checkout", "-q", "-f", "--", ".")
         self.novy_main({"config.yaml": "a: 2\nb: 2\n", "gui.py": "v2\n"})
-        zapis(self.pc, "config.yaml", "a: 1\r\nb: 5\r\n")   # susedné riadky = spor, vyhrá nastavenie z PC
+        zapis(self.pc, "config.yaml", "a: 1\r\nb: 5\r\n")   # susedné riadky: po riadkoch a: z main, b: z PC
         r = aktualizacia.aktualizuj(self.pc)
         self.assertEqual(r["vysledok"], "aktualizovane", r)
-        self.assertEqual((self.pc / "config.yaml").read_bytes(), b"a: 1\r\nb: 5\r\n")
+        self.assertEqual((self.pc / "config.yaml").read_bytes(), b"a: 2\r\nb: 5\r\n")
         self.assertEqual((self.pc / "gui.py").read_bytes(), b"v2\r\n")
 
     def test_nesledovany_subor_sa_zalohuje(self):
@@ -184,6 +184,19 @@ class TestAktualizacia(unittest.TestCase):
         r = aktualizacia.aktualizuj(self.pc)
         self.assertEqual(r["vysledok"], "aktualizovane", r)
         self.assertEqual(aktualizacia._rozrobene(self.pc), "")
+
+    def test_stara_kopia_nastavenia_berie_main(self):
+        self.novy_main({"config.yaml": "a: 1\nb: 3\n"})
+        self.novy_main({"config.yaml": "a: 5\nb: 4\n"})
+        g(self.pc, "fetch", "-q", "origin")
+        zapis(self.pc, "config.yaml", "a: 1\nb: 3\n")   # súbor na PC = staršia verzia z main
+        r = aktualizacia.aktualizuj(self.pc)
+        self.assertEqual((self.pc / "config.yaml").read_text(), "a: 5\nb: 4\n")
+        self.assertIn("config.yaml", r["sprava"])
+
+    def test_spory_po_riadkoch(self):
+        t = b"x\n<<<<<<< a\nk: pc\nl: 1\n||||||| o\nk: 0\nl: 1\n=======\nk: 0\nl: main\n>>>>>>> b\ny"
+        self.assertEqual(aktualizacia._vyries_spory(t), b"x\nk: pc\nl: main\ny")
 
     def test_treba_restart(self):
         aktualizacia.zapamataj(self.pc)
