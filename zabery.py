@@ -925,6 +925,7 @@ def zamietnute(con: sqlite3.Connection) -> set[str]:
     return out
 
 
+GRAFIKA_MAX = 0.25  # CLIP príznak grafika (mapa, titulná karta, text, logo) nad touto hodnotou = záber sa nevyberie
 LUDIA_MAX = 0.25   # CLIP príznak ľudia + tvár nad touto hodnotou = záber s ľuďmi, nevyberie sa (zabery.ludia_max, 0 = vypnuté)
 
 
@@ -940,7 +941,7 @@ def s_ludmi(con: sqlite3.Connection, prah: float = LUDIA_MAX) -> set[str]:
                 f = json.loads(r[2])
             except ValueError:
                 continue
-            if float(f.get("ludia", 0)) + float(f.get("tvar", 0)) >= prah:
+            if float(f.get("ludia", 0)) + float(f.get("tvar", 0)) >= prah or float(f.get("grafika", 0)) >= GRAFIKA_MAX:
                 out |= {r[0].lower(), Path(r[1].replace("\\", "/")).stem.lower()}
     except sqlite3.Error:
         pass
@@ -1077,17 +1078,44 @@ class Picker:
         return rows[0] if rows else None
 
 
-def montage(files: list[tuple[Path, float]], out: Path, W: int = 1080, H: int = 1920, fps: int = 30) -> bool:
-    """Spojí zábery (súbor, dĺžka) do jedného videa na výšku. Každý záber od začiatku, bez prechodov (tvrdý strih ako z mobilu)."""
+def jednotna_farba(f: Path, cielovy_jas: float = 100.0) -> str:
+    """Rovnaká farebná úprava pre všetky klipy jedného videa: jas sa doťahuje k rovnakej hodnote (gamma podľa meraného
+    jasu klipu), sýtosť sa stlmí a pridá sa rovnaký teplý odtieň, aby klipy z rôznych zdrojov vyzerali ako jedna sada."""
+    try:
+        import kamera
+        jas = kamera.merania(f)[0]
+    except Exception:  # noqa: BLE001  meranie nikdy nesmie zhodiť zostrih
+        jas = cielovy_jas
+    g = 1.0
+    if 8 < jas < 240:
+        g = max(0.75, min(1.8, math.log(jas / 255.0) / math.log(cielovy_jas / 255.0)))
+    return f"eq=gamma={g:.3f}:saturation=0.7,colorbalance=rm=0.03:gm=0.0:bm=-0.04:rh=0.02:bh=-0.03,"
+
+
+def montage(files: list[tuple[Path, float]], out: Path, W: int = 1080, H: int = 1920, fps: int = 30,
+            vojst: bool = False) -> bool:
+    """Spojí zábery (súbor, dĺžka) do jedného videa. Každý záber od začiatku, bez prechodov (tvrdý strih ako z mobilu).
+    vojst=True (letterbox): zdroj sa vojde celý do W x H (zvislé zábery dostanú čierne pruhy po bokoch, bez orezu)
+    a farba všetkých klipov sa zjednotí; inak sa zábery orežú na výplň (zvislé video)."""
     out.parent.mkdir(parents=True, exist_ok=True)
     cmd = ["ffmpeg", "-y", "-v", "error"]
     for f, d in files:
         cmd += ["-stream_loop", "-1", "-t", f"{d:.3f}", "-i", str(f)]
-    chains = "".join(f"[{i}:v]scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},fps={fps},setsar=1,"
-                     f"trim=duration={d:.3f},setpts=PTS-STARTPTS[v{i}];" for i, (_, d) in enumerate(files))
+    fit = (f"scale={W}:{H}:force_original_aspect_ratio=decrease,pad={W}:{H}:(ow-iw)/2:(oh-ih)/2:black" if vojst
+           else f"scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H}")
+    chains = "".join(f"[{i}:v]{fit},{jednotna_farba(f) if vojst else ''}fps={fps},setsar=1,"
+                     f"trim=duration={d:.3f},setpts=PTS-STARTPTS[v{i}];" for i, (f, d) in enumerate(files))
     cmd += ["-filter_complex", chains + "".join(f"[v{i}]" for i in range(len(files))) + f"concat=n={len(files)}:v=1:a=0[out]",
             "-map", "[out]", "-an", "-c:v", "libx264", "-crf", "18", "-preset", "veryfast", "-pix_fmt", "yuv420p", str(out)]
     return subprocess.run(cmd).returncode == 0 and out.exists()
+
+
+def _lb_aktivne(cfg: dict) -> bool:
+    try:
+        import kamera
+        return kamera.aktivne(cfg)
+    except Exception:  # noqa: BLE001
+        return False
 
 
 ZLOG_FIELDS = ["video_id", "datum", "nika", "strih", "zaber_typ", "pocet_zaberov", "zdroje", "klipy", "vlastny"]
@@ -1174,7 +1202,10 @@ def apply_to_variants(cfg: dict, variants: list[dict], record: bool = True, db: 
         else:
             h = hashlib.sha1("|".join(f"{r['id']}:{d:.2f}" for r, d in zip(rows, plan)).encode()).hexdigest()[:10]
             clip = base / "footage" / "katalog" / "montaze" / f"m-{h}.mp4"
-            if build and not clip.exists() and not montage(list(zip(files, [d + 0.4 for d in plan])), clip):
+            lb16 = _lb_aktivne(cfg)
+            clip = clip.with_name(clip.stem + "-16x9.mp4") if lb16 else clip
+            if build and not clip.exists() and not montage(list(zip(files, [d + 0.4 for d in plan])), clip,
+                                                           *((1920, 1080) if lb16 else ()), vojst=lb16):
                 clip, rows, strih = files[0], rows[:1], "jeden"
         typ = vzhlad(rows[0])
         v["clip"], v["zdroj"], v["klip_id"] = str(clip), rows[0]["zdroj"], rows[0]["id"]
