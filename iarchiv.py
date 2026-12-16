@@ -145,10 +145,10 @@ def search(http, kw: str, tier: str, rows: int, page: int) -> list[str]:
 
 
 def cut_clip(src: Path, out: Path, start: float, dur: float, pos: float) -> bool:
-    """9:16 výrez (pos 0..1 = posun doľava/doprava), jemné odšumenie, 1080x1920, bez zvuku."""
+    """Celý záber v pôvodnom pomere strán (bez orezu na 9:16; letterbox ho vloží do zvislého rámu), jemné odšumenie,
+    najviac 1280 px na šírku, bez zvuku. `pos` sa už nepoužíva (ostalo kvôli volajúcim)."""
     out.parent.mkdir(parents=True, exist_ok=True)
-    vf = (f"crop=trunc(ih*9/16/2)*2:ih:(iw-trunc(ih*9/16/2)*2)*{pos:.2f}:0,hqdn3d=2:1.5:3:3,"
-          "scale=1080:1920:flags=lanczos,setsar=1,fps=30,format=yuv420p")
+    vf = ("hqdn3d=2:1.5:3:3,scale='min(1280,iw)':-2:flags=lanczos,setsar=1,fps=30,format=yuv420p")
     cmd = ["ffmpeg", "-y", "-v", "error", "-ss", f"{start:.2f}", "-i", str(src), "-t", f"{dur:.2f}", "-an", "-vf", vf,
            "-c:v", "libx264", "-crf", "20", "-preset", "medium", "-movflags", "+faststart", str(out)]
     return subprocess.run(cmd).returncode == 0 and out.exists()

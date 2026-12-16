@@ -1308,6 +1308,8 @@ def apply_to_variants(cfg: dict, variants: list[dict], record: bool = True, db: 
     zc = cfg.get("zabery") or {}
     excl = set((cfg.get("render") or {}).get("exclude_clips") or [])
     excl |= s_ludmi(con, float(zc.get("ludia_max", LUDIA_MAX)))   # ľudia v zábere: nikdy (len ambientné zábery)
+    if _lb_aktivne(cfg):   # letterbox potrebuje celý zdroj: klipy už orezané na 9:16 sa nepoužijú (vlastné zvislé idú s pruhmi)
+        excl |= {r[0].lower() for r in con.execute("SELECT id FROM klipy WHERE vyska > sirka AND zdroj != 'vlastne'")}
 
     def make_picker() -> Picker:
         return Picker(con, seed=variants[0].get("video_id", ""), exclude=excl, min_p=zc.get("min_p", 0.45),

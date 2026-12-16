@@ -129,7 +129,7 @@ class TestRun(Temp):
         rows = self.con.execute("SELECT * FROM klipy WHERE zdroj='archive'").fetchall()
         self.assertEqual(len(rows), n)
         r = rows[0]
-        self.assertEqual((r["sirka"], r["vyska"]), (1080, 1920))
+        self.assertEqual((r["sirka"], r["vyska"]), (640, 480))  # celý zdroj bez orezu na 9:16
         self.assertEqual(r["kredit"], 0)
         self.assertIn("Public domain", r["licencia"])
         self.assertTrue(r["rodic"].startswith("ia:film_"))

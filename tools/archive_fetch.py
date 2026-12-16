@@ -148,7 +148,7 @@ def make_clips(c, src, n, seg, dur):
     for i, ss in enumerate(starts, 1):
         out = CLIPS / f"{c['id']}-{i}.mp4"
         cmd = ["ffmpeg", "-y", "-v", "error", "-ss", f"{ss:.2f}", "-i", str(src), "-t", str(seg), "-an",
-               "-vf", "scale=1080:1920:force_original_aspect_ratio=increase:flags=lanczos,crop=1080:1920,setsar=1,fps=30",
+               "-vf", "scale='min(1280,iw)':-2:flags=lanczos,setsar=1,fps=30",
                "-c:v", "libx264", "-crf", "20", "-preset", "medium", "-pix_fmt", "yuv420p", str(out)]
         if subprocess.run(cmd).returncode == 0 and out.exists(): made.append((out, ss))
     return made
