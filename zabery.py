@@ -1211,19 +1211,25 @@ def podobnost(a: dict[str, float], b: dict[str, float]) -> float | None:
     return sum(a.get(k, 0) * b.get(k, 0) for k in ks) / (na * nb)
 
 
-def kompatibilne(ref, r) -> bool:
+def kompatibilne(ref, r, volnost: int = 0) -> bool:
     """Patria dva klipy do jedného videa? Rovnaký pomer strán (4:3 / 16:9 ...), rovnaký druh zdroja (archív s archívom,
     stock so stockom), rovnaká téma (klip bez témy len z toho istého filmu) a z iného filmu aj podobný obsah podľa CLIP
     (kancelária s kanceláriou, ulica s ulicou), aby video nepreskakovalo medzi nesúvisiacimi scénami."""
-    if pomer(ref) != pomer(r):
-        return False
+    # volnost (keď prísne pravidlá nedajú dosť záberov): 1 = pomer strán sa nekontroluje (zostrih aj tak vyreže
+    # rovnaký formát) a iný film stačí s rovnakou témou; 2 = ktorýkoľvek klip rovnakého druhu zdroja (farbu dorovná zostrih)
     if (ref["zdroj"] in ZDROJE_STOCK) != (r["zdroj"] in ZDROJE_STOCK):
+        return False
+    if volnost >= 2:
+        return True
+    if volnost < 1 and pomer(ref) != pomer(r):
         return False
     if ref["rodic"] and ref["rodic"] == r["rodic"]:
         return True
     t1, t2 = tema_klipu(ref), tema_klipu(r)
     if not t1 or t1 != t2:
         return False
+    if volnost >= 1:
+        return True
     pod = podobnost(semantika(ref), semantika(r))
     return pod is None or pod >= SEM_MIN
 
@@ -1244,6 +1250,7 @@ class Picker:
         self.film_sk = filmy_skore(con)
         self.stock_podiel, self.stock_n, self.stock_flag = max(0.0, min(1.0, stock_podiel)), 0, False
         self.zaloha_penalta = zaloha_penalta
+        self.volnost = 0   # uvoľnenie pravidla „k sebe patriace zábery“ (kompatibilne), nastavuje zostrih
         self.banned: set[str] = set()   # skupiny záberov, ktoré sa na aktuálnom účte nesmú opakovať
         self.kap_niky = set(KAPELOVE_NIKY if kapelove_niky is None else kapelove_niky)
         self.niche_now = ""
@@ -1337,7 +1344,7 @@ class Picker:
         Vráti (klip, film) alebo (None, film)."""
         used = {skupina(r["id"]) for r in rows}
         av = [c for c in self._avail(niche) if skupina(c[0]["id"]) not in used and self._je_film(c[0])
-              and kompatibilne(rows[0], c[0])]
+              and kompatibilne(rows[0], c[0], self.volnost)]
         same = [c for c in av if c[0]["rodic"] == film]
         if not same:
             ref = [r for r in rows if r["rodic"] == film and r["jas"] is not None]
@@ -1364,7 +1371,7 @@ class Picker:
              filmy: set[str] | None = None, ref=None):
         allc = self._avail(niche)
         if ref is not None:   # ďalší záber videa: len klip, ktorý k prvému patrí (pomer strán, zdroj, téma)
-            allc = [c for c in allc if kompatibilne(ref, c[0]) and skupina(c[0]["id"]) not in {skupina(a) for a in avoid or ()}]
+            allc = [c for c in allc if kompatibilne(ref, c[0], self.volnost) and skupina(c[0]["id"]) not in {skupina(a) for a in avoid or ()}]
         if not allc:
             return None
         if filmy:   # prvý klip: archív len z filmov, ktoré majú dosť klipov na celé video
@@ -1568,7 +1575,7 @@ def _audio_piesne(cfg: dict, song: str) -> Path | None:
 
 
 def _zostrih_variantu(cfg: dict, con: sqlite3.Connection, pk: "Picker", v: dict, niche: str, dur: float, base: Path,
-                      build: bool):
+                      build: bool, zostava: int = 1):
     """Zábery a zostrih pre jedno video so strihom do rytmu. Vráti (rows, dĺžky záberov, súbor zostrihu) alebo None.
     Postup: plán strihov na dobách hudby -> výber k sebe patriacich záberov (s rezervou) -> vyradenie záberov, ktoré
     farbou alebo jasom nesedia -> poradie podľa podobnosti -> zostrih -> kontrola strihov a čiernych snímok
@@ -1579,15 +1586,27 @@ def _zostrih_variantu(cfg: dict, con: sqlite3.Connection, pk: "Picker", v: dict,
     zaber_s = float((v.get("style") or {}).get("strih_s") or zn["zaber_s"])
     doby = ZS.doby_hudby(_audio_piesne(cfg, v.get("song", "")), float(v.get("start", 0)), dur) if build else None
     plan = ZS.plan_strihov(dur, zaber_s, zn["prvy_s"], doby, zn["max_zaberov"])
-    rows = pk.pick_video(niche, len(plan) + 2)   # rezerva na zábery, ktoré nesedia farbou alebo majú zlý strih
-    uniq, videne = [], set()
-    for r in rows:
-        if skupina(r["id"]) not in videne:
-            videne.add(skupina(r["id"]))
-            uniq.append(r)
-    rows = uniq
-    if len(rows) < zn["min_zaberov"]:
-        print(f"  ! {vid}: len {len(rows)} k sebe patriacich záberov (treba {zn['min_zaberov']}), video sa nevyrobí")
+    potreba = len(plan) + 2
+    if zostava > 1:   # malý katalóg: každé video z dávky dostane svoj diel (zvyšok strihov dajú druhé výrezy klipov)
+        volne = len({skupina(c[0]["id"]) for c in pk.clips if skupina(c[0]["id"]) not in pk.banned})
+        potreba = max(zn["min_klipov"] + 1, min(potreba, volne // zostava))
+    rows = []
+    for vol in (0, 1, 2):   # málo k sebe patriacich záberov: najprv iný pomer strán a tá istá téma, potom celý archív
+        pk.volnost = vol
+        uniq, videne = [], set()
+        for r in pk.pick_video(niche, potreba):   # rezerva na zábery, ktoré nesedia farbou alebo majú zlý strih
+            if skupina(r["id"]) not in videne:
+                videne.add(skupina(r["id"]))
+                uniq.append(r)
+        if len(uniq) > len(rows):
+            rows = uniq
+        if len(rows) >= min(len(plan), potreba):
+            break
+    pk.volnost = 0
+    if vol and rows:
+        print(f"  · {vid}: k sebe patriacich záberov bolo málo, doplnené {'z rovnakej témy' if vol == 1 else 'z celého archívu'}")
+    if len(rows) < zn["min_klipov"]:
+        print(f"  ! {vid}: len {len(rows)} použiteľných záberov v katalógu (treba {zn['min_klipov']}), video sa nevyrobí")
         return None
     if not build:   # bez zostrihu (výber náhrady): súbor ešte neexistuje, vyrobí sa až pri build=True
         return rows[:len(plan)], plan, base / "footage" / "katalog" / "montaze" / f"z-caka-{vid}.mp4"
@@ -1621,11 +1640,32 @@ def _zostrih_variantu(cfg: dict, con: sqlite3.Connection, pk: "Picker", v: dict,
         vz = {r["id"]: ZS.vzdialenost(prof[r["id"]], c, zn["max_zisk"]) for r in rows}
         zle = [r for r in rows if vz[r["id"]][0] > zn["max_farba"] or vz[r["id"]][1] > zn["max_jas"]]
         # najviac tretina záberov von (tie najhoršie): kontrola dolaďuje, video nezhodí
-        zle = sorted(zle, key=lambda r: -max(vz[r["id"]][0] / zn["max_farba"], vz[r["id"]][1] / zn["max_jas"]))[:len(rows) // 3]
+        zle = sorted(zle, key=lambda r: -max(vz[r["id"]][0] / zn["max_farba"], vz[r["id"]][1] / zn["max_jas"]))[:max(0, min(len(rows) // 3, len(rows) - zn["min_klipov"] - 1))]
         vyradene += [r["id"] for r in zle]
         rows = [r for r in rows if r not in zle]
     if vyradene:
         print(f"  · {vid}: {len(vyradene)} záberov nesedí farbou/jasom k zvyšku videa, vynechané")
+    koniec, od_povodne = {}, {}
+    if len(rows) < len(plan):   # málo klipov: dlhší klip dá druhý záber z inej časti (iný výrez), strihy ostanú rýchle
+        druhe = []
+        d2 = zaber_s + 0.2
+        koniec: dict[str, float] = {}      # prvý výrez zdvojeného klipu nesmie prejsť do druhého
+        od_povodne: dict[str, float] = {}
+        for r in rows[1:]:   # prvý záber (háčik) ostáva celý
+            if len(rows) + len(druhe) >= len(plan):
+                break
+            f, L = files[r["id"]], dl[r["id"]]
+            a, b = 0.1, L / 2 + 0.05   # prvá a druhá polovica klipu, bez prekryvu
+            if L - b - 0.05 < d2:
+                continue
+            if all(ZS.prelinacka(f, max(0.0, o - 0.1), L / 2 - 0.1) == 0.0 for o in (a, b)):
+                k = f"{r['id']}#2"
+                druhe.append(dict(r) | {"id": k})
+                od[r["id"]], koniec[r["id"]], od_povodne[r["id"]] = a, b - 0.05, od[r["id"]]
+                files[k], dl[k], od[k], prof[k] = f, L, b, prof[r["id"]]
+        if druhe:
+            print(f"  · {vid}: {len(druhe)} klipov dá aj druhý záber z inej časti")
+            rows = rows + druhe
     lb16 = _lb_aktivne(cfg)
     for pokus in range(3):
         if len(rows) < zn["min_zaberov"]:
@@ -1636,11 +1676,17 @@ def _zostrih_variantu(cfg: dict, con: sqlite3.Connection, pk: "Picker", v: dict,
         use = rows[:len(plan)]
         poradie = ZS.zorad([prof[r["id"]] for r in use], 0, [r["rodic"] or r["id"] for r in use])   # prvý = háčik; filmy pokope
         use = [use[i] for i in poradie]
+        for i in range(1, len(use)):   # dva výrezy toho istého klipu nie hneď po sebe
+            if use[i]["id"].split("#")[0] == use[i - 1]["id"].split("#")[0]:
+                j = next((j for j in range(i + 1, len(use)) if use[j]["id"].split("#")[0] != use[i - 1]["id"].split("#")[0]
+                          and (j + 1 >= len(use) or use[j + 1]["id"].split("#")[0] != use[i]["id"].split("#")[0])), None)
+                if j is not None:
+                    use[i], use[j] = use[j], use[i]
         plan = plan[:len(use)]
         plan[-1] += 0.4   # chvost: render z neho nič neodreže náhodne (zostrih nie je o > 1 s dlhší než úryvok)
         c = ZS.ciel([prof[r["id"]] for r in use])
         zab = []
-        volne = [dl[r["id"]] - od[r["id"]] - 0.05 for r in use]
+        volne = [koniec.get(r["id"], dl[r["id"]]) - od[r["id"]] - 0.05 for r in use]
         dd, dlh = [], 0.0
         for d, vo in zip(plan, volne):   # krátky klip: čo sa nezmestí, ide do ďalšieho záberu (zostrih nesmie byť kratší)
             x = min(d + dlh, vo)
@@ -1652,6 +1698,12 @@ def _zostrih_variantu(cfg: dict, con: sqlite3.Connection, pk: "Picker", v: dict,
             x = min(dlh, volne[i] - dd[i])
             dd[i] += max(0.0, x)
             dlh -= max(0.0, x)
+        if dlh > 0.05 and koniec:   # druhé výrezy sú na tento rytmus prikrátke: bez nich, klipy znova celé
+            rows = [r for r in rows if "#" not in r["id"]]
+            od.update(od_povodne)
+            koniec.clear()
+            plan = ZS.plan_strihov(dur, zaber_s, zn["prvy_s"], doby, zn["max_zaberov"])
+            continue
         if dlh > 0.05:
             rows = [r for r in rows if dl[r["id"]] - od[r["id"]] >= max(plan)]   # príliš krátke klipy von a znova
             plan = ZS.plan_strihov(dur, zaber_s, zn["prvy_s"], doby, zn["max_zaberov"])
@@ -1668,15 +1720,18 @@ def _zostrih_variantu(cfg: dict, con: sqlite3.Connection, pk: "Picker", v: dict,
             return None
         zle = ZS.zle_zabery(clip, plan)
         if not zle:
-            return use, plan, clip
+            povodne = list({r["id"].split("#")[0]: r for r in use if "#" not in r["id"]}.values())
+            povodne += [r for r in rows if "#" not in r["id"] and r["id"] in {u["id"].split("#")[0] for u in use}
+                        and r not in povodne]
+            return povodne, plan, clip
         for i, dovod in zle.items():   # klip so strihom/čiernou vnútri sa už nikdy nepoužije
             print(f"  · {vid}: záber {use[i]['id']} vyradený ({dovod})")
             con.execute("CREATE TABLE IF NOT EXISTS strihy_zmerane(id TEXT PRIMARY KEY, n INTEGER)")
-            con.execute("INSERT OR REPLACE INTO strihy_zmerane VALUES(?,?)", (use[i]["id"].lower(), 1))
+            con.execute("INSERT OR REPLACE INTO strihy_zmerane VALUES(?,?)", (use[i]["id"].split("#")[0].lower(), 1))
         con.commit()
         clip.unlink(missing_ok=True)
-        bad = {use[i]["id"] for i in zle}
-        rows = [r for r in rows if r["id"] not in bad]
+        bad = {use[i]["id"].split("#")[0] for i in zle}
+        rows = [r for r in rows if r["id"].split("#")[0] not in bad]
         plan = ZS.plan_strihov(dur, zaber_s, zn["prvy_s"], doby, zn["max_zaberov"])
     print(f"  ! {vid}: zostrih neprešiel kontrolou strihov, video sa nevyrobí")
     return None
@@ -1763,7 +1818,7 @@ def apply_to_variants(cfg: dict, variants: list[dict], record: bool = True, db: 
         # zostrih: záber z inej montáže tej istej dávky sa neopakuje ani na inom účte (dve takmer rovnaké videá = spam)
         pk.banned = acct_used[ucet] | (v_zostrihoch if nk > 1 else set())
         if nk > 1:   # zostrih do rytmu (zostrih.py): rýchle strihy, jedna téma, jeden pomer strán, jedna farba
-            z = _zostrih_variantu(cfg, con, pk, v, niche, dur, base, build)
+            z = _zostrih_variantu(cfg, con, pk, v, niche, dur, base, build, zostava=len(variants) - i)
             if z is None:
                 continue
             rows, plan, clip = z

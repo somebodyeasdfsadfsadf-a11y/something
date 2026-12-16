@@ -1086,7 +1086,8 @@ def render_one(cfg: dict, al: dict, v: dict, audio: Path, out: Path, preview: bo
             ch, lb_dole = kamera.retazec(sw, sh, W, H, lbn, kam, v["video_id"])
             vf = f"{ch},fps={fps},"
         nk = int(v["style"].get("strih_klipy", 1))
-        if nk > 1 and not preview and len({x for x in str(v.get("klipy", "")).split(",") if x}) >= nk:
+        if nk > 1 and not preview and (v.get("strih") == "rytmus"
+                                       or len({x for x in str(v.get("klipy", "")).split(",") if x}) >= nk):
             pass  # katalóg už spojil nk rôznych záberov do jedného klipu (zabery.apply_to_variants)
         elif nk > 1 and not preview:
             multi = plan_rhythm_cut(cfg, v, audio, dur)
