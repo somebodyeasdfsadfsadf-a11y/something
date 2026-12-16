@@ -20,8 +20,8 @@ DEFAULTS = {
     "max_flat": 0.5,       # podiel snímok, kde 2 jasové úrovne tvoria > 80 % obrazu (titulná karta, logo, text, čierna)
     "peciatka": ["handycam"],  # filtre kamery, ktoré dostanú dátumovú pečiatku (predvolene len účet s handycam = tt-vnutro); [] = nikde
     "min_sat": 0.09,       # relatívna sýtosť snímky (bez tmavých pixelov) pod týmto = čiernobiela; viac v farba_snimky
-    # 2026-12-16: 0.14 a 0.5 zamietali bežné zábery (svetlá lampa pri okraji, vodorovné hrany stolov a budov)
-    "max_holes": 0.30,     # okraj obrazu (7 % šírky vľavo alebo vpravo) výrazne svetlejší ako stred = dierky filmovej pásky
+    # 2026-12-16: 0.14 a 0.5 zamietali bežné zábery (svetlý rám dverí pri okraji, okná a hrany budov); skutočné dierky 0.65+
+    "max_holes": 0.50,     # okraj obrazu (7 % šírky vľavo alebo vpravo) výrazne svetlejší ako stred = dierky filmovej pásky
     "max_strips": 0.67,    # podiel snímok s >= 3 ostrými vodorovnými skokmi jasu (pásik filmovej pásky, mriežka)
     "min_sharp": 0.95,     # priemer |Laplace| (testovací ostrý obraz 4.0, rozmazaný 0.9); klip je v renderi menší, stačí menej
     "y_center": 0.46,      # stred obrazu ako podiel výšky (mierne nad stredom)
@@ -83,6 +83,8 @@ def zoom(sw: int, sh: int, W: int, H: int) -> float:
 # pixelov, takže nočné a tmavé farebné zábery mali „sýtosť“ 0,00-0,08 a vyradili sa ako čiernobiele (28 z 41 farebných náhľadov).
 # Teraz: relatívna sýtosť (max-min)/max len cez pixely s jasom >= JAS_MIN (bez pruhov a tmy) a sépia = úzky rozsah odtieňa
 # okolo oranžovo-hnedej. Rozhoduje sa po snímkach (6 naprieč klipom) a klip je čiernobiely, len keď je tak väčšina snímok.
+MERANIE_VERZIA = 2    # zvýš pri zmene merania: klipy sa premerajú (2 = plochosť len s písmom, pásiky len ostré)
+PISMO_HRANY = 0.008   # podiel pixelov s ostrou hranou (|rozdiel jasu| > 60), od ktorého plochá snímka nesie text (titulky)
 JAS_MIN = 30          # pixely tmavšie ako toto (0-255) sa do farby nepočítajú (pruhy, tma, noc)
 SEPIA_ROZPTYL = 0.02  # podiel farebných pixelov s odtieňom > 30° od priemeru; sépia má takmer nulový
 SEPIA_ODTIEN = (20.0, 50.0)   # priemerný odtieň sépie v stupňoch (oranžovo-hnedá)
@@ -155,10 +157,16 @@ def merania(f: Path) -> tuple[float, float, float, float, float]:
     fr = raw[:3].astype(np.float32)  # jas a ostrosť z prvých ~3 s, ako doteraz
     lap = (fr[:, :-2, 1:-1] + fr[:, 2:, 1:-1] + fr[:, 1:-1, :-2] + fr[:, 1:-1, 2:] - 4 * fr[:, 1:-1, 1:-1])
     # plochosť: podiel snímok, kde 2 z 16 jasových úrovní tvoria > 80 % obrazu (titulná karta, logo, text, čierna)
-    plochost = sum(1 for x in raw if np.sort(np.bincount((x >> 4).ravel(), minlength=16) / x.size)[-2:].sum() > 0.8) / n
+    # (2026-12-16: a zároveň má ostré hrany písma; samé 2 úrovne bez písma je obloha, voda alebo tmavá scéna, nie karta.
+    #  Logá a grafiku bez textu posudzuje CLIP príznakom grafika.)
+    def _plocha(x) -> bool:
+        if np.sort(np.bincount((x >> 4).ravel(), minlength=16) / x.size)[-2:].sum() <= 0.8:
+            return False
+        return float((np.abs(np.diff(x.astype(np.int16), axis=1)) > 60).mean()) >= PISMO_HRANY
+    plochost = sum(1 for x in raw if _plocha(x)) / n
     # pásiky: snímky s >= 3 ostrými vodorovnými skokmi jasu (zložené zábery zo starej filmovej pásky)
     riadky = raw.astype(np.float32).mean(axis=2)
-    pasiky = float(((np.abs(np.diff(riadky, axis=1)) > 30).sum(axis=1) >= 3).mean())
+    pasiky = float(((np.abs(np.diff(riadky, axis=1)) > 45).sum(axis=1) >= 3).mean())   # 30 chytalo okná a police budov
     # dierky filmovej pásky: svetlé obdĺžniky na okraji (7 % šírky) viac ako v strede obrazu
     pas = max(1, int(w * 0.07))
     sv = lambda x: (x > 180).mean(axis=(1, 2))  # noqa: E731
@@ -173,7 +181,7 @@ def posudok_z_cache(f: Path, nast: dict, cache: dict, W: int = 1080, H: int = 19
     except OSError:
         return None
     m = cache.get(f"{f}|{st.st_size}|{int(st.st_mtime)}")
-    if not m or "farba" not in m or "dierky" not in m:
+    if not m or m.get("v") != MERANIE_VERZIA:
         return None
     return _posudok(m["w"], m["h"], m["jas"], m["ostrost"], nast, W, H, m.get("plochost", 0.0), m.get("pasiky", 0.0), m.get("dierky", 0.0), m["farba"])
 
@@ -184,7 +192,7 @@ def kvalita_ok(f: Path, nast: dict, W: int = 1080, H: int = 1920, cache: dict | 
     if cache is not None:
         st = f.stat()
         key = f"{f}|{st.st_size}|{int(st.st_mtime)}"
-        if key in cache and "dierky" in cache[key] and "farba" in cache[key]:  # staršie záznamy (stará sýtosť) sa premerajú
+        if key in cache and cache[key].get("v") == MERANIE_VERZIA:  # staršie záznamy (staré merania) sa premerajú
             m = cache[key]
             return _posudok(m["w"], m["h"], m["jas"], m["ostrost"], nast, W, H, m.get("plochost", 0.0), m.get("pasiky", 0.0), m.get("dierky", 0.0), m["farba"])
     sw, sh = rozmer(f)
@@ -194,13 +202,15 @@ def kvalita_ok(f: Path, nast: dict, W: int = 1080, H: int = 1920, cache: dict | 
     sat = list(farba(f, float(nast["min_sat"])))
     if cache is not None:
         cache[key] = {"w": sw, "h": sh, "jas": jas, "ostrost": ostr, "plochost": plochost, "pasiky": pasiky,
-                      "dierky": dierky, "farba": sat}
+                      "dierky": dierky, "farba": sat, "v": MERANIE_VERZIA}
     return _posudok(sw, sh, jas, ostr, nast, W, H, plochost, pasiky, dierky, sat)
 
 
 def _posudok(sw, sh, jas, ostr, nast, W, H, plochost=0.0, pasiky=0.0, dierky=0.0, sat=(1.0, 0.0)) -> tuple[bool, str]:
     if not isinstance(sat, (list, tuple)):
         sat = (float(sat), 1.0 if float(sat) < float(nast["min_sat"]) else 0.0)
+    if not sw or not sh:
+        return False, "súbor sa nedá prečítať (poškodený alebo bez obrazu)"
     if min(sw, sh) < nast["min_height"]:
         return False, f"malé rozlíšenie {sw}x{sh}"
     z = zoom(sw, sh, W, H)

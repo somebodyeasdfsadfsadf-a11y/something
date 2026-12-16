@@ -274,7 +274,7 @@ zabery:
 # Zostrih z viacerých záberov (zostrih.py): strih na dobe hudby, jeden pomer strán, zjednotená farba, kontrola strihov.
 zostrih:
   prvy_s: 2.0          # prvý záber (háčik sa musí prečítať)
-  min_zaberov: 8       # menej rôznych, k sebe patriacich záberov = video sa nevyrobí
+  min_zaberov: 6       # menej rôznych, k sebe patriacich záberov = video sa nevyrobí
   max_zaberov: 12
   max_farba: 0.35      # záber, ktorého farba ani po dorovnaní nesedí k zvyšku videa, sa vyradí
   max_jas: 0.30        # záber oveľa tmavší/svetlejší ako zvyšok videa sa vyradí

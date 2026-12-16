@@ -22,7 +22,7 @@ from pathlib import Path
 DEFAULTS = {
     "zaber_s": 1.4,        # cieľová dĺžka záberu (s); štýl môže mať vlastnú (styles[].strih_s)
     "prvy_s": 2.0,         # prvý záber (háčik sa musí prečítať)
-    "min_zaberov": 8,      # menej rôznych záberov = video sa nevyrobí (radšej nič ako pomalý alebo nesúvisiaci strih)
+    "min_zaberov": 6,      # menej rôznych záberov = video sa nevyrobí (radšej nič ako pomalý alebo nesúvisiaci strih)
     "max_zaberov": 12,
     "max_farba": 0.35,     # najväčšia vzdialenosť farby záberu od stredu videa (po dorovnaní); viac = záber nepatrí
     "max_jas": 0.30,       # najväčší rozdiel jasu záberu od mediánu videa (0-1)

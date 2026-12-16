@@ -570,8 +570,10 @@ def clip_source(f: Path) -> str:
     return "obal" if f.stem.lower() in {"cover", "obal"} else "ine"
 
 
-def list_clips(cfg: dict, song: str) -> dict[str, list[Path]]:
-    """Clips grouped by category: footage/vlastne/*, footage/stock/<song or common>/* ..."""
+def list_clips(cfg: dict, song: str, kontrola: bool = True) -> dict[str, list[Path]]:
+    """Clips grouped by category: footage/vlastne/*, footage/stock/<song or common>/* ...
+    kontrola=False: bez kontroly kvality (plán videí; zábery aj tak vyberá a kontroluje katalóg, zabery.apply_to_variants).
+    Jediná vrstva kontroly kvality je kamera.kvalita_ok, meraná raz na klip (cache) a uložená v katalógu."""
     dirs = [song_dir(cfg, song) / "footage", p(cfg, "footage")]
     groups: dict[str, list[Path]] = {}
     # render.exclude_clips: names of clips that look like ads (drone, timelapse, CGI) or are off-topic
@@ -598,7 +600,8 @@ def list_clips(cfg: dict, song: str) -> dict[str, list[Path]]:
                     continue
                 seen.add(key)
                 groups.setdefault(clip_source(f), []).append(f)
-    groups = filter_kvalita(cfg, groups)
+    if kontrola:
+        groups = filter_kvalita(cfg, groups)
     if not groups:
         cover = [f for f in song_dir(cfg, song).iterdir() if f.stem.lower() in {"cover", "obal"} and f.suffix.lower() in IMAGE_EXT]
         if cover:
@@ -796,7 +799,7 @@ def plan_variants_ucty(cfg: dict, song: str, live: list[dict], texts: dict, accs
 def plan_variants(cfg: dict, song: str, hooks: list[dict], n: int, seed: str, quiet: bool = False) -> list[dict]:
     """Balanced design: hooks get shares by weight, clips and overlay texts rotate without repeats."""
     rng = random.Random(seed)
-    groups = list_clips(cfg, song)
+    groups = list_clips(cfg, song, kontrola=False)   # len zástupné zábery plánu; skutočné vyberie katalóg (jedna kontrola)
     bad_clips, bad_texts = rejected_history(cfg, song)
     for k in list(groups):
         keep = [c for c in groups[k] if str(c) not in bad_clips]
