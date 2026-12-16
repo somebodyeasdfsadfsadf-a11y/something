@@ -335,5 +335,37 @@ class TestImport(Temp):
         self.assertTrue((zabery.KAT / "CO-NATOCIT.md").exists())
 
 
+class TestVeto(Temp):
+    def test_zamietnute_prezije_vynulovany_stlpec(self):
+        self.add("a")
+        self.add("b")
+        zabery.vote(self.con, "a", 0)
+        zabery.vote(self.con, "b", 0)
+        zabery.vote(self.con, "b", None)   # späť = už nie je zamietnutý
+        self.con.execute("UPDATE klipy SET hlas=NULL")   # napr. nový katalóg bez stĺpca hlas
+        self.con.commit()
+        self.assertEqual(zabery.zamietnute(self.con), {"a"})
+        self.assertEqual(zabery.zamietnute_z_db(zabery.DB_PATH), {"a"})
+        self.assertEqual([r["id"] for r in zabery.all_clips(self.con)], ["b"])
+
+    def test_ludia_su_tvrdy_filter_ale_vlastne_nie(self):
+        self.add("p")
+        self.add("o")
+        self.add("v", zdroj="vlastne")
+        self.add("nt")   # bez CLIP tagov
+        for cid, j in (("p", {"ludia": 0.4}), ("o", {"ludia": 0.05, "tvar": 0.02}), ("v", {"tvar": 0.9})):
+            self.con.execute("UPDATE klipy SET ext_json=? WHERE id=?", (json.dumps(j), cid))
+        self.con.commit()
+        self.assertEqual(zabery.s_ludmi(self.con), {"p"})
+        self.assertEqual(zabery.s_ludmi(self.con, 0), set())
+        self.assertEqual(zabery.zamietnute_z_db(zabery.DB_PATH, 0.25), {"p"})
+
+    def test_bez_pouzitelnych_klipov_nevrati_zamietnuty(self):
+        self.add("a", hlas=0)
+        f = self.tmp / "clips" / "a.mp4"
+        out = zabery.apply_to_variants({"_dir": self.tmp}, [{"clip": str(f), "video_id": "v"}], build=False)
+        self.assertEqual(out, [])
+
+
 if __name__ == "__main__":
     unittest.main()

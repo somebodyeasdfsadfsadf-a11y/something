@@ -571,12 +571,20 @@ def list_clips(cfg: dict, song: str) -> dict[str, list[Path]]:
     # render.exclude_clips: names of clips that look like ads (drone, timelapse, CGI) or are off-topic
     excl = {x.lower() for x in cfg.get("render", {}).get("exclude_clips", []) or []}
     seen: set[str] = set()  # the same stock clip is often saved under several search folders
+    try:  # zamietnuté zábery (hlas NIE v katalógu) sa nepoužijú nikdy, nech ich plán vyberie z ktoréhokoľvek priečinka
+        import zabery
+        excl |= zabery.zamietnute_z_db(p(cfg, "footage") / "katalog" / "katalog.sqlite",
+                                      float((cfg.get("zabery") or {}).get("ludia_max", zabery.LUDIA_MAX)))
+    except ImportError:
+        pass
     for d in dirs:
         if d.exists():
             for f in sorted(d.rglob("*")):
                 if f.suffix.lower() not in VIDEO_EXT | IMAGE_EXT:
                     continue
                 key = f.stem.lower()
+                if "montaze" in {x.lower() for x in f.parts}:
+                    continue  # hotové montáže nie sú zdroj: obsahujú nezistené zábery
                 if key in excl or (clip_source(f) == "stock" and key in seen):
                     continue
                 seen.add(key)
