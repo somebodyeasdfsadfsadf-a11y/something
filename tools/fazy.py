@@ -425,7 +425,7 @@ def default_state() -> list[dict]:
     add("styl_videa", ["veta-vers", "len-vers", "karaoke-jemne"],
         [("len-veta", "veta-vers"), ("A-dennik", "veta-vers"), ("B-vers", "len-vers"), ("C-pribeh", "veta-vers"),
          ("rytmus-4", "A-dennik"), ("rytmus-6", "rytmus-4")])
-    add("zaber", ["archive", "stock"], [("vlastne", "")])
+    add("zaber", ["archive"], [("vlastne", "")])
     return rows
 
 

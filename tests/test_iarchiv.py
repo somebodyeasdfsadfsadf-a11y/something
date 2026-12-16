@@ -160,6 +160,7 @@ class TestPickerUcet(Temp):
 
     def test_fallback_runs_only_when_archive_short(self):
         calls = []
+        (zabery.ROOT / "config.yaml").write_text("zabery:\n  stock: true\n", encoding="utf-8")
         old = zabery.cmd_stiahni
         zabery.cmd_stiahni = lambda con, n=30: calls.append(n) or 0
         try:

@@ -132,3 +132,14 @@ Pri prvom behu stiahne ONNX modely CLIP ViT-B/32 (~150 MB) do `footage/katalog/m
 Torch verzia ostáva ako `--backend torch`.
 
 Ak je nainštalované `requirements-model.txt`, `zabery.bat` (aj tlačidlo v paneli) tagovanie spustí samo po kroku „už stiahnuté zábery“: najviac 60 nových klipov za beh. Bez knižníc sa krok ticho preskočí.
+
+## Zdroje, stock a film na video (2026-12-16)
+
+- Hlasovanie, katalóg aj výber berú len zdroje `vlastne`, `archive` a (ak `zabery.stock: true`) stock. Stock sa nikdy nepoužije bez CLIP kontroly a nikdy s ľuďmi/tvárou. `stock: false` ho vypne všade (údaje ostávajú).
+- `zabery.stock_podiel: 0.2` = 20 % videí má stock záber, zvyšok Archive a vlastné.
+- Hľadania na Pixabay sa učia z hlasov: okrem hľadania samotného sa hodnotia aj jeho slová (slovo s ≥4 hlasmi a <20 % ÁNO vyradí všetky hľadania, ktoré ho obsahujú).
+- `zabery.jeden_film: true`: video z viacerých klipov sa strihá z jedného zdrojového filmu archívu (`rodic = ia:<id>`); ak film nemá dosť klipov, doplní sa z filmu s najpodobnejším jasom a sýtosťou. Stock má každý klip vlastný zdroj.
+- Panel hlasovania: klip sa zobrazuje celý (bez orezu), rýchle dvojité stlačenie už nehlasuje dvakrát o ten istý klip a už odhlasované sa nevrátia.
+- Skóre filmu (podiel ÁNO s priorom, počet hlasov) sa ukladá v tabuľke `filmy` aj v `strategy/filmy_skore.csv` (prežije nový katalóg). Výber uprednostní dobré filmy, `zabery.film_prieskum: 0.15` = podiel videí, kde sa skúšajú nové filmy. Panel hlasovania ukazuje pri klipe film a jeho skóre.
+- Rezanie zdrojov (`vstup.cut`, `vstup.fade` v config.yaml): prestrih vnútri klipu rozdelí zdroj na čisté úseky, fade-in/out na okrajoch úseku sa odreže. Platí pri nareznutí (vlastné aj Internet Archive), teda pred hlasovaním aj renderom. Už nareznuté klipy sa nemenia; staré archívne klipy s fade treba odhlasovať NIE alebo ich nechať znova nareznúť.
+- Náhľad v paneli ukazuje celý zdroj v jeho pomere strán (aj 16:9 s čiernymi pruhmi), nie orez. Klipy s ľuďmi/tvárou (CLIP) sa z hlasovania aj výberu vyraďujú vždy.

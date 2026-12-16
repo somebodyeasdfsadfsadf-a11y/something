@@ -143,13 +143,38 @@ def frames(path: Path, start: float = 0, dur: float | None = None) -> list[dict]
     return out
 
 
-def segments(fr: list[dict], clip_s: float = 6.0, min_s: float = 2.5, cut: float = 0.16, dark: float = 0.03,
-             max_s: float | None = None, blur: float = 0.0) -> list[tuple[int, int]]:
+def seg_prah(kluc: str, default: float) -> float:
+    """Prah strihu/fade z config.yaml (vstup.cut, vstup.fade); bez konfigurácie predvolená hodnota."""
+    try:
+        return float((_cfg().get("vstup") or {}).get(kluc, default))
+    except (TypeError, ValueError):
+        return default
+
+
+def orez_fade(fr: list[dict], a: int, b: int, fade: float) -> tuple[int, int]:
+    """Zo začiatku a konca úseku odreže fade-in/out: snímky, ktorých jas sa líši od mediánu úseku o viac než fade (relatívne)."""
+    if fade <= 0 or b - a < 4:
+        return a, b
+    js = sorted(f["jas"] for f in fr[a:b])
+    med = js[len(js) // 2]
+    tol = fade * max(med, 0.05)
+    while a < b and abs(fr[a]["jas"] - med) > tol:
+        a += 1
+    while b > a and abs(fr[b - 1]["jas"] - med) > tol:
+        b -= 1
+    return a, b
+
+
+def segments(fr: list[dict], clip_s: float = 6.0, min_s: float = 2.5, cut: float | None = None, dark: float = 0.03,
+             max_s: float | None = None, blur: float = 0.0, fade: float | None = None) -> list[tuple[int, int]]:
     """Rozdelí video na úseky bez strihu, bez tmy (vrecko) a bez prudkého švihu, potom na kúsky ~clip_s sekúnd.
     max_s = kúsok nikdy nepresiahne túto dĺžku; blur > 0 = vyradí rozmazané snímky (ostrosť < blur × medián videa).
-    Vracia (od, do) v indexoch snímok."""
+    Prestrih vnútri klipu rozdelí zdroj na čisté úseky (kratké sa zahodia), fade-in/out na okrajoch úseku sa odreže (fade, 0 = vypnuté).
+    Prahy: vstup.cut (predvolene 0.16), vstup.fade (predvolene 0.25) v config.yaml. Vracia (od, do) v indexoch snímok."""
     if not fr:
         return []
+    cut = seg_prah("cut", 0.16) if cut is None else cut
+    fade = seg_prah("fade", 0.25) if fade is None else fade
     med = sorted(f["diff"] for f in fr)[len(fr) // 2]
     med_sharp = sorted(f["ostrost"] for f in fr)[len(fr) // 2]
     bad = [f["jas"] < dark or f["diff"] > max(cut, 4 * med)
@@ -163,6 +188,7 @@ def segments(fr: list[dict], clip_s: float = 6.0, min_s: float = 2.5, cut: float
     out = []
     per, mn = clip_s * AFPS, min_s * AFPS
     for a, b in runs:
+        a, b = orez_fade(fr, a, b, fade)
         if b - a < mn:
             continue
         k = max(1, round((b - a) / per))
@@ -262,6 +288,7 @@ CREATE TABLE IF NOT EXISTS klipy(
 CREATE TABLE IF NOT EXISTS pouzitia(klip TEXT, video_id TEXT, nika TEXT, datum TEXT);
 CREATE TABLE IF NOT EXISTS surove(cesta TEXT PRIMARY KEY, velkost INTEGER, mtime REAL, spracovane TEXT);
 CREATE TABLE IF NOT EXISTS hlasy_log(klip TEXT, hlas INTEGER, cas TEXT);
+CREATE TABLE IF NOT EXISTS filmy(rodic TEXT PRIMARY KEY, ano INTEGER DEFAULT 0, nie INTEGER DEFAULT 0);
 CREATE TABLE IF NOT EXISTS stahovania(cas TEXT, id TEXT, hladanie TEXT, poskytovatel TEXT, bajty INTEGER, sekundy REAL,
   odhad REAL, stav TEXT);
 """
@@ -508,13 +535,13 @@ def register(con: sqlite3.Connection, cid: str, f: Path, zdroj: str, text: str, 
 
 
 def cmd_sync(con: sqlite3.Connection) -> int:
-    """Zaeviduje zábery stiahnuté skôr (lavide.py stock -> footage/stock/zdroje.csv, tools/archive_fetch.py -> LICENSES.csv)."""
+    """Zaeviduje zábery stiahnuté skôr (tools/archive_fetch.py -> LICENSES.csv). Stock (footage/stock) len ak je zabery.stock zapnutý."""
     n = 0
     zd = ROOT / "footage" / "stock" / "zdroje.csv"
-    if zd.exists():
+    if zd.exists() and stock_zapnuty():
         for r in csv.DictReader(zd.open(encoding="utf-8")):
             f = ROOT / "footage" / "stock" / r["subor"].replace("\\", "/")
-            cid = Path(r["subor"].replace("\\", "/")).stem  # pixabay-19627: rovnaký klip z viacerých hľadaní = 1 záznam
+            cid = Path(r["subor"].replace("\\", "/")).stem
             n += register(con, cid, f, "stock", f"{r.get('hladanie', '')} {r.get('stranka', '')}",
                           poskytovatel=r.get("zdroj", ""), url=r.get("stranka", ""), autor=r.get("autor", ""),
                           licencia=f"{r.get('zdroj', '')} license", hladanie=r.get("hladanie", ""))
@@ -665,15 +692,40 @@ def query_score(con: sqlite3.Connection, perf: dict | None = None) -> dict[str, 
     return out
 
 
+SLOVO_MIN = 4       # slovo hľadania sa posudzuje až od tolkých hlasov
+SLOVO_PODIEL = 0.2  # slovo s menším podielom ÁNO (a bez úspechu) vyradí všetky hľadania, ktoré ho obsahujú
+
+
+def slova_hlasov(con: sqlite3.Connection) -> dict[str, tuple[int, int]]:
+    """Slovo z hľadania -> (áno, nie) zo všetkých odhlasovaných klipov z internetu/stocku, ktoré to hľadanie našlo.
+    Takto sa učí, ktoré tagy a témy (napr. 'dron', 'city', 'rain') dávajú zábery, ktoré sa ti páčia."""
+    out: dict[str, list[int]] = {}
+    try:
+        for r in con.execute("SELECT hladanie, hlas FROM klipy WHERE hlas IN (0,1) AND hladanie!='' AND zdroj IN ('internet','stock')"):
+            for w in set(norm(r["hladanie"]).split()):
+                if len(w) > 2:
+                    out.setdefault(w, [0, 0])[0 if r["hlas"] == 1 else 1] += 1
+    except sqlite3.Error:
+        pass
+    return {w: (a, n) for w, (a, n) in out.items()}
+
+
 def choose_queries(con: sqlite3.Connection, k: int, rng: random.Random, niches: list[str] | None = None) -> list[tuple[str, str]]:
     """Vyberie k hľadaní: Thompson sampling z Beta(áno + úspechy na TikToku, nie + neúspechy); nové hľadania majú šancu,
     zrezané (opakovane zamietané a bez úspechu na TikToku) sa vynechajú."""
     stats = query_score(con)
     cand = [(n, q) for n, qs in NICHE_QUERIES.items() if not niches or n in niches for q in qs]
-    live = [c for c in cand if not (stats.get(c[1]) or {}).get("zrezane")] or cand
+    sl = slova_hlasov(con)
+    zle = {w for w, (a, n) in sl.items() if a + n >= SLOVO_MIN and a / (a + n) < SLOVO_PODIEL}
+    live = [c for c in cand if not (stats.get(c[1]) or {}).get("zrezane") and not (set(norm(c[1]).split()) & zle)]
+    live = live or [c for c in cand if not (stats.get(c[1]) or {}).get("zrezane")] or cand
     def draw(q: str) -> float:
         d = stats.get(q) or {"a": 1, "b": 1}
-        return rng.betavariate(d["a"], d["b"])
+        x = rng.betavariate(d["a"], d["b"])
+        ws = [sl[w] for w in set(norm(q).split()) if w in sl]
+        if ws:   # polovica váhy: ako dopadli slová hľadania v iných hľadaniach
+            x = 0.5 * x + 0.5 * sum(rng.betavariate(1 + a, 1 + n) for a, n in ws) / len(ws)
+        return x
     return sorted(live, key=lambda nq: -draw(nq[1]))[:k]
 
 
@@ -751,6 +803,13 @@ def search_pixabay(q: str, key: str, per: int) -> list[dict]:
 
 
 def cmd_stiahni(con: sqlite3.Connection, n: int = 30, pause: float = 2.0, niches: list[str] | None = None, seed: int | None = None) -> int:
+    if not stock_zapnuty():
+        print("  (stock z Pixabay/Pexels je vypnutý: zabery.stock: false v config.yaml)")
+        return 0
+    return _cmd_stiahni_stock(con, n, pause, niches, seed)
+
+
+def _cmd_stiahni_stock(con: sqlite3.Connection, n: int = 30, pause: float = 2.0, niches: list[str] | None = None, seed: int | None = None) -> int:
     """Stiahne až n nových kandidátov na hlasovanie. Hľadania vyberá Thompson sampling podľa toho, čo si doteraz schválil."""
     load_env()
     pex, pix = os.environ.get("PEXELS_API_KEY"), os.environ.get("PIXABAY_API_KEY")
@@ -841,7 +900,9 @@ def cmd_archiv_hlavny(con: sqlite3.Connection) -> int:
 
 
 def cmd_zaloha(con: sqlite3.Connection, n: int = 30) -> int:
-    """Pixabay/Pexels len ako záloha: ak je z Internet Archive dosť klipov, nesťahuje sa nič."""
+    """Pixabay/Pexels (stock) len ak je zapnutý zabery.stock a Archive nemá dosť klipov."""
+    if not stock_zapnuty():
+        return 0
     try:
         import iarchiv
         mame = iarchiv.pocet_klipov(con)
@@ -963,10 +1024,41 @@ def zamietnute_z_db(db: Path, ludia_max: float = 0.0) -> set[str]:
         return set()
 
 
+# Tvrdý filter na zdroj. Predvolene sú povolené len vlastné zábery kapely a Internet Archive (Wikimedia = archive).
+# Stock (Pixabay/Pexels = zdroj internet/stock) je VYPNUTÝ prepínačom zabery.stock: false v config.yaml; údaje ani kód sa nemažú.
+# Po zapnutí (zabery.stock: true) sa stock použije len ak ho CLIP ohodnotil a nie sú v ňom ľudia (viď s_ludmi, stock_bez_ohodnotenia).
+ZDROJE_ZAKLAD = ("vlastne", "archive")
+ZDROJE_STOCK = ("internet", "stock")
+
+
+def stock_zapnuty(cfg: dict | None = None) -> bool:
+    cfg = cfg if cfg is not None else _cfg()
+    return bool((cfg.get("zabery") or {}).get("stock", False))
+
+
+def povolene_zdroje(cfg: dict | None = None) -> tuple[str, ...]:
+    return ZDROJE_ZAKLAD + (ZDROJE_STOCK if stock_zapnuty(cfg) else ())
+
+
+def zdroj_sql(cfg: dict | None = None) -> str:
+    return "zdroj IN (" + ",".join(f"'{x}'" for x in povolene_zdroje(cfg)) + ")"
+
+
+def _stock_ok(r) -> bool:
+    """Zapnutý stock: len klipy, ktoré CLIP ohodnotil a nemajú ľudí ani tvár. Neohodnotený stock sa nepoužije."""
+    if r["zdroj"] not in ZDROJE_STOCK:
+        return True
+    try:
+        f = json.loads(r["ext_json"] or "")
+    except ValueError:
+        return False
+    return float(f.get("ludia", 0)) + float(f.get("tvar", 0)) < LUDIA_MAX
+
+
 def all_clips(con: sqlite3.Connection, exclude: set[str] | None = None) -> list:
-    ex = {x.lower() for x in exclude or set()} | zamietnute(con)
-    return [r for r in con.execute("SELECT * FROM klipy")
-            if r["id"].lower() not in ex and Path(r["subor"]).stem.lower() not in ex and absf(r["subor"]).exists()]
+    ex = {x.lower() for x in exclude or set()} | zamietnute(con) | s_ludmi(con)   # ľudia/tvár (CLIP): nikdy, aj v hlasovaní
+    return [r for r in con.execute(f"SELECT * FROM klipy WHERE {zdroj_sql()}")
+            if _stock_ok(r) and r["id"].lower() not in ex and Path(r["subor"]).stem.lower() not in ex and absf(r["subor"]).exists()]
 
 
 class Picker:
@@ -977,8 +1069,12 @@ class Picker:
 
     def __init__(self, con: sqlite3.Connection, seed: str = "", min_p: float = 0.45, exclude: set[str] | None = None,
                  today: dt.date | None = None, potvrdit: list[str] | None = None, vlastne_podiel: float = 1 / OWN_EVERY,
-                 kapelove_niky: list[str] | None = None, zaloha_penalta: float = 0.8):
+                 kapelove_niky: list[str] | None = None, zaloha_penalta: float = 0.8, stock_podiel: float = 0.2, jeden_film: bool = True, film_prieskum: float = 0.15):
         self.con, self.rng, self.min_p = con, random.Random(seed), min_p
+        self.jeden_film = jeden_film
+        self.film_prieskum, self.prieskum = film_prieskum, False
+        self.film_sk = filmy_skore(con)
+        self.stock_podiel, self.stock_n, self.stock_flag = max(0.0, min(1.0, stock_podiel)), 0, False
         self.zaloha_penalta = zaloha_penalta
         self.banned: set[str] = set()   # skupiny záberov, ktoré sa na aktuálnom účte nesmú opakovať
         self.kap_niky = set(KAPELOVE_NIKY if kapelove_niky is None else kapelove_niky)
@@ -1025,19 +1121,80 @@ class Picker:
                 + 0.25 * self.recent.get(r["id"], 0) + 1.5 * self.batch.get(r["id"], 0)
                 + (self.zaloha_penalta if self.mame_archiv and r["zdroj"] in ("internet", "stock") else 0)
                 + 0.4 * self.recent_g.get(skupina(r["id"]), 0) + 3.0 * self.batch_g.get(skupina(r["id"]), 0)
-                + (0.4 if r["rodic"] and r["rodic"] == self.last_parent else 0) + self.rng.random() * 0.05)
+                + (0.4 if r["rodic"] and r["rodic"] == self.last_parent else 0) + self.rng.random() * 0.05
+                - self._film_bonus(r))
+
+    def _film_bonus(self, r) -> float:
+        """Dobrý film (vysoký podiel ÁNO) sa uprednostní; v prieskumnom videu (film_prieskum) sa skóre ignoruje a ide sa
+        radšej po filmoch s málo hlasmi, nech sa nové filmy občas vyskúšajú."""
+        if not self._je_film(r):
+            return 0.0
+        p, n = film_p(self.film_sk, r["rodic"])
+        if self.prieskum:
+            return 0.8 if n < 3 else 0.0
+        return 1.0 * (p - 0.5)
 
     def _avail(self, niche: str) -> list:
         return [c for c in self.clips if skupina(c[0]["id"]) not in self.banned
+                and (self.stock_flag or c[0]["zdroj"] not in ZDROJE_STOCK)
                 and (kategoria(c[0]) != "kapelove" or niche in self.kap_niky)]
 
-    def _one(self, niche: str, force_own: bool, look: str = "", avoid: set[str] | None = None):
+    def _take(self, r) -> None:
+        self.batch[r["id"]] = self.batch.get(r["id"], 0) + 1
+        g = skupina(r["id"])
+        self.batch_g[g] = self.batch_g.get(g, 0) + 1
+        self.last_parent = r["rodic"] or r["id"]
+
+    @staticmethod
+    def _je_film(r) -> bool:
+        """Archív: klipy z jedného zdrojového filmu (rodic = ia:<id>). Stock: každý klip je vlastný zdroj, film nemá."""
+        return r["zdroj"] == "archive" and bool(r["rodic"])
+
+    def _filmy_s_dostatkom(self, niche: str, k: int) -> set[str]:
+        n: dict[str, set[str]] = {}
+        for r, _ in self._avail(niche):
+            if self._je_film(r):
+                n.setdefault(r["rodic"], set()).add(skupina(r["id"]))
+        return {f for f, g in n.items() if len(g) >= k}
+
+    def _dalsi_z_filmu(self, niche: str, rows: list, film: str, look: str):
+        """Ďalší klip toho istého filmu. Keď film nemá dosť klipov, doplní z filmu s najpodobnejšou farbou (jas, sýtosť).
+        Vráti (klip, film) alebo (None, film)."""
+        used = {skupina(r["id"]) for r in rows}
+        av = [c for c in self._avail(niche) if skupina(c[0]["id"]) not in used and self._je_film(c[0])]
+        same = [c for c in av if c[0]["rodic"] == film]
+        if not same:
+            ref = [r for r in rows if r["rodic"] == film and r["jas"] is not None]
+            if not ref or not av:
+                return None, film
+
+            def prof(r):
+                return ((r["jas"] or 0), (r["sytost"] or 0))
+            cj = sum(prof(r)[0] for r in ref) / len(ref); cs = sum(prof(r)[1] for r in ref) / len(ref)
+            fl: dict[str, list] = {}
+            for c in av:
+                fl.setdefault(c[0]["rodic"], []).append(prof(c[0]))
+            film = min(fl, key=lambda f: (sum(x[0] for x in fl[f]) / len(fl[f]) - cj) ** 2
+                       + (sum(x[1] for x in fl[f]) / len(fl[f]) - cs) ** 2)
+            same = [c for c in av if c[0]["rodic"] == film]
+        r, _p = min(same, key=lambda c: self._cost(c[0], c[1], niche, look))
+        self._take(r)
+        return r, film
+
+    def _one(self, niche: str, force_own: bool, look: str = "", avoid: set[str] | None = None, force_stock: bool = False,
+             filmy: set[str] | None = None):
         allc = self._avail(niche)
         if not allc:
             return None
+        if filmy:   # prvý klip: archív len z filmov, ktoré majú dosť klipov na celé video
+            ok = [c for c in allc if not self._je_film(c[0]) or c[0]["rodic"] in filmy]
+            allc = ok or allc
+        stk = [c for c in allc if c[0]["zdroj"] in ZDROJE_STOCK]
         own = [c for c in allc if c[0]["zdroj"] == "vlastne"]
         own_fit = [c for c in own if niche in self._niches(c[0])] if niche else []
-        if own_fit and min(self.batch.get(c[0]["id"], 0) for c in own_fit) == 0:
+        if force_stock and stk:
+            pool = [c for c in stk if niche in self._niches(c[0])] or stk   # kvóta stocku (zabery.stock_podiel)
+        elif own_fit and min(self.batch.get(c[0]["id"], 0) for c in own_fit) == 0:
             pool = own_fit                       # vlastný záber k nike = vždy prednosť, kým sa neopakuje
         elif force_own and own:
             pool = own_fit or own                # kvóta: každé 3. video vlastné
@@ -1047,11 +1204,9 @@ class Picker:
         if avoid:  # v jednom videe ten istý záber (ani jeho variant) dvakrát len ak niet iného
             ag = {skupina(a) for a in avoid}
             pool = [c for c in pool if skupina(c[0]["id"]) not in ag] or [c for c in allc if skupina(c[0]["id"]) not in ag] or pool
+        pool = [c for c in pool if c in allc] or allc
         r, p = min(pool, key=lambda c: self._cost(c[0], c[1], niche, look))
-        self.batch[r["id"]] = self.batch.get(r["id"], 0) + 1
-        g = skupina(r["id"])
-        self.batch_g[g] = self.batch_g.get(g, 0) + 1
-        self.last_parent = r["rodic"] or r["id"]
+        self._take(r)
         return r
 
     def pick_video(self, niche: str = "", k: int = 1) -> list:
@@ -1060,17 +1215,33 @@ class Picker:
         if not self.clips:
             return []
         need_own = self.own < int((self.count + 1) * self.share + 1e-9)
-        first = self._one(niche, need_own)
+        # stock len na zabery.stock_podiel videí (predvolene 20 %), zvyšok Archive a vlastné; stock je vždy po CLIP kontrole bez ľudí
+        self.stock_flag = (self.stock_n < int((self.count + 1) * self.stock_podiel + 1e-9)
+                           and not (need_own and any(c[0]["zdroj"] == "vlastne" for c in self.clips)))
+        self.prieskum = self.rng.random() < self.film_prieskum
+        filmy = self._filmy_s_dostatkom(niche, k) if self.jeden_film and k > 1 else None
+        first = self._one(niche, need_own, force_stock=self.stock_flag, filmy=filmy)
+        if first is None and self.stock_flag:
+            self.stock_flag = False
+            first = self._one(niche, need_own, filmy=filmy)
         if first is None:
             return []
+        self.stock_flag = first["zdroj"] in ZDROJE_STOCK
         rows = [first]
+        film = first["rodic"] if self.jeden_film and self._je_film(first) else None
         for _ in range(k - 1):
-            nxt = self._one(niche, False, vzhlad(rows[0]), {r["id"] for r in rows})
+            nxt = None
+            if film:   # jeden film na video: jednotný vibe a farba
+                nxt, film = self._dalsi_z_filmu(niche, rows, film, vzhlad(rows[0]))
+            if nxt is None:
+                nxt = self._one(niche, False, vzhlad(rows[0]), {r["id"] for r in rows})
             if nxt is None:
                 break
             rows.append(nxt)
         self.count += 1
         self.own += any(r["zdroj"] == "vlastne" for r in rows)
+        self.stock_n += first["zdroj"] in ZDROJE_STOCK
+        self.stock_flag = False
         return rows
 
     def pick(self, niche: str = ""):
@@ -1141,7 +1312,9 @@ def apply_to_variants(cfg: dict, variants: list[dict], record: bool = True, db: 
     def make_picker() -> Picker:
         return Picker(con, seed=variants[0].get("video_id", ""), exclude=excl, min_p=zc.get("min_p", 0.45),
                       potvrdit=zc.get("potvrdit_zdroje") or [], vlastne_podiel=float(zc.get("vlastne_podiel", 1 / OWN_EVERY)),
-                      kapelove_niky=zc.get("kapelove_niky"), zaloha_penalta=float(zc.get("zaloha_penalta", 0.8)))
+                      kapelove_niky=zc.get("kapelove_niky"), zaloha_penalta=float(zc.get("zaloha_penalta", 0.8)),
+                      stock_podiel=float(zc.get("stock_podiel", 0.2)), jeden_film=bool(zc.get("jeden_film", True)),
+                      film_prieskum=float(zc.get("film_prieskum", 0.15)))
     pk = make_picker()
     odstup = int(zc.get("ucet_znovu_po_dni", 0))   # 0 = ten istý kúsok na tom istom účte nikdy znova
     if build and zc.get("dopln_stock", True):
@@ -1252,6 +1425,7 @@ def apply_to_variants(cfg: dict, variants: list[dict], record: bool = True, db: 
 def queue(con: sqlite3.Connection, limit: int = 30) -> list[dict]:
     """Front na hlasovanie: najprv sľubné (vysoké P), každé 4. najneistejšie (model sa z neho naučí najviac)."""
     rows = all_clips(con)
+    fs = filmy_skore(con)
     m = Model().fit(rows)
     todo = [(r, m.p(r)) for r in rows if r["hlas"] is None]
     best = sorted(todo, key=lambda c: -c[1])
@@ -1276,8 +1450,56 @@ def queue(con: sqlite3.Connection, limit: int = 30) -> list[dict]:
             bi = idx + 1
         out.append({"id": r["id"], "zdroj": r["zdroj"], "poskytovatel": r["poskytovatel"], "hladanie": r["hladanie"],
                     "niky": r["niky"], "nalady": r["nalady"], "p": p, "stock": r["stock_skore"], "dlzka": r["dlzka_s"],
-                    "licencia": r["licencia"], "autor": r["autor"], "url": r["url"]})
+                    "licencia": r["licencia"], "autor": r["autor"], "url": r["url"],
+                    "film": r["rodic"] if r["zdroj"] == "archive" else "",
+                    "film_skore": round(film_p(fs, r["rodic"])[0], 2) if r["zdroj"] == "archive" and r["rodic"] else None,
+                    "film_hlasov": film_p(fs, r["rodic"])[1] if r["zdroj"] == "archive" and r["rodic"] else 0})
     return out
+
+
+def _filmy_csv() -> Path:
+    return ROOT / "strategy" / "filmy_skore.csv"
+
+
+def filmy_skore(con: sqlite3.Connection) -> dict[str, tuple[int, int]]:
+    """Zdrojový film (rodic) -> (áno, nie) zo všetkých hlasov. Ukladá sa v tabuľke filmy a v strategy/filmy_skore.csv,
+    takže skóre prežije aj nový katalóg (pri prázdnej tabuľke sa načíta z CSV)."""
+    rows = {r[0]: (r[1], r[2]) for r in con.execute("SELECT rodic, ano, nie FROM filmy")}
+    if not rows and _filmy_csv().exists():
+        try:
+            for r in csv.DictReader(_filmy_csv().open(encoding="utf-8")):
+                con.execute("INSERT OR REPLACE INTO filmy VALUES(?,?,?)", (r["rodic"], int(r["ano"]), int(r["nie"])))
+                rows[r["rodic"]] = (int(r["ano"]), int(r["nie"]))
+            con.commit()
+        except (OSError, KeyError, ValueError):
+            pass
+    return rows
+
+
+def film_p(sk: dict[str, tuple[int, int]], rodic: str | None) -> tuple[float, int]:
+    """(podiel ÁNO s priorom, počet hlasov) filmu; nový film = (0.5, 0)."""
+    a, n = sk.get(rodic or "", (0, 0))
+    return (a + 1) / (a + n + 2), a + n
+
+
+def _film_hlas(con: sqlite3.Connection, cid: str, stary: int | None, novy: int | None) -> None:
+    r = con.execute("SELECT rodic, zdroj FROM klipy WHERE id=?", (cid,)).fetchone()
+    if not r or r["zdroj"] != "archive" or not r["rodic"] or stary == novy:
+        return
+    filmy_skore(con)
+    con.execute("INSERT OR IGNORE INTO filmy(rodic) VALUES(?)", (r["rodic"],))
+    for h, d in ((stary, -1), (novy, 1)):
+        if h in (0, 1):
+            col = "ano" if h == 1 else "nie"
+            con.execute(f"UPDATE filmy SET {col}=MAX(0, {col}+?) WHERE rodic=?", (d, r["rodic"]))
+    try:
+        _filmy_csv().parent.mkdir(parents=True, exist_ok=True)
+        with _filmy_csv().open("w", newline="", encoding="utf-8") as fh:
+            w = csv.writer(fh); w.writerow(["rodic", "ano", "nie"])
+            for row in con.execute("SELECT rodic, ano, nie FROM filmy ORDER BY rodic"):
+                w.writerow(list(row))
+    except OSError:
+        pass
 
 
 def vote(con: sqlite3.Connection, cid: str, h: int | None, niky: list[str] | None = None, ms: int | None = None,
@@ -1285,6 +1507,8 @@ def vote(con: sqlite3.Connection, cid: str, h: int | None, niky: list[str] | Non
     """Uloží hlas (1 = áno, 0 = nie, None = späť). skip = len záznam v logu (klip ostáva neodhlasovaný, hlas -2)."""
     now = dt.datetime.now().isoformat(timespec="seconds")
     if not skip:
+        old = con.execute("SELECT hlas FROM klipy WHERE id=?", (cid,)).fetchone()
+        _film_hlas(con, cid, old["hlas"] if old else None, h)
         con.execute("UPDATE klipy SET hlas=?, hlas_cas=? WHERE id=?", (h, now if h is not None else None, cid))
         if niky is not None:
             con.execute("UPDATE klipy SET niky=?, rucne=1 WHERE id=?", (",".join(niky), cid))
@@ -1341,15 +1565,16 @@ def model_stats(con: sqlite3.Connection) -> dict:
 
 
 def counts(con: sqlite3.Connection) -> dict:
-    r = con.execute("SELECT COUNT(*) n, SUM(hlas=1) a, SUM(hlas=0) nie, SUM(hlas IS NULL) z, SUM(zdroj='vlastne') v FROM klipy").fetchone()
+    r = con.execute("SELECT COUNT(*) n, SUM(hlas=1) a, SUM(hlas=0) nie, SUM(hlas IS NULL) z, SUM(zdroj='vlastne') v FROM klipy "
+                      f"WHERE {zdroj_sql()}").fetchone()
     return {"spolu": r["n"] or 0, "ano": r["a"] or 0, "nie": r["nie"] or 0, "zostava": r["z"] or 0, "vlastne": r["v"] or 0}
 
 
 PAGE = """<!doctype html><html lang="sk"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>LaVide – zábery</title><style>
 body{margin:0;background:#111;color:#eee;font:15px system-ui,sans-serif;display:flex;flex-direction:column;align-items:center}
-#top{padding:10px;opacity:.8}#wrap{position:relative;height:72vh;aspect-ratio:9/16;background:#000;border-radius:12px;overflow:hidden}
-video{width:100%;height:100%;object-fit:cover}#info{max-width:560px;text-align:center;padding:8px;font-size:13px;opacity:.75}
+#top{padding:10px;opacity:.8}#wrap{position:relative;height:72vh;max-width:96vw;aspect-ratio:9/16;background:#000;border-radius:12px;overflow:hidden}
+video{width:100%;height:100%;object-fit:contain;background:#000}#info{max-width:560px;text-align:center;padding:8px;font-size:13px;opacity:.75}
 #btns{display:flex;gap:14px;margin:8px}button{font-size:20px;padding:14px 30px;border:0;border-radius:10px;cursor:pointer}
 #no{background:#c0392b;color:#fff}#yes{background:#27ae60;color:#fff}#undo{background:#444;color:#ddd;font-size:15px}
 #keys{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;max-width:680px;padding:0 8px 6px;font-size:13px}.k{background:#222;border-radius:6px;padding:4px 9px}.k b{color:#fff;background:#444;border-radius:4px;padding:1px 6px}.k.y b{background:#27ae60}.k.n b{background:#c0392b}
@@ -1363,12 +1588,12 @@ video{width:100%;height:100%;object-fit:cover}#info{max-width:560px;text-align:c
 <div id="btns"><button id="no">✗ NIE</button><button id="undo">↶</button><button id="yes">✓ ÁNO</button></div>
 <div id="done"><p id="dmsg" style="font-size:18px">Zatiaľ nič na hlasovanie.</p>
 <button id="najdi" style="font-size:18px;padding:14px 26px;border:0;border-radius:10px;cursor:pointer;background:#2980b9;color:#fff">Nájsť nové zábery</button>
-<p class="sub" style="color:#999">Stiahne nových kandidátov (Pixabay, Wikimedia Commons) a nareže tvoje videá. Trvá pár minút, potom sa tu objavia samé.</p></div>
+<p class="sub" style="color:#999">Stiahne nových kandidátov (Internet Archive, Wikimedia Commons) a nareže tvoje videá. Trvá pár minút, potom sa tu objavia samé.</p></div>
 <script>
 const NIKY=__NIKY__;let q=[],cur=null,hist=[],sel=new Set(),t0=0,done=0,start=Date.now();
 const $=id=>document.getElementById(id);
 NIKY.forEach((n,i)=>{const c=document.createElement('span');c.className='chip';c.textContent=(i<9?(i+1)+' ':'')+n;c.onclick=()=>tog(n,c);c.dataset.n=n;$('chips').appendChild(c)});
-function tog(n,c){sel.has(n)?sel.delete(n):sel.add(n);c.classList.toggle('on')}
+function tog(n,c){sel.has(n)?sel.delete(n):sel.add(n);c.classList.toggle('on');if(cur)cur.sel=[...sel]}
 async function load(){const r=await fetch('/api/front');const j=await r.json();q=j.front;stav=j.stav;$('cnt').textContent=`${j.stav.ano} áno · ${j.stav.nie} nie · ${j.stav.zostava} čaká`;next()}
 let stav={ano:0,nie:0};
 $('najdi').onclick=()=>{if(parent!==window&&parent.run){parent.run('zabery');$('dmsg').textContent='Hľadám nové zábery … (priebeh vpravo dole)'}else alert('Spusti zabery.bat alebo tlačidlo v ovládacom paneli.')};
@@ -1377,17 +1602,19 @@ function rate(){const m=(Date.now()-start)/60000;$('rate').textContent=done?`${d
 function next(){cur=q.shift();t0=Date.now();if(!cur){$('wrap').style.display='none';$('btns').style.display='none';$('done').style.display='block';
  $('dmsg').textContent=(stav.ano+stav.nie)?`Všetko odhlasované (${stav.ano} áno, ${stav.nie} nie). Ďalšie nájdeš tlačidlom nižšie.`:'Zatiaľ nič na hlasovanie.';return}
  $('wrap').style.display='';$('btns').style.display='';$('done').style.display='none';
- $('v').src='/video/'+encodeURIComponent(cur.id);sel=new Set((cur.niky||'').split(',').filter(Boolean));
+ $('v').onloadedmetadata=()=>{const v=$('v');if(v.videoWidth&&v.videoHeight)$('wrap').style.aspectRatio=v.videoWidth+'/'+v.videoHeight};$('v').onerror=()=>{if(cur){const c=cur;cur=null;seen.add(c.id);next()}};$('v').src='/video/'+encodeURIComponent(cur.id);$('v').load();sel=new Set((cur.niky||'').split(',').filter(Boolean));cur.sel=[...sel];
  document.querySelectorAll('.chip').forEach(c=>c.classList.toggle('on',sel.has(c.dataset.n)));
- $('info').textContent=`${cur.id} · ${cur.zdroj}/${cur.poskytovatel||''} · hľadanie: ${cur.hladanie||'-'} · model P(áno) ${Math.round(cur.p*100)} % · stock ${cur.stock} · ${cur.licencia||''} ${cur.autor||''}`}
+ $('info').textContent=`${cur.id} · ${cur.zdroj}/${cur.poskytovatel||''} · hľadanie: ${cur.hladanie||'-'} · model P(áno) ${Math.round(cur.p*100)} % · stock ${cur.stock}${cur.film?` · film ${cur.film} skóre ${Math.round(cur.film_skore*100)} % (${cur.film_hlasov} hlasov)`:''} · ${cur.licencia||''} ${cur.autor||''}`}
+const seen=new Set();
+async function refill(){const r2=await fetch('/api/front');const f=(await r2.json()).front;q=q.concat(f.filter(x=>x.id!==cur?.id&&!seen.has(x.id)&&!q.some(y=>y.id===x.id)))}
 async function send(h,skip){if(!cur)return;const c=cur;const ms=Date.now()-t0;
- flash(skip?'fs':h?'fy':'fn');
- if(skip){q.push(c);const b={id:c.id,preskoc:true,ms,p:c.p};cur=null;fetch('/api/hlas',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});next();return}
- hist.push(c);done++;rate();
- const r=await fetch('/api/hlas',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:c.id,hlas:h,niky:[...sel],ms,p:c.p})});
- const j=await r.json();$('cnt').textContent=`${j.ano} áno · ${j.nie} nie · ${j.zostava} čaká`;if(q.length<5){const r2=await fetch('/api/front');q=q.concat((await r2.json()).front.filter(x=>x.id!==cur?.id&&!q.some(y=>y.id===x.id)))}next()}
+ flash(skip?'fs':h?'fy':'fn');cur=null;
+ if(skip){q.push(c);fetch('/api/hlas',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:c.id,preskoc:true,ms,p:c.p})});next();return}
+ hist.push(c);seen.add(c.id);done++;rate();next();
+ const r=await fetch('/api/hlas',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:c.id,hlas:h,niky:c.sel||[],ms,p:c.p})});
+ const j=await r.json();$('cnt').textContent=`${j.ano} áno · ${j.nie} nie · ${j.zostava} čaká`;if(q.length<5)refill().then(()=>{if(!cur&&q.length)next()})}
 async function undo(){const c=hist.pop();if(!c)return;done=Math.max(0,done-1);rate();await fetch('/api/hlas',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:c.id,hlas:null})});
- if(cur)q.unshift(cur);cur=null;q.unshift(c);$('wrap').style.display='';$('btns').style.display='';$('done').style.display='none';next()}
+ seen.delete(c.id);if(cur)q.unshift(cur);cur=null;q.unshift(c);$('wrap').style.display='';$('btns').style.display='';$('done').style.display='none';next()}
 $('yes').onclick=()=>send(1);$('no').onclick=()=>send(0);$('undo').onclick=undo;
 document.onkeydown=e=>{if(e.ctrlKey||e.metaKey||e.altKey)return;const k=e.key.toLowerCase();
  if(k==='d'||k==='arrowright')send(1);else if(k==='a'||k==='arrowleft')send(0);else if(k==='s')send(null,true);
@@ -1444,7 +1671,7 @@ def handle_get(h, path: str, db: Path | None = None) -> bool:
             send_json(h, {"front": queue(con), "stav": counts(con)})
         else:
             from urllib.parse import unquote
-            r = con.execute("SELECT subor FROM klipy WHERE id=?", (unquote(path[7:]),)).fetchone()
+            r = con.execute(f"SELECT subor FROM klipy WHERE id=? AND {zdroj_sql()}", (unquote(path[7:].split("?")[0]),)).fetchone()
             f = absf(r["subor"]) if r else None
             if not f or not f.exists():
                 h.send_error(404)
@@ -1712,13 +1939,13 @@ def main() -> None:
         print("1/4 vlastné videá"); cmd_vstup(con, _cfg()); cmd_import(con)
         print("2/4 Internet Archive (hlavný zdroj) a Wikimedia Commons, bez kľúča"); cmd_archiv_hlavny(con)
         print("3/4 už stiahnuté zábery"); cmd_sync(con); auto_tag(con)
-        print("4/4 záloha: Pixabay/Pexels (len ak Archive nestačí)"); cmd_zaloha(con)
+        print("4/4 (stock vypnutý)"); cmd_zaloha(con)
         print(cmd_stav(con))
     else:  # jeden príkaz na všetko
         print("1/5 vlastné videá"); cmd_vstup(con, _cfg()); cmd_import(con)
         print("2/5 Internet Archive (hlavný zdroj) a Wikimedia Commons, bez kľúča"); cmd_archiv_hlavny(con)
         print("3/5 už stiahnuté zábery"); cmd_sync(con); auto_tag(con)
-        print("4/5 záloha: Pixabay/Pexels (len ak Archive nestačí)"); cmd_zaloha(con)
+        print("4/5 (stock vypnutý)"); cmd_zaloha(con)
         print("5/5 prehľad"); print(cmd_stav(con))
         if counts(con)["zostava"]:
             cmd_hlasuj()
