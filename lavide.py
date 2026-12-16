@@ -1448,15 +1448,31 @@ def assign_times(cfg: dict, order: list[dict], start: dt.date | None, taken: set
     def key(d: dt.date, niche: str):
         return (d, by_niche.get(niche, accs[0])) if per_acc else d
 
+    jit = int(sc.get("jitter_min", 0))  # náhodný (deterministický podľa videa) posun ±jitter_min, nech to nevyzerá ako stroj
+
+    def jitter(video_id: str, t: dt.datetime) -> dt.datetime:
+        if jit <= 0:
+            return t
+        h = int(hashlib.sha1(f"{video_id}|{t.date()}".encode()).hexdigest(), 16)
+        return t + dt.timedelta(minutes=h % (2 * jit + 1) - jit)
+
     def acc_of_time(t: dt.datetime) -> str | None:
-        """Účet naplánovaného videa bez niky podľa posunu jeho času (každý účet má časy + posun_uctov_min)."""
+        """Účet naplánovaného videa bez niky podľa posunu jeho času (každý účet má časy + posun_uctov_min, ±jitter_min)."""
         for i, a in enumerate(accs):
-            tm = (t - dt.timedelta(minutes=shift * i)).time()
-            if tm in acc_times:
-                return a
+            base = dt.datetime.combine(t.date(), dt.time(), tzinfo=t.tzinfo)
+            for at in acc_times:
+                c = base.replace(hour=at.hour, minute=at.minute) + dt.timedelta(minutes=shift * i)
+                if abs((t - c).total_seconds()) <= jit * 60:
+                    return a
         return None
 
     used = set(taken)
+    used_dt = []
+    for t in taken:
+        try:
+            used_dt.append(dt.datetime.fromisoformat(t))
+        except ValueError:
+            pass
     per: dict = {}
     for t in taken:
         try:
@@ -1497,13 +1513,15 @@ def assign_times(cfg: dict, order: list[dict], start: dt.date | None, taken: set
                         continue
                     off = dt.timedelta(minutes=shift * accs.index(acc))
                     free = [c for c in (dt.datetime.combine(day, tm, tzinfo=tz) + off for tm in acc_times[:per_acc])
-                            if c.isoformat() not in used and (earliest is None or c > earliest)]
+                            if not any(abs((c - u).total_seconds()) <= jit * 60 for u in used_dt)
+                            and (earliest is None or jitter(v["video_id"], c) > earliest)]
                     if free:
-                        hit = (acc, free[0])
+                        hit = (acc, jitter(v["video_id"], free[0]))
                         break
                 if hit:
                     out.append(hit[1])
                     used.add(hit[1].isoformat())
+                    used_dt.append(hit[1])
                     per[(day, hit[0])] = per.get((day, hit[0]), 0) + 1
                     break
             elif not per_acc and per.get(key(day, niche), 0) < per_day and in_season(niche, day):
