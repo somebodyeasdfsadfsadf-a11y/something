@@ -310,12 +310,13 @@ class TestPanelStart(unittest.TestCase):
         node = shutil.which("node")
         if not node:
             self.skipTest("node nie je nainštalovaný")
-        js = re.findall(r"<script>(.*?)</script>", gui.APP, re.S)[-1]
-        with tempfile.TemporaryDirectory() as d:
-            f = Path(d) / "app.js"
-            f.write_text(js, encoding="utf-8")
-            r = subprocess.run([node, "--check", str(f)], capture_output=True, text=True)
-        self.assertEqual(r.returncode, 0, r.stderr)
+        for nazov, html in (("panel", gui.APP), ("hlasovanie", zabery.PAGE)):   # všetky stránky s vlastným JavaScriptom
+            for i, js in enumerate(re.findall(r"<script>(.*?)</script>", html, re.S)):
+                with self.subTest(stranka=nazov, skript=i), tempfile.TemporaryDirectory() as d:
+                    f = Path(d) / "app.js"
+                    f.write_text(js, encoding="utf-8")
+                    r = subprocess.run([node, "--check", str(f)], capture_output=True, text=True)
+                    self.assertEqual(r.returncode, 0, r.stderr)
 
     def test_stav_v_prazdnom_stave_bez_nastavenia_a_so_starym_zamkom(self):
         import automat
