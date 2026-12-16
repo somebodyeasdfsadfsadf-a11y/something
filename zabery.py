@@ -1058,7 +1058,7 @@ def _stock_ok(r) -> bool:
 
 
 def all_clips(con: sqlite3.Connection, exclude: set[str] | None = None) -> list:
-    ex = {x.lower() for x in exclude or set()} | zamietnute(con) | s_ludmi(con)   # ľudia/tvár (CLIP): nikdy, aj v hlasovaní
+    ex = {x.lower() for x in exclude or set()} | zamietnute(con) | s_ludmi(con) | vyradene_kvalitou(con)  # ľudia/tvár (CLIP), kvalita: nikdy, aj v hlasovaní
     return [r for r in con.execute(f"SELECT * FROM klipy WHERE {zdroj_sql()}")
             if _stock_ok(r) and r["id"].lower() not in ex and Path(r["subor"]).stem.lower() not in ex and absf(r["subor"]).exists()]
 
@@ -1299,9 +1299,21 @@ def nekvalitne_klipy(cfg: dict, con: sqlite3.Connection) -> set[str]:
                 out.add(r["id"].lower())
         if len(cache) != n0:
             kamera.uloz_cache(cf, cache)
+        con.execute("CREATE TABLE IF NOT EXISTS kvalita_vyradene(id TEXT PRIMARY KEY)")
+        con.execute("DELETE FROM kvalita_vyradene")
+        con.executemany("INSERT OR IGNORE INTO kvalita_vyradene VALUES(?)", [(i,) for i in out])
+        con.commit()
     except Exception as e:  # noqa: BLE001  kontrola nesmie zhodiť render
         print(f"  ! kontrola kvality katalógu zlyhala ({e})")
     return out
+
+
+def vyradene_kvalitou(con: sqlite3.Connection) -> set[str]:
+    """Klipy, ktoré neprešli kontrolou kvality (čiernobiele, karty, dierky ...) pri poslednom meraní; nejdú ani do hlasovania."""
+    try:
+        return {r[0] for r in con.execute("SELECT id FROM kvalita_vyradene")}
+    except sqlite3.Error:
+        return set()
 
 
 def _lb_aktivne(cfg: dict) -> bool:
