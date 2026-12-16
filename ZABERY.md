@@ -122,3 +122,13 @@ Rozpoznateľní ľudia v záberoch z internetu: nepoužívaj ich tak, aby to pô
 - **Opakovanie**: záber z Archive sa na jednom TikTok účte nepoužije dvakrát (evidencia na účet je v `zabery.py`, `zabery.ucet_znovu_po_dni`), na inom účte smie.
 - **Pixabay/Pexels sú len záloha**: sťahujú sa, len keď je použiteľných klipov z Archive menej než 60, a pri výbere majú penalizáciu (`zabery.zaloha_penalta`, predvolene 0,8).
 - Klip, ktorý nechceš, zamietni v hlasovaní (NIE), rovnako ako doteraz.
+
+## Automatické tagovanie záberov modelom CLIP (voliteľné)
+
+    pip install -r requirements-model.txt     # ľahké, bez torchu (onnxruntime + tokenizers)
+    python tools/clip_tagger.py
+
+Pri prvom behu stiahne ONNX modely CLIP ViT-B/32 (~150 MB) do `footage/katalog/modely/`, potom beží offline na CPU s nízkou prioritou a po každom klipe ukladá, takže sa dá prerušiť. Každý klip dostane `ext_stock` (mobil vs. stock), skóre príznakov (izba v noci, ulica v noci, mesto, príroda, voda, ľudia, interiér, dážď, nástroje ...) a niky. Hlasovanie ÁNO/NIE ich používa ako príznaky modelu, takže tvoje hlasy upravujú, ktoré štítky sú dobré. Výber záberov ich už berie do ceny (niky a stock skóre) a opakovanie podobných záberov penalizuje existujúca penalizácia za použitie a za rovnaké surové video.
+Torch verzia ostáva ako `--backend torch`.
+
+Ak je nainštalované `requirements-model.txt`, `zabery.bat` (aj tlačidlo v paneli) tagovanie spustí samo po kroku „už stiahnuté zábery“: najviac 60 nových klipov za beh. Bez knižníc sa krok ticho preskočí.

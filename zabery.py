@@ -1552,6 +1552,24 @@ def _cfg() -> dict:
         return {}
 
 
+def auto_tag(con: sqlite3.Connection, limit: int = 60) -> int:
+    """Voliteľné automatické tagovanie CLIP (tools/clip_tagger.py, ONNX). Bez knižníc, bez internetu pri prvom behu alebo
+    pri chybe sa ticho preskočí a zvyšok automatizácie beží ďalej. Za jeden beh najviac `limit` klipov, ďalšie nabudúce."""
+    try:
+        import onnxruntime, tokenizers  # noqa: F401
+        sys.path.insert(0, str(ROOT / "tools"))
+        import clip_tagger
+        n = clip_tagger.run(con, clip_tagger.ClipOnnx(KAT / "modely"), 4, False, limit)
+        if n:
+            print(f"  CLIP: ohodnotených {n} klipov")
+        return n
+    except ImportError:
+        return 0  # model nie je nainštalovaný (pip install -r requirements-model.txt), nič sa nedeje
+    except Exception as e:  # sieť, poškodený model ... tagovanie je len bonus
+        print(f"  CLIP tagovanie preskočené: {e}")
+        return 0
+
+
 def main() -> None:
     for stream in (sys.stdout, sys.stderr):
         try:
@@ -1602,13 +1620,13 @@ def main() -> None:
     elif a.cmd == "priprav":
         print("1/4 vlastné videá"); cmd_vstup(con, _cfg()); cmd_import(con)
         print("2/4 Internet Archive (hlavný zdroj) a Wikimedia Commons, bez kľúča"); cmd_archiv_hlavny(con)
-        print("3/4 už stiahnuté zábery"); cmd_sync(con)
+        print("3/4 už stiahnuté zábery"); cmd_sync(con); auto_tag(con)
         print("4/4 záloha: Pixabay/Pexels (len ak Archive nestačí)"); cmd_zaloha(con)
         print(cmd_stav(con))
     else:  # jeden príkaz na všetko
         print("1/5 vlastné videá"); cmd_vstup(con, _cfg()); cmd_import(con)
         print("2/5 Internet Archive (hlavný zdroj) a Wikimedia Commons, bez kľúča"); cmd_archiv_hlavny(con)
-        print("3/5 už stiahnuté zábery"); cmd_sync(con)
+        print("3/5 už stiahnuté zábery"); cmd_sync(con); auto_tag(con)
         print("4/5 záloha: Pixabay/Pexels (len ak Archive nestačí)"); cmd_zaloha(con)
         print("5/5 prehľad"); print(cmd_stav(con))
         if counts(con)["zostava"]:

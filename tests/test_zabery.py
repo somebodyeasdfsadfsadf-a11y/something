@@ -202,6 +202,22 @@ class TestClipTagger(unittest.TestCase):
         self.assertIn("muzikanti", niky)
 
 
+class TestClipOnnxPrep(unittest.TestCase):
+    def test_preprocess_shape_and_range(self):
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
+        import clip_tagger as ct
+        from PIL import Image
+        a = ct.preprocess(Image.new("RGB", (300, 520), (255, 255, 255)))
+        self.assertEqual(a.shape, (3, 224, 224))
+        self.assertAlmostEqual(float(a[0, 0, 0]), (1 - ct.MEAN[0]) / ct.STD[0], places=3)
+
+    def test_normed(self):
+        import numpy as np
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
+        import clip_tagger as ct
+        self.assertAlmostEqual(float(np.linalg.norm(ct.normed(np.array([[3.0, 4.0]])))), 1.0, places=5)
+
+
 class TestLearning(Temp):
     def test_model_learns_from_votes(self):
         for k in range(10):
