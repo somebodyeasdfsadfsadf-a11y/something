@@ -249,6 +249,7 @@ cleanup:
 zabery:
   stock: true           # Pixabay/Pexels zdroj; false = nikde. Vždy len klipy po CLIP kontrole bez ľudí (neohodnotené sa nepoužijú)
   jeden_film: true      # video z klipov jedného zdrojového filmu (archív); ak film nemá dosť klipov, doplní sa z filmu s podobnou farbou
+  film_prieskum: 0.15   # podiel videí, kde sa skóre filmov ignoruje a skúšajú sa nové filmy
   stock_podiel: 0.2     # podiel videí so stock záberom; zvyšok Internet Archive a vlastné
   potvrdit_zdroje: [canvasdownloader, official-music-video]
   vlastne_podiel: 0.7   # aspoň tento podiel videí má vlastný záber (TikTok vyraďuje stock ako neoriginálny obsah); 0.33 = každé 3.

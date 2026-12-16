@@ -140,3 +140,4 @@ Ak je nainštalované `requirements-model.txt`, `zabery.bat` (aj tlačidlo v pan
 - Hľadania na Pixabay sa učia z hlasov: okrem hľadania samotného sa hodnotia aj jeho slová (slovo s ≥4 hlasmi a <20 % ÁNO vyradí všetky hľadania, ktoré ho obsahujú).
 - `zabery.jeden_film: true`: video z viacerých klipov sa strihá z jedného zdrojového filmu archívu (`rodic = ia:<id>`); ak film nemá dosť klipov, doplní sa z filmu s najpodobnejším jasom a sýtosťou. Stock má každý klip vlastný zdroj.
 - Panel hlasovania: klip sa zobrazuje celý (bez orezu), rýchle dvojité stlačenie už nehlasuje dvakrát o ten istý klip a už odhlasované sa nevrátia.
+- Skóre filmu (podiel ÁNO s priorom, počet hlasov) sa ukladá v tabuľke `filmy` aj v `strategy/filmy_skore.csv` (prežije nový katalóg). Výber uprednostní dobré filmy, `zabery.film_prieskum: 0.15` = podiel videí, kde sa skúšajú nové filmy. Panel hlasovania ukazuje pri klipe film a jeho skóre.

@@ -140,6 +140,20 @@ class TestFilm(Temp):
         self.assertEqual(len(v2), 3)
         self.assertNotIn("ia:C", {r["rodic"] for r in v2})
 
+    def test_skore_filmu_z_hlasov_a_preferencia(self):
+        for i in range(4):
+            self.clip(f"a{i}", "ia:A"); self.clip(f"b{i}", "ia:B")
+        for i in range(3):
+            zabery.vote(self.con, f"a{i}", 0)
+            zabery.vote(self.con, f"b{i}", 1)
+        zabery.vote(self.con, "a0", None)   # späť = odpočíta sa
+        self.assertEqual(zabery.filmy_skore(self.con), {"ia:A": (0, 2), "ia:B": (3, 0)})
+        self.assertTrue((zabery.ROOT / "strategy" / "filmy_skore.csv").exists())
+        pk = zabery.Picker(self.con, seed="s", vlastne_podiel=0, stock_podiel=0, film_prieskum=0.0, min_p=0)
+        self.assertEqual({r["rodic"] for r in pk.pick_video("", 1) + pk.pick_video("", 1)} , {"ia:B"})
+        self.con.execute("DELETE FROM filmy"); self.con.commit()    # nový katalóg: skóre sa vráti z CSV
+        self.assertEqual(zabery.filmy_skore(self.con)["ia:B"], (3, 0))
+
     def test_prepinac_vypnuty(self):
         for i in range(3):
             self.clip(f"a{i}", "ia:A"); self.clip(f"b{i}", "ia:B")
