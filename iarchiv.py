@@ -96,7 +96,7 @@ PRED_ZAKAZANE = ["comedy", "comedies", "feature film", "drama", "serial", "episo
                  "nasa connect", "destination tomorrow", "briefing", "press conference", "mission control", "animation", "simulation"]
 # 2026-12-16: ľudia sú povolení (astronaut, crew, student už nie sú zakázané slová); deti vyraďuje CLIP na každom klipe
 PRED_MIN_SKORE = 1
-MIN_ZHODA = 0.35
+MIN_ZHODA = 0.25   # 2026-12-16: 0.35 falošne zamietalo mestá, ulice, vodu (jeden tag v popise = 0.25)
 
 # Slová v metadátach (2026-12-16): vyraďujú LEN zjavne nevhodné filmy. Obsah záberu (deti, alkohol, fajčenie, text) posudzuje CLIP
 # na náhľade filmu a potom na každom klipe. Staré široké slová (child, school, war, police, logo, animal ...) zamietli 44 %
@@ -296,6 +296,19 @@ def zhoda_tem(meta: dict, tema: str, kw: str = "") -> tuple[float, str]:
     return round(min(1.0, body / 4), 2), ", ".join(s + w)[:80]
 
 
+def tema_filmu(meta: dict, tema: str, kw: str = "") -> tuple[str, float, str]:
+    """Najlepšia téma filmu: (téma, zhoda, tagy). Film nájdený pod jednou témou často lepšie sedí k inej (prístav pri „voda“
+    aj „mesto“); zamietne sa, len keď nesedí k žiadnej. Pri rovnosti vyhrá téma hľadania. Klipy dostanú túto tému,
+    takže video skladá len zábery jednej témy."""
+    best = (tema, *zhoda_tem(meta, tema, kw))
+    for t in THEME_TAGS:
+        if t != tema:
+            zh, tg = zhoda_tem(meta, t)
+            if zh > best[1]:
+                best = (t, zh, tg)
+    return best
+
+
 def zapis_zhodu(con, ident: str, zhoda: float, tagy: str) -> None:
     with fronta.db_zamok("Zápis filmu (Internet Archive)"):
         _stlpce(con)
@@ -379,7 +392,7 @@ def odmietni_z_docu(doc: dict, kol: dict, pn: dict, tema: str, kw: str) -> str |
     ok, _, dov = predfilter(doc, pn)
     if not ok:
         return "obsah: " + dov
-    zh, tg = zhoda_tem(doc, tema, kw)
+    _t, zh, tg = tema_filmu(doc, tema, kw)
     if zh < pn["min_zhoda"]:
         return f"zhoda s témou {tema} {zh} < {pn['min_zhoda']} (tagy: {tg or '-'})"
     y = meta_year(doc)
@@ -404,14 +417,47 @@ class Limiter:
             self.t = time.monotonic()
 
 
+def ciste_okraje(src: Path, start: float, dur: float) -> str:
+    """Filter crop=..., ktorý odreže čierne okraje vpálené do filmu (4:3 film v 16:9 súbore, pruhy z prepisu).
+    Bez neho je obraz vo videu menší a posunutý mimo stred a pomer strán sa líši od susedných záberov. '' = nič na orez."""
+    cmd = ["ffmpeg", "-v", "info", "-ss", f"{start:.2f}", "-i", str(src), "-t", f"{min(dur, 4):.2f}", "-an",
+           "-vf", "fps=4,cropdetect=limit=24:round=2:reset=0", "-f", "null", "-"]
+    try:
+        err = subprocess.run(cmd, capture_output=True, text=True, timeout=120).stderr
+        sw, sh = (int(x) for x in re.findall(r"Stream.*Video.*?(\d{2,5})x(\d{2,5})", err)[0])
+    except (OSError, subprocess.SubprocessError, IndexError, ValueError):
+        return ""
+    m = re.findall(r"crop=(\d+):(\d+):(\d+):(\d+)", err)
+    if not m:
+        return ""
+    w, h, x, y = (int(v) for v in m[-1])
+    if w < sw * 0.5 or h < sh * 0.5 or (w >= sw * 0.97 and h >= sh * 0.97):   # takmer celý obraz alebo podozrivo malý (tmavá scéna)
+        return ""
+    return f"crop={w}:{h}:{x}:{y},"
+
+
 def cut_clip(src: Path, out: Path, start: float, dur: float, pos: float) -> bool:
-    """Celý záber v pôvodnom pomere strán (bez orezu na 9:16; letterbox ho vloží do zvislého rámu), jemné odšumenie,
-    najviac 1280 px na šírku, bez zvuku. `pos` sa už nepoužíva (ostalo kvôli volajúcim)."""
+    """Celý záber v pôvodnom pomere strán (bez orezu na 9:16; letterbox ho vloží do zvislého rámu), bez vpálených čiernych
+    okrajov, jemné odšumenie, najviac 1280 px na šírku, bez zvuku. `pos` sa už nepoužíva (ostalo kvôli volajúcim)."""
     out.parent.mkdir(parents=True, exist_ok=True)
-    vf = ("hqdn3d=2:1.5:3:3,scale='min(1280,iw)':-2:flags=lanczos,setsar=1,fps=30,format=yuv420p")
+    vf = (ciste_okraje(src, start, dur) + "hqdn3d=2:1.5:3:3,scale='min(1280,iw)':-2:flags=lanczos,setsar=1,fps=30,format=yuv420p")
     cmd = ["ffmpeg", "-y", "-v", "error", "-ss", f"{start:.2f}", "-i", str(src), "-t", f"{dur:.2f}", "-an", "-vf", vf,
            "-c:v", "libx264", "-crf", "20", "-preset", "medium", "-movflags", "+faststart", str(out)]
     return subprocess.run(cmd).returncode == 0 and out.exists()
+
+
+def jeden_na_zaber(segs: list[tuple[int, int]]) -> list[tuple[int, int]]:
+    """Z každého súvislého záberu (úseky, ktoré na seba nadväzujú) len jeden kúsok, prostredný. Dva kúsky toho istého záberu
+    vedľa seba vo videu pôsobia ako chybný prestrih (skok v tom istom obraze)."""
+    out, grp = [], []
+    for sg in segs:
+        if grp and sg[0] > grp[-1][1] + 1:
+            out.append(grp[len(grp) // 2])
+            grp = []
+        grp.append(sg)
+    if grp:
+        out.append(grp[len(grp) // 2])
+    return out
 
 
 def pick_segments(segs: list[tuple[int, int]], k: int) -> list[tuple[int, int]]:
@@ -458,8 +504,8 @@ def process_film(con, http, ident: str, md: dict, info: dict, tema: str, kw: str
         with http.get(f"{IA_DL}{ident}/{f['name']}", stream=True, timeout=300) as r, open(src, "wb") as fh:
             for chunk in r.iter_content(1 << 20):
                 fh.write(chunk)
-        fr = Z.frames(src, 0, min(info["dur"], 600))
-        segs = pick_segments(Z.segments(fr, clip_s), per_film)
+        fr = Z.frames(src, 0, min(info["dur"], 1200))   # celý film do 20 min: viac rôznych záberov z jedného filmu
+        segs = pick_segments(jeden_na_zaber(Z.segments(fr, clip_s)), per_film)
         meta, (lic_tier, lic_txt, lic_url) = info["meta"], info["licence"]
         text = f"{tema} {kw} {meta.get('title', '')} {' '.join(as_list(meta.get('subject')))}"
         strihy = []
@@ -493,7 +539,7 @@ def prefetch(http, lim: Limiter, ident: str, kol: dict | None = None, pn: dict |
         out["md"] = http.get(IA_META + ident).json()
         if pn is not None:
             stav_, info = judge(ident, out["md"], kol)
-            if stav_ != "ok" or not predfilter(info["meta"], pn)[0] or zhoda_tem(info["meta"], tema, kw)[0] < pn["min_zhoda"]:
+            if stav_ != "ok" or not predfilter(info["meta"], pn)[0] or tema_filmu(info["meta"], tema, kw)[1] < pn["min_zhoda"]:
                 return out
             y = meta_year(info["meta"])
             if y is not None and y < MIN_YEAR:
@@ -529,7 +575,7 @@ def spracuj_povolene(con, http, rng: random.Random, per_film: int, clip_s: float
     return added
 
 
-def cmd_ia(con, pridaj: int = 24, pauza: float = 1.5, seed=None, http=None, per_film: int = 4, clip_s: float = 6.0,
+def cmd_ia(con, pridaj: int = 24, pauza: float = 1.5, seed=None, http=None, per_film: int = 12, clip_s: float = 4.0,
            max_filmov: int = 60, rows: int = 100, dry: bool = False, vlakna: int = 4) -> int:
     """Dotiahne až `pridaj` nových klipov z viacerých kolekcií Archive (KOLEKCIE). Preskúmané filmy sa zapamätajú (aj zamietnuté).
     Rýchlosť: hľadanie vráti metadáta pre 100 filmov naraz, lacný predfilter beží na nich, metadáta a miniatúry zvyšku sa berú
@@ -551,9 +597,10 @@ def cmd_ia(con, pridaj: int = 24, pauza: float = 1.5, seed=None, http=None, per_
             print(f"  (náhľad bez CLIP: {e})")
     pool = ThreadPoolExecutor(max_workers=max(1, vlakna))
 
-    def _davka(kandidati: list[str], tema: str, kw: str, kolekcia: str) -> None:
+    def _davka(kandidati: list[str], tema0: str, kw: str, kolekcia: str) -> None:
         nonlocal added, looked
-        for dat in pool.map(lambda i: prefetch(http, lim, i, kol, pn, tema, kw), kandidati):
+        for dat in pool.map(lambda i: prefetch(http, lim, i, kol, pn, tema0, kw), kandidati):
+            tema = tema0
             if added >= pridaj or looked >= max_filmov:
                 break
             ident, md = dat["id"], dat["md"]
@@ -566,7 +613,7 @@ def cmd_ia(con, pridaj: int = 24, pauza: float = 1.5, seed=None, http=None, per_
                     mark(con, ident, "preskoceny", info["dovod"], 0, tema, kolekcia)
                     continue
                 ok_o, skore, dov = predfilter(info["meta"], pn)
-                zh, zh_tagy = zhoda_tem(info["meta"], tema, kw)
+                tema_f, zh, zh_tagy = tema_filmu(info["meta"], tema, kw)
                 if not ok_o:
                     mark(con, ident, "preskoceny", "obsah: " + dov, 0, tema, kolekcia)
                     continue
@@ -586,7 +633,8 @@ def cmd_ia(con, pridaj: int = 24, pauza: float = 1.5, seed=None, http=None, per_
                     print(f"  ✓ {kolekcia[:8]:8s} {tema:6s} {ident[:36]:36s} {info['dur']:5.0f}s {info['file'].get('height')}p {info['licence'][1]} | {str(info['meta'].get('title'))[:40]}")
                     added += per_film
                     continue
-                n = process_film(con, http, ident, md, info, tema, kw, rng, per_film, clip_s, Z.KAT / "ia_raw")
+                tema = tema_f   # klipy a film dostanú tému, ku ktorej film naozaj sedí
+                n = process_film(con, http, ident, md, info, tema, kw if tema == tema0 else "", rng, per_film, clip_s, Z.KAT / "ia_raw")
             except Exception as e:  # noqa: BLE001
                 print(f"  ! {ident}: {e}")
                 mark(con, ident, "chyba", str(e)[:80], 0, tema, kolekcia)
@@ -650,23 +698,33 @@ STARE_DOVODY = re.compile(r"^nevhodný obsah|^obsah:|^náhľad: ľudia|^náhľad
 
 
 def oznac_na_preposudenie(con) -> int:
-    """Raz (tabuľka migracie): filmy zamietnuté starými filtrami dostanú stav 'znova' a cmd_ia ich postupne posúdi novými
-    pravidlami (nič sa nemaže). Klipy označené starým slovným filtrom (obsah_vyradene) sa pustia späť: obsah posúdi CLIP
-    na každom klipe. Vracia počet filmov na opätovné posúdenie."""
+    """Raz za každú migráciu (tabuľka migracie): filmy zamietnuté starými filtrami dostanú stav 'znova' a cmd_ia ich postupne
+    posúdi novými pravidlami (nič sa nemaže). Klipy označené starým slovným filtrom (obsah_vyradene) sa pustia späť: obsah
+    posúdi CLIP na každom klipe. Vracia počet filmov na opätovné posúdenie."""
     con.execute("CREATE TABLE IF NOT EXISTS migracie(nazov TEXT PRIMARY KEY, cas TEXT)")
-    if con.execute("SELECT 1 FROM migracie WHERE nazov='prefiltre-2026-12-16'").fetchone():
-        return 0
-    with fronta.db_zamok("Opätovné posúdenie zamietnutých filmov"):
-        con.execute(SCHEMA)
-        ids = [r[0] for r in con.execute("SELECT id, dovod FROM ia_filmy WHERE stav='preskoceny'") if STARE_DOVODY.search(r[1] or "")]
-        con.executemany("UPDATE ia_filmy SET stav='znova' WHERE id=?", [(i,) for i in ids])
-        try:   # obsah_vyradene: staré slovné skóre filmu; ostávajú len klipy zo zjavne nevhodných filmov (podľa nového dôvodu)
-            con.execute("DELETE FROM obsah_vyradene WHERE dovod NOT LIKE 'zjavne nevhodný%'")
-        except Exception:  # noqa: BLE001  tabuľka ešte neexistuje
-            pass
-        con.execute("INSERT INTO migracie VALUES('prefiltre-2026-12-16', ?)", (dt.datetime.now().isoformat(timespec="seconds"),))
-        con.commit()
-    return len(ids)
+    hotove = {r[0] for r in con.execute("SELECT nazov FROM migracie")}
+    n = 0
+    for nazov, vzor in MIGRACIE:
+        if nazov in hotove:
+            continue
+        with fronta.db_zamok("Opätovné posúdenie zamietnutých filmov"):
+            con.execute(SCHEMA)
+            ids = [r[0] for r in con.execute("SELECT id, dovod FROM ia_filmy WHERE stav='preskoceny'") if vzor.search(r[1] or "")]
+            con.executemany("UPDATE ia_filmy SET stav='znova' WHERE id=?", [(i,) for i in ids])
+            if nazov == "prefiltre-2026-12-16":
+                try:   # obsah_vyradene: staré slovné skóre filmu; ostávajú len klipy zo zjavne nevhodných filmov
+                    con.execute("DELETE FROM obsah_vyradene WHERE dovod NOT LIKE 'zjavne nevhodný%'")
+                except Exception:  # noqa: BLE001  tabuľka ešte neexistuje
+                    pass
+            con.execute("INSERT INTO migracie VALUES(?, ?)", (nazov, dt.datetime.now().isoformat(timespec="seconds")))
+            con.commit()
+        n += len(ids)
+    return n
+
+
+# (názov migrácie, dôvody zamietnutia, ktoré sa posúdia znova). Nová migrácia = nový riadok, staré sa nespustia znova.
+MIGRACIE = [("prefiltre-2026-12-16", STARE_DOVODY),
+            ("tema-2026-12-16b", re.compile(r"^zhoda s témou"))]   # prah 0.35 a len téma hľadania -> najlepšia téma, prah 0.25
 
 
 def relevancia_stiahnutych(con, http, pauza: float) -> int:
@@ -699,7 +757,7 @@ def spatne_oznac(con, http=None, pauza: float = 1.0, dry: bool = False, len_obsa
             continue
         n_f += 1
         ok, skore, dov = predfilter(meta, pn)
-        zh, tg = zhoda_tem(meta, tema or "mesto")
+        _t, zh, tg = tema_filmu(meta, tema or "mesto")
         dovod = "" if ok and (len_obsah or zh >= pn["min_zhoda"]) else ("obsah: " + dov if not ok else f"zhoda s témou {tema} {zh}")
         zapis_zhodu(con, ident, zh, tg)
         if not dovod:

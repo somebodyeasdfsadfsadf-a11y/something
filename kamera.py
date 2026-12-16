@@ -20,8 +20,9 @@ DEFAULTS = {
     "max_flat": 0.5,       # podiel snímok, kde 2 jasové úrovne tvoria > 80 % obrazu (titulná karta, logo, text, čierna)
     "peciatka": ["handycam"],  # filtre kamery, ktoré dostanú dátumovú pečiatku (predvolene len účet s handycam = tt-vnutro); [] = nikde
     "min_sat": 0.09,       # relatívna sýtosť snímky (bez tmavých pixelov) pod týmto = čiernobiela; viac v farba_snimky
-    "max_holes": 0.14,     # okraj obrazu (7 % šírky vľavo alebo vpravo) výrazne svetlejší ako stred = dierky filmovej pásky
-    "max_strips": 0.5,     # podiel snímok s >= 3 ostrými vodorovnými skokmi jasu (pásik filmovej pásky, mriežka)
+    # 2026-12-16: 0.14 a 0.5 zamietali bežné zábery (svetlá lampa pri okraji, vodorovné hrany stolov a budov)
+    "max_holes": 0.30,     # okraj obrazu (7 % šírky vľavo alebo vpravo) výrazne svetlejší ako stred = dierky filmovej pásky
+    "max_strips": 0.67,    # podiel snímok s >= 3 ostrými vodorovnými skokmi jasu (pásik filmovej pásky, mriežka)
     "min_sharp": 0.95,     # priemer |Laplace| (testovací ostrý obraz 4.0, rozmazaný 0.9); klip je v renderi menší, stačí menej
     "y_center": 0.46,      # stred obrazu ako podiel výšky (mierne nad stredom)
     "bottom_safe": 300,    # spodných 300 px nechať bez textu a pečiatky

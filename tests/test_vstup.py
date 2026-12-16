@@ -102,12 +102,14 @@ class TestUcetAKategorie(Temp):
                  "format": "stock|x", "start": 0, "end": 12, "video_id": f"{niche}{i}", "caption_row": {"niche": niche}} for i in range(n)]
 
     def test_na_ucte_sa_zaber_neopakuje_a_radsej_menej_videi(self):
-        for k in range(4):
-            self.add(f"s{k}", niky="introvert", hlas=1)
+        # zostrih do rytmu: 12 s úryvok = 8 záberov (~1,4 s), 16 záberov jednej témy stačí presne na 2 videá
+        for k in range(16):
+            self.add(f"s{k}", niky="introvert", hlas=1, text="mesto: city")
         cfg = {"_dir": self.tmp, **self.CFG}
         a = zabery.apply_to_variants(cfg, self.vs(2, klipy=2), record=True, db=zabery.DB_PATH, build=False)
         self.assertEqual(len(a), 2)
-        # 4 zábery sú minuté: ďalšie video na tom istom účte sa nevyrobí
+        self.assertTrue(all(len(v["klipy"].split(",")) == 8 for v in a), [v["klipy"] for v in a])
+        # 16 záberov je minutých: ďalšie video na tom istom účte sa nevyrobí
         b = zabery.apply_to_variants(cfg, self.vs(3, klipy=2), record=True, db=zabery.DB_PATH, build=False)
         self.assertEqual(b, [])
         self.assertEqual(zabery.cerstve_na_ucet(cfg, self.con, zabery.DB_PATH)["tt-a"], 0)

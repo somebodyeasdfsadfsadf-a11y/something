@@ -1114,8 +1114,15 @@ def stock_zapnuty(cfg: dict | None = None) -> bool:
     return bool((cfg.get("zabery") or {}).get("stock", False))
 
 
+def vlastne_zapnute(cfg: dict | None = None) -> bool:
+    """zabery.vlastne: false (2026-12-16, pokyn používateľa) = vlastné zábery sa do videí nedávajú vôbec, len archív a stock."""
+    cfg = cfg if cfg is not None else _cfg()
+    return bool((cfg.get("zabery") or {}).get("vlastne", True))
+
+
 def povolene_zdroje(cfg: dict | None = None) -> tuple[str, ...]:
-    return ZDROJE_ZAKLAD + (ZDROJE_STOCK if stock_zapnuty(cfg) else ())
+    zakl = ZDROJE_ZAKLAD if vlastne_zapnute(cfg) else tuple(z for z in ZDROJE_ZAKLAD if z != "vlastne")
+    return zakl + (ZDROJE_STOCK if stock_zapnuty(cfg) else ())
 
 
 def zdroj_sql(cfg: dict | None = None) -> str:
@@ -1141,6 +1148,72 @@ def all_clips(con: sqlite3.Connection, exclude: set[str] | None = None, aj_nezme
     ex = {x.lower() for x in exclude or set()} | zamietnute(con) | ((s_ludmi(con) | vyradene_kvalitou(con)) - povol) | (set() if aj_nezmerane else nezmerane(con))  # ľudia/tvár (CLIP), kvalita: nikdy, aj v hlasovaní
     return [r for r in con.execute(f"SELECT * FROM klipy WHERE {zdroj_sql()}")
             if _stock_ok(r) and r["id"].lower() not in ex and Path(r["subor"]).stem.lower() not in ex and absf(r["subor"]).exists()]
+
+
+def tema_klipu(r) -> str:
+    """Téma klipu (noc, ulica, mesto, voda ...): archív ju má v poli hladanie („téma: dopyt“), stock sa odvodí zo slov
+    hľadania a tagov podľa iarchiv.THEME_TAGS. '' = neznáma."""
+    try:
+        import iarchiv
+        temy = iarchiv.THEME_TAGS
+    except Exception:  # noqa: BLE001
+        return ""
+    h = (r["hladanie"] or "") if "hladanie" in r.keys() else ""
+    t, _, _ = h.partition(":")
+    if ":" in h and t.strip() in temy:
+        return t.strip()
+    text = f" {norm(h + ' ' + (r['tagy'] or ''))} "
+    skore = {k: sum(f" {w} " in text for w in v) for k, v in temy.items()}
+    k = max(skore, key=skore.get) if skore else ""
+    return k if k and skore[k] > 0 else ""
+
+
+def pomer(r) -> str:
+    try:
+        import zostrih
+        return zostrih.pomer_skupina(int(r["sirka"] or 0), int(r["vyska"] or 0))
+    except Exception:  # noqa: BLE001
+        return "?"
+
+
+SEM_VYNECHAJ = {"deti", "grafika", "alkohol", "tvar", "ludia"}   # príznaky obsahu, nie témy záberu
+SEM_MIN = 0.5   # podobnosť obsahu (CLIP) záberu z iného filmu s prvým záberom videa
+
+
+def semantika(r) -> dict[str, float]:
+    """CLIP príznaky klipu (izba v noci, ulica v noci, mesto, voda, interiér ...) ako vektor; {} = klip ešte nehodnotený."""
+    try:
+        f = json.loads(r["ext_json"] or "")
+    except (ValueError, TypeError, IndexError, KeyError):
+        return {}
+    return {k: float(v) for k, v in f.items() if k not in SEM_VYNECHAJ and isinstance(v, (int, float))}
+
+
+def podobnost(a: dict[str, float], b: dict[str, float]) -> float | None:
+    """Kosínusová podobnosť obsahu dvoch klipov 0-1; None = nedá sa posúdiť (chýba CLIP alebo samé nuly)."""
+    ks = set(a) | set(b)
+    na = math.sqrt(sum(a.get(k, 0) ** 2 for k in ks))
+    nb = math.sqrt(sum(b.get(k, 0) ** 2 for k in ks))
+    if not na or not nb:
+        return None
+    return sum(a.get(k, 0) * b.get(k, 0) for k in ks) / (na * nb)
+
+
+def kompatibilne(ref, r) -> bool:
+    """Patria dva klipy do jedného videa? Rovnaký pomer strán (4:3 / 16:9 ...), rovnaký druh zdroja (archív s archívom,
+    stock so stockom), rovnaká téma (klip bez témy len z toho istého filmu) a z iného filmu aj podobný obsah podľa CLIP
+    (kancelária s kanceláriou, ulica s ulicou), aby video nepreskakovalo medzi nesúvisiacimi scénami."""
+    if pomer(ref) != pomer(r):
+        return False
+    if (ref["zdroj"] in ZDROJE_STOCK) != (r["zdroj"] in ZDROJE_STOCK):
+        return False
+    if ref["rodic"] and ref["rodic"] == r["rodic"]:
+        return True
+    t1, t2 = tema_klipu(ref), tema_klipu(r)
+    if not t1 or t1 != t2:
+        return False
+    pod = podobnost(semantika(ref), semantika(r))
+    return pod is None or pod >= SEM_MIN
 
 
 class Picker:
@@ -1250,10 +1323,14 @@ class Picker:
         """Ďalší klip toho istého filmu. Keď film nemá dosť klipov, doplní z filmu s najpodobnejšou farbou (jas, sýtosť).
         Vráti (klip, film) alebo (None, film)."""
         used = {skupina(r["id"]) for r in rows}
-        av = [c for c in self._avail(niche) if skupina(c[0]["id"]) not in used and self._je_film(c[0])]
+        av = [c for c in self._avail(niche) if skupina(c[0]["id"]) not in used and self._je_film(c[0])
+              and kompatibilne(rows[0], c[0])]
         same = [c for c in av if c[0]["rodic"] == film]
         if not same:
             ref = [r for r in rows if r["rodic"] == film and r["jas"] is not None]
+            if ref:   # iný film len s podobným svetlom a sýtosťou (inak by video skákalo medzi rôznymi farbami)
+                cj0 = sum(r["jas"] or 0 for r in ref) / len(ref); cs0 = sum(r["sytost"] or 0 for r in ref) / len(ref)
+                av = [c for c in av if abs((c[0]["jas"] or 0) - cj0) <= 0.22 and abs((c[0]["sytost"] or 0) - cs0) <= 0.2]
             if not ref or not av:
                 return None, film
 
@@ -1271,8 +1348,10 @@ class Picker:
         return r, film
 
     def _one(self, niche: str, force_own: bool, look: str = "", avoid: set[str] | None = None, force_stock: bool = False,
-             filmy: set[str] | None = None):
+             filmy: set[str] | None = None, ref=None):
         allc = self._avail(niche)
+        if ref is not None:   # ďalší záber videa: len klip, ktorý k prvému patrí (pomer strán, zdroj, téma)
+            allc = [c for c in allc if kompatibilne(ref, c[0]) and skupina(c[0]["id"]) not in {skupina(a) for a in avoid or ()}]
         if not allc:
             return None
         if filmy:   # prvý klip: archív len z filmov, ktoré majú dosť klipov na celé video
@@ -1309,7 +1388,9 @@ class Picker:
         self.stock_flag = (self.stock_n < int((self.count + 1) * self.stock_podiel + 1e-9)
                            and not (need_own and any(c[0]["zdroj"] == "vlastne" for c in self.clips)))
         self.prieskum = self.rng.random() < self.film_prieskum
-        filmy = self._filmy_s_dostatkom(niche, k) if self.jeden_film and k > 1 else None
+        filmy = None
+        if self.jeden_film and k > 1:   # prvý záber z filmu s najviac klipmi (aspoň 6 alebo k), nech video drží jeden film
+            filmy = self._filmy_s_dostatkom(niche, min(k, 6)) or self._filmy_s_dostatkom(niche, 3)
         first = self._one(niche, need_own, force_stock=self.stock_flag, filmy=filmy)
         if first is None and self.stock_flag:
             self.stock_flag = False
@@ -1325,7 +1406,7 @@ class Picker:
             if film:   # jeden film na video: jednotný vibe a farba
                 nxt, film = self._dalsi_z_filmu(niche, rows, film, vzhlad(rows[0]))
             if nxt is None:
-                nxt = self._one(niche, False, vzhlad(rows[0]), {r["id"] for r in rows})
+                nxt = self._one(niche, False, vzhlad(rows[0]), {r["id"] for r in rows}, ref=rows[0])
             if nxt is None:
                 break
             rows.append(nxt)
@@ -1465,6 +1546,125 @@ def _lb_aktivne(cfg: dict) -> bool:
         return False
 
 
+def _audio_piesne(cfg: dict, song: str) -> Path | None:
+    d = Path(cfg.get("_dir", ROOT)) / ((cfg.get("paths") or {}).get("songs") or "songs") / song
+    for ext in ("wav", "mp3", "m4a", "flac"):
+        if (d / f"audio.{ext}").exists():
+            return d / f"audio.{ext}"
+    return None
+
+
+def _zostrih_variantu(cfg: dict, con: sqlite3.Connection, pk: "Picker", v: dict, niche: str, dur: float, base: Path,
+                      build: bool):
+    """Zábery a zostrih pre jedno video so strihom do rytmu. Vráti (rows, dĺžky záberov, súbor zostrihu) alebo None.
+    Postup: plán strihov na dobách hudby -> výber k sebe patriacich záberov (s rezervou) -> vyradenie záberov, ktoré
+    farbou alebo jasom nesedia -> poradie podľa podobnosti -> zostrih -> kontrola strihov a čiernych snímok
+    (zlý záber von, zostrih znova)."""
+    import zostrih as ZS
+    zn = ZS.nastavenie(cfg)
+    vid = v.get("video_id", "?")
+    zaber_s = float((v.get("style") or {}).get("strih_s") or zn["zaber_s"])
+    doby = ZS.doby_hudby(_audio_piesne(cfg, v.get("song", "")), float(v.get("start", 0)), dur) if build else None
+    plan = ZS.plan_strihov(dur, zaber_s, zn["prvy_s"], doby, zn["max_zaberov"])
+    rows = pk.pick_video(niche, len(plan) + 2)   # rezerva na zábery, ktoré nesedia farbou alebo majú zlý strih
+    uniq, videne = [], set()
+    for r in rows:
+        if skupina(r["id"]) not in videne:
+            videne.add(skupina(r["id"]))
+            uniq.append(r)
+    rows = uniq
+    if len(rows) < zn["min_zaberov"]:
+        print(f"  ! {vid}: len {len(rows)} k sebe patriacich záberov (treba {zn['min_zaberov']}), video sa nevyrobí")
+        return None
+    if not build:   # bez zostrihu (výber náhrady): súbor ešte neexistuje, vyrobí sa až pri build=True
+        return rows[:len(plan)], plan, base / "footage" / "katalog" / "montaze" / f"z-caka-{vid}.mp4"
+    files = {r["id"]: absf(r["subor"]) for r in rows}
+    dl = {r["id"]: ZS.dlzka(files[r["id"]]) for r in rows}
+    rows = [r for r in rows if dl[r["id"]] >= 1.0]
+    prof, od = {}, {}
+    d_max = max(plan) + 0.4
+    for r in rows:   # čisté okno v klipe: bez prelínačky a stmievačky (strih ich nevidí, vo videu sú dva obrazy cez seba)
+        f, L = files[r["id"]], dl[r["id"]]
+        d0 = min(L, d_max)
+        for o in dict.fromkeys([ZS.okno(L, d0), 0.15, max(0.0, L - d0 - 0.1)]):
+            if ZS.prelinacka(f, max(0.0, o - 0.2), min(L, d0 + 0.4)) == 0.0:
+                od[r["id"]] = o
+                break
+        else:
+            print(f"  · {vid}: záber {r['id']} má prelínačku, vynechaný")
+            con.execute("CREATE TABLE IF NOT EXISTS strihy_zmerane(id TEXT PRIMARY KEY, n INTEGER)")
+            con.execute("INSERT OR REPLACE INTO strihy_zmerane VALUES(?,?)", (r["id"].lower(), 2))
+            continue
+        p = ZS.profil(f, od[r["id"]], d0)
+        if p:
+            prof[r["id"]] = p
+    con.commit()
+    rows = [r for r in rows if r["id"] in prof]
+    vyradene: list[str] = []
+    if len(rows) >= 3:   # zábery, ktoré ani po dorovnaní nesedia k zvyšku (iná scéna, iné svetlo), von (jedno kolo voči mediánu)
+        c = ZS.ciel([prof[r["id"]] for r in rows])
+        zle = [r for r in rows if (lambda fj: fj[0] > zn["max_farba"] or fj[1] > zn["max_jas"])(
+            ZS.vzdialenost(prof[r["id"]], c, zn["max_zisk"]))]
+        vyradene += [r["id"] for r in zle]
+        rows = [r for r in rows if r not in zle]
+    if vyradene:
+        print(f"  · {vid}: {len(vyradene)} záberov nesedí farbou/jasom k zvyšku videa, vynechané")
+    lb16 = _lb_aktivne(cfg)
+    for pokus in range(3):
+        if len(rows) < zn["min_zaberov"]:
+            print(f"  ! {vid}: po kontrole ostalo {len(rows)} záberov (treba {zn['min_zaberov']}), video sa nevyrobí")
+            return None
+        if len(rows) < len(plan):   # menej záberov: rovnaký rytmus, dlhšie zábery
+            plan = ZS.plan_strihov(dur, (dur - zn["prvy_s"]) / max(1, len(rows) - 1), zn["prvy_s"], doby, len(rows))
+        use = rows[:len(plan)]
+        poradie = ZS.zorad([prof[r["id"]] for r in use], 0, [r["rodic"] or r["id"] for r in use])   # prvý = háčik; filmy pokope
+        use = [use[i] for i in poradie]
+        plan = plan[:len(use)]
+        plan[-1] += 0.4   # chvost: render z neho nič neodreže náhodne (zostrih nie je o > 1 s dlhší než úryvok)
+        c = ZS.ciel([prof[r["id"]] for r in use])
+        zab = []
+        volne = [dl[r["id"]] - od[r["id"]] - 0.05 for r in use]
+        dd, dlh = [], 0.0
+        for d, vo in zip(plan, volne):   # krátky klip: čo sa nezmestí, ide do ďalšieho záberu (zostrih nesmie byť kratší)
+            x = min(d + dlh, vo)
+            dlh = d + dlh - x
+            dd.append(x)
+        for i in range(len(dd) - 1, -1, -1):
+            if dlh <= 1e-3:
+                break
+            x = min(dlh, volne[i] - dd[i])
+            dd[i] += max(0.0, x)
+            dlh -= max(0.0, x)
+        if dlh > 0.05:
+            rows = [r for r in rows if dl[r["id"]] - od[r["id"]] >= max(plan)]   # príliš krátke klipy von a znova
+            plan = ZS.plan_strihov(dur, zaber_s, zn["prvy_s"], doby, zn["max_zaberov"])
+            continue
+        plan = dd
+        for r, d in zip(use, plan):
+            zab.append((files[r["id"]], od[r["id"]], d, ZS.filter_farby(prof[r["id"]], c, zn["max_zisk"])))
+        sw0, sh0 = (use[0]["sirka"] or 1920), (use[0]["vyska"] or 1080)
+        W, H = (max(1080, min(2000, int(1080 * sw0 / sh0) // 2 * 2)), 1080) if lb16 else (1080, 1920)
+        h = hashlib.sha1(("z3|" + "|".join(f"{z[0].stem}:{z[1]:.2f}:{z[2]:.3f}:{z[3]}" for z in zab)).encode()).hexdigest()[:10]
+        clip = base / "footage" / "katalog" / "montaze" / f"z-{h}-{W}x{H}.mp4"
+        if not clip.exists() and not ZS.montaz(zab, clip, W, H):
+            print(f"  ! {vid}: zostrih zlyhal")
+            return None
+        zle = ZS.zle_zabery(clip, plan)
+        if not zle:
+            return use, plan, clip
+        for i, dovod in zle.items():   # klip so strihom/čiernou vnútri sa už nikdy nepoužije
+            print(f"  · {vid}: záber {use[i]['id']} vyradený ({dovod})")
+            con.execute("CREATE TABLE IF NOT EXISTS strihy_zmerane(id TEXT PRIMARY KEY, n INTEGER)")
+            con.execute("INSERT OR REPLACE INTO strihy_zmerane VALUES(?,?)", (use[i]["id"].lower(), 1))
+        con.commit()
+        clip.unlink(missing_ok=True)
+        bad = {use[i]["id"] for i in zle}
+        rows = [r for r in rows if r["id"] not in bad]
+        plan = ZS.plan_strihov(dur, zaber_s, zn["prvy_s"], doby, zn["max_zaberov"])
+    print(f"  ! {vid}: zostrih neprešiel kontrolou strihov, video sa nevyrobí")
+    return None
+
+
 ZLOG_FIELDS = ["video_id", "datum", "nika", "strih", "zaber_typ", "pocet_zaberov", "zdroje", "klipy", "vlastny"]
 
 
@@ -1504,7 +1704,12 @@ def apply_to_variants(cfg: dict, variants: list[dict], record: bool = True, db: 
         need: dict[str, int] = {}
         for v in variants:
             u = ucet_pre_niku(cfg, (v.get("caption_row") or {}).get("niche", "") or "")
-            need[u] = need.get(u, 0) + int((v.get("style") or {}).get("strih_klipy", 1) or 1)
+            st = v.get("style") or {}
+            nk0 = int(st.get("strih_klipy", 1) or 1)
+            if nk0 > 1:   # zostrih: ~1 záber na strih_s sekúnd + rezerva
+                d0 = max(0.5, float(v.get("end", 0)) - float(v.get("start", 0))) if "end" in v else 13.0
+                nk0 = round(d0 / float(st.get("strih_s") or 1.4)) + 2
+            need[u] = need.get(u, 0) + nk0
         fresh = cerstve_na_ucet(cfg, con)
         short = max([n - fresh.get(u, n) for u, n in need.items()] + [0])
         if short > 0:  # čerstvé stock klipy cez oficiálne API (Pixabay/Pexels), len ak je kľúč; inak ostáva zásoba
@@ -1525,6 +1730,7 @@ def apply_to_variants(cfg: dict, variants: list[dict], record: bool = True, db: 
         veto = zamietnute(con) | {x.lower() for x in excl}
         return [v for v in variants if Path(str(v.get("clip", ""))).stem.lower() not in veto]
     acct_used: dict[str, set[str]] = {}
+    v_zostrihoch: set[str] = set()
     strihy = [x for x in zc.get("strihy", list(STRIHY)) if x in STRIHY] or ["jeden"]
     out, seen, zlog = [], set(), []
     today = dt.date.today().isoformat()
@@ -1536,45 +1742,42 @@ def apply_to_variants(cfg: dict, variants: list[dict], record: bool = True, db: 
         ucet = ucet_pre_niku(cfg, niche)
         if ucet not in acct_used:
             acct_used[ucet] = pouzite_na_ucte(con, cfg, ucet, odstup) if ucet else set()
-        pk.banned = acct_used[ucet]
         nk = int((v.get("style") or {}).get("strih_klipy", 1) or 1)
-        if nk > 1:   # štýl so strihom do rytmu: nk rôznych záberov (rôzne skupiny), inak sa video nevyrobí
-            strih, plan = "rytmus", [dur / nk] * nk
-        rows = pk.pick_video(niche, len(plan))
-        if not rows:
-            print(f"  ! {v.get('video_id', '?')}: na účte {ucet or '-'} nie sú čerstvé zábery, video sa radšej nevyrobí")
-            continue
-        if nk > 1 and len({skupina(r["id"]) for r in rows}) < nk:
-            dif, videne = [], set()
-            for r in rows:   # z každej skupiny (filmu) len jeden záber
-                if skupina(r["id"]) not in videne:
-                    videne.add(skupina(r["id"]))
-                    dif.append(r)
-            if len(dif) < 2:
-                print(f"  ! {v.get('video_id', '?')}: len {len(dif)} rôzny záber z {nk}, video sa nevyrobí")
+        # zostrih: záber z inej montáže tej istej dávky sa neopakuje ani na inom účte (dve takmer rovnaké videá = spam)
+        pk.banned = acct_used[ucet] | (v_zostrihoch if nk > 1 else set())
+        if nk > 1:   # zostrih do rytmu (zostrih.py): rýchle strihy, jedna téma, jeden pomer strán, jedna farba
+            z = _zostrih_variantu(cfg, con, pk, v, niche, dur, base, build)
+            if z is None:
                 continue
-            print(f"  · {v.get('video_id', '?')}: len {len(dif)} rôzne zábery z {nk}, strih sa skráti na {len(dif)}")
-            rows, plan = dif, [dur / len(dif)] * len(dif)
-        if len({r["id"] for r in rows}) < len(rows):   # málo záberov: radšej menej strihov ako opakovanie
-            uniq = list({r["id"]: r for r in rows}.values())
-            rows, plan, strih = uniq, cut_plan("dva" if len(uniq) == 2 else "jeden", dur), "dva" if len(uniq) == 2 else "jeden"
-            rows = rows[:len(plan)]
-        v = dict(v)
-        files = [absf(r["subor"]) for r in rows]
-        if len(rows) == 1:
-            clip = files[0]
+            rows, plan, clip = z
+            strih = "rytmus"
+            v_zostrihoch |= {skupina(r["id"]) for r in rows}
+            v = dict(v)
         else:
-            h = hashlib.sha1("|".join(f"{r['id']}:{d:.2f}" for r, d in zip(rows, plan)).encode()).hexdigest()[:10]
-            clip = base / "footage" / "katalog" / "montaze" / f"m-{h}.mp4"
-            lb16 = _lb_aktivne(cfg)
-            mw = 1920
-            if lb16:   # každý film ostáva vo svojom pomere strán (4:3 ako 4:3, 16:9 ako 16:9), bez orezu a bez pruhov po bokoch
-                sw0, sh0 = rows[0]["sirka"] or 1920, rows[0]["vyska"] or 1080
-                mw = max(1080, min(2000, int(1080 * sw0 / sh0) // 2 * 2))
-                clip = clip.with_name(f"{clip.stem}-lb{mw}.mp4")
-            if build and not clip.exists() and not montage(list(zip(files, [d + 0.4 for d in plan])), clip,
-                                                           *((mw, 1080) if lb16 else ()), vojst=lb16):
-                clip, rows, strih = files[0], rows[:1], "jeden"
+            rows = pk.pick_video(niche, len(plan))
+            if not rows:
+                print(f"  ! {v.get('video_id', '?')}: na účte {ucet or '-'} nie sú čerstvé zábery, video sa radšej nevyrobí")
+                continue
+            if len({r["id"] for r in rows}) < len(rows):   # málo záberov: radšej menej strihov ako opakovanie
+                uniq = list({r["id"]: r for r in rows}.values())
+                rows, plan, strih = uniq, cut_plan("dva" if len(uniq) == 2 else "jeden", dur), "dva" if len(uniq) == 2 else "jeden"
+                rows = rows[:len(plan)]
+            v = dict(v)
+            files = [absf(r["subor"]) for r in rows]
+            if len(rows) == 1:
+                clip = files[0]
+            else:
+                h = hashlib.sha1("|".join(f"{r['id']}:{d:.2f}" for r, d in zip(rows, plan)).encode()).hexdigest()[:10]
+                clip = base / "footage" / "katalog" / "montaze" / f"m-{h}.mp4"
+                lb16 = _lb_aktivne(cfg)
+                mw = 1920
+                if lb16:   # každý film ostáva vo svojom pomere strán (4:3 ako 4:3, 16:9 ako 16:9), bez orezu a bez pruhov po bokoch
+                    sw0, sh0 = rows[0]["sirka"] or 1920, rows[0]["vyska"] or 1080
+                    mw = max(1080, min(2000, int(1080 * sw0 / sh0) // 2 * 2))
+                    clip = clip.with_name(f"{clip.stem}-lb{mw}.mp4")
+                if build and not clip.exists() and not montage(list(zip(files, [d + 0.4 for d in plan])), clip,
+                                                               *((mw, 1080) if lb16 else ()), vojst=lb16):
+                    clip, rows, strih = files[0], rows[:1], "jeden"
         typ = vzhlad(rows[0])
         v["clip"], v["zdroj"], v["klip_id"] = str(clip), rows[0]["zdroj"], rows[0]["id"]
         v["strih"], v["zaber_typ"], v["klipy"] = strih, typ, ",".join(r["id"] for r in rows)
@@ -1583,6 +1786,8 @@ def apply_to_variants(cfg: dict, variants: list[dict], record: bool = True, db: 
         if credits:
             v["kredit"] = "; ".join(credits)
         key = f"{v['song']}|{v['hook_id']}|{v['klipy']}|{strih}|{v['overlay']}|{v['style'].get('name')}"
+        if nk > 1:   # zostrih: id podľa plánu videa, nie podľa záberov (výber náhrady bez zostrihu a s ním dá to isté id)
+            key = f"{v['song']}|{v['hook_id']}|zostrih|{v.get('video_id', '')}|{v['overlay']}|{v['style'].get('name')}"
         v["video_id"] = f"{v['song']}-{v['hook_id']}-{hashlib.sha1(key.encode()).hexdigest()[:6]}"
         if v["video_id"] in seen:
             continue
