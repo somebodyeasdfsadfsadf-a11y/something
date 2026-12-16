@@ -251,8 +251,8 @@ class TestCuts(Temp):
         self.assertEqual(zabery.vzhlad("den,pokoj"), "den-pokoj")
 
     def test_multi_cut_variants_same_look(self):
-        for k in range(4):
-            self.add(f"n{k}", niky="piatok_vecer", hlas=1)
+        for k in range(4):   # jedna téma (noc): do jedného videa idú len zábery, ktoré k sebe patria
+            self.add(f"n{k}", niky="piatok_vecer", hlas=1, text="noc: night")
         vs = [{"song": "s", "hook_id": "h", "clip": "o", "overlay": f"t{i}", "style": {"name": "x"}, "format": "stock|x",
                "start": 0, "end": 10, "video_id": f"v{i}", "caption_row": {"niche": "piatok_vecer"}} for i in range(3)]
         out = zabery.apply_to_variants({"_dir": self.tmp}, vs, record=False, db=zabery.DB_PATH, build=False)

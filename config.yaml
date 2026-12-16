@@ -100,18 +100,22 @@ render:
     # 2026-12-15 (príkaz používateľa): všetky nové videá len so strihom viacerých rôznych klipov do rytmu. Jednoklipové štýly
     # (A-dennik, B-vers, veta-vers ...) sú vypnuté aj vo fazy.csv. Keď niet dosť rôznych záberov, video sa nevyrobí.
     # Toto znižuje riziko vyradenia ako neoriginálny obsah, negarantuje ho.
-    - name: rytmus-4       # 4 rôzne klipy prestrihané na dobu (prvý záber ~3 s kvôli háčiku); čas ako v Poznámkach + 1 veta
+    # 2026-12-16: rýchlejšie strihy. Názvy ostali kvôli histórii metrík; počet záberov určuje strih_s (dĺžka záberu
+    # v sekundách, strih na dobe hudby), strih_klipy > 1 len zapína zostrih. Pri 13 s úryvku: ~8 a ~10 záberov.
+    - name: rytmus-4       # záber ~1,6 s
       layout: dennik
       look: phone
       dim: 0.20
       saturation: 0.85
       strih_klipy: 4
-    - name: rytmus-6       # 6 klipov (agresívnejší strih)
+      strih_s: 1.6
+    - name: rytmus-6       # záber ~1,25 s (agresívnejší strih)
       layout: dennik
       look: phone
       dim: 0.20
       saturation: 0.85
       strih_klipy: 6
+      strih_s: 1.25
   # Vypnuté: A-dennik, B-vers, veta-vers (jeden klip), len-veta, len-vers (verse: false / top: false, dim: 0.35), karaoke-jemne (karaoke: true)
 
 # Typografia na účet: jeden font a umiestnenie, menší pokojný text, vždy nad spodnými ~300 px (UI TikToku; rozlozenie.safe_y).
@@ -263,7 +267,18 @@ zabery:
   ludia_max: 0          # archívne zábery: 0 = ľudia povolení aj zblízka (2026-12-16, rozhodnutie používateľa); 0.25 = záber s ľuďmi/tvárou sa nevyberie. Deti sú zakázané vždy (CLIP príznak deti).
   stock_podiel: 0.2     # podiel videí so stock záberom; zvyšok Internet Archive a vlastné
   potvrdit_zdroje: [canvasdownloader, official-music-video]
-  vlastne_podiel: 0.7   # aspoň tento podiel videí má vlastný záber (TikTok vyraďuje stock ako neoriginálny obsah); 0.33 = každé 3.
+  vlastne: false        # 2026-12-16 (pokyn používateľa): vlastné zábery sa do videí nedávajú, len archív (+ stock do 20 %)
+  vlastne_podiel: 0.0   # podiel videí s vlastným záberom (platí len pri vlastne: true)
+  ucet_znovu_po_dni: 21 # ten istý záber na tom istom účte najskôr po 21 dňoch (0 = nikdy); rýchly strih spotrebuje veľa záberov
+
+# Zostrih z viacerých záberov (zostrih.py): strih na dobe hudby, jeden pomer strán, zjednotená farba, kontrola strihov.
+zostrih:
+  prvy_s: 2.0          # prvý záber (háčik sa musí prečítať)
+  min_zaberov: 8       # menej rôznych, k sebe patriacich záberov = video sa nevyrobí
+  max_zaberov: 12
+  max_farba: 0.35      # záber, ktorého farba ani po dorovnaní nesedí k zvyšku videa, sa vyradí
+  max_jas: 0.30        # záber oveľa tmavší/svetlejší ako zvyšok videa sa vyradí
+  max_zisk: 1.25       # dorovnanie farby najviac 1,25x na kanál
 
 # Vstup: hoď dlhé video (napr. 4-minútový klip) do footage/vstup/. Pri ďalšej dávke (týždenný beh, render) sa samo
 # nareže na klipy 5–10 s na výšku 1080x1920 (bez strihov, tmy a rozmazaných kúskov) + varianty (iný výrez a rýchlosť).
@@ -286,4 +301,4 @@ archiv:
   zakazane_kolekcie: [vlogs]
   predfilter:
     min_skore: 1
-    min_zhoda: 0.35
+    min_zhoda: 0.25        # 2026-12-16: zhoda s najlepšou témou filmu (nie len s témou hľadania)

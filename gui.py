@@ -991,7 +991,7 @@ def py(*args: str) -> list[str]:
 
 def job_steps(akcia: str, piesen: str = "") -> tuple[str, list[tuple]]:
     if akcia == "zabery":
-        return "Hľadám nové zábery", [("Pripravujem zábery", py("zabery.py", "priprav"), False)]
+        return "Hľadám nové zábery", git_pull_steps() + [("Pripravujem zábery", py("zabery.py", "priprav"), False)]
     if akcia in ("vzorka", "dorenderuj"):   # skúšobné videá: len N rôznorodých, potom po schválení zvyšok dávky; bez plánovania a Buffera
         song, _, n = piesen.partition("|")
         if not re.fullmatch(r"[\w-]*", song) or not (n or "0").isdigit():
@@ -1034,10 +1034,10 @@ def job_steps(akcia: str, piesen: str = "") -> tuple[str, list[tuple]]:
         return "Do TikTok schránky", [("Posielam koncept do TikTok schránky",
                                        py("tools/tiktok_schranka.py", str(publish_folder(cfg) / piesen)), False)]
     if akcia == "zamietni":  # NIE: stiahni z plánu a Buffera (ak ešte nevyšlo), potom vyrob náhradu
-        return "Náhrada za NIE", [("Ruším zamietnuté video v pláne a v Bufferi", py("lavide.py", "zrus", piesen), False),
+        return "Náhrada za NIE", git_pull_steps() + [("Ruším zamietnuté video v pláne a v Bufferi", py("lavide.py", "zrus", piesen), False),
                                   ("Vyrábam náhradné video za zamietnuté", py("lavide.py", "nahrad", piesen), False)]
     if akcia == "nahrad":
-        return "Náhrada za NIE", [("Vyrábam náhradné video za zamietnuté", py("lavide.py", "nahrad", piesen), False)]
+        return "Náhrada za NIE", git_pull_steps() + [("Vyrábam náhradné video za zamietnuté", py("lavide.py", "nahrad", piesen), False)]
     if akcia == "spotify":
         return "Zber Spotify čísel", [("Sťahujem verejné čísla zo Spotify (Apify)", py("tools/spotify_zber.py"), False)]
     if akcia == "skuska":
@@ -1844,8 +1844,9 @@ def ciel_stav() -> list[dict]:
     return rows
 
 
-def git_auto(every_h: float = 3) -> None:
-    """Kým panel beží, každé 3 h stiahne novinky z projektu (audit, návrhy, opravy) a pošle odpovede."""
+def git_auto(every_h: float = 1 / 3) -> None:
+    """Kým panel beží, každých 20 min stiahne novinky z projektu (opravy kódu, audit, návrhy) a pošle odpovede.
+    (2026-12-16: predtým 3 h, panel tak dlho bežal so starým kódom.)"""
     time.sleep(60)
     while True:
         try:
