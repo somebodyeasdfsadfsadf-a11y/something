@@ -60,8 +60,8 @@ render:
     enabled: true
     max_zoom: 2.0
     min_height: 480
-    min_bright: 35
-    min_sat: 0.12          # pod touto sýtosťou farieb (čiernobiele, sépia) sa klip vyradí
+    min_bright: 8          # tma a noc sú v poriadku (rozhodnutie 2026-12-16); vyradí sa len úplná čierna, šum zachytí min_sharp
+    min_sat: 0.08          # pod touto sýtosťou farieb (čiernobiele, sépia) sa klip vyradí
     peciatka: [handycam]   # dátumová pečiatka len pre tieto filtre (handycam = účet tt-vnutro), [] = nikde
     min_sharp: 1.2
     default: handycam
