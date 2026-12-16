@@ -17,6 +17,8 @@ DEFAULTS = {
     "max_zoom": 2.0,       # zdroj sa zväčší najviac 2x, inak sa klip preskočí
     "min_height": 480,     # výška zdroja v px (vodorovný zdroj: kratšia strana)
     "min_bright": 35.0,    # priemerný jas 0-255 (príliš tmavé klipy preskočiť)
+    "max_flat": 0.5,       # podiel snímok, kde 2 jasové úrovne tvoria > 80 % obrazu (titulná karta, logo, text, čierna)
+    "max_strips": 0.5,     # podiel snímok s >= 3 ostrými vodorovnými skokmi jasu (pásik filmovej pásky, mriežka)
     "min_sharp": 1.2,      # priemer |Laplace| (testovací ostrý obraz 4.0, rozmazaný 0.9)
     "y_center": 0.46,      # stred obrazu ako podiel výšky (mierne nad stredom)
     "bottom_safe": 300,    # spodných 300 px nechať bez textu a pečiatky
@@ -73,19 +75,25 @@ def zoom(sw: int, sh: int, W: int, H: int) -> float:
     return min(W / sw, H / sh) if sw and sh else 99.0
 
 
-def merania(f: Path) -> tuple[float, float]:
+def merania(f: Path) -> tuple[float, float, float, float]:
     """(priemerný jas, ostrosť) z ~3 snímok za prvé 3 s, počítané v numpy (nezávisle od verzie ffmpeg).
     Ostrosť = priemer |Laplace| na šedej snímke 540x304."""
     import numpy as np
     w, h = 540, 304
-    r = subprocess.run(["ffmpeg", "-v", "error", "-t", "3", "-i", str(f), "-vf", f"fps=1,scale={w}:{h},format=gray",
+    r = subprocess.run(["ffmpeg", "-v", "error", "-t", "8", "-i", str(f), "-vf", f"fps=1,scale={w}:{h},format=gray",
                         "-f", "rawvideo", "-"], capture_output=True)
     n = len(r.stdout) // (w * h)
     if n == 0:
-        return 0.0, 0.0
-    fr = np.frombuffer(r.stdout[:n * w * h], dtype=np.uint8).reshape(n, h, w).astype(np.float32)
+        return 0.0, 0.0, 0.0, 0.0
+    raw = np.frombuffer(r.stdout[:n * w * h], dtype=np.uint8).reshape(n, h, w)
+    fr = raw[:3].astype(np.float32)  # jas a ostrosť z prvých ~3 s, ako doteraz
     lap = (fr[:, :-2, 1:-1] + fr[:, 2:, 1:-1] + fr[:, 1:-1, :-2] + fr[:, 1:-1, 2:] - 4 * fr[:, 1:-1, 1:-1])
-    return float(fr.mean()), float(np.abs(lap).mean())
+    # plochosť: podiel snímok, kde 2 z 16 jasových úrovní tvoria > 80 % obrazu (titulná karta, logo, text, čierna)
+    plochost = sum(1 for x in raw if np.sort(np.bincount((x >> 4).ravel(), minlength=16) / x.size)[-2:].sum() > 0.8) / n
+    # pásiky: snímky s >= 3 ostrými vodorovnými skokmi jasu (zložené zábery zo starej filmovej pásky)
+    riadky = raw.astype(np.float32).mean(axis=2)
+    pasiky = float(((np.abs(np.diff(riadky, axis=1)) > 30).sum(axis=1) >= 3).mean())
+    return float(fr.mean()), float(np.abs(lap).mean()), float(plochost), pasiky
 
 
 def kvalita_ok(f: Path, nast: dict, W: int = 1080, H: int = 1920, cache: dict | None = None) -> tuple[bool, str]:
@@ -96,17 +104,17 @@ def kvalita_ok(f: Path, nast: dict, W: int = 1080, H: int = 1920, cache: dict | 
         key = f"{f}|{st.st_size}|{int(st.st_mtime)}"
         if key in cache:
             m = cache[key]
-            return _posudok(m["w"], m["h"], m["jas"], m["ostrost"], nast, W, H)
+            return _posudok(m["w"], m["h"], m["jas"], m["ostrost"], nast, W, H, m.get("plochost", 0.0), m.get("pasiky", 0.0))
     sw, sh = rozmer(f)
     if min(sw, sh) < nast["min_height"] or zoom(sw, sh, W, H) > nast["max_zoom"]:
         return _posudok(sw, sh, 255.0, 99.0, nast, W, H)
-    jas, ostr = merania(f)
+    jas, ostr, plochost, pasiky = merania(f)
     if cache is not None:
-        cache[key] = {"w": sw, "h": sh, "jas": jas, "ostrost": ostr}
-    return _posudok(sw, sh, jas, ostr, nast, W, H)
+        cache[key] = {"w": sw, "h": sh, "jas": jas, "ostrost": ostr, "plochost": plochost, "pasiky": pasiky}
+    return _posudok(sw, sh, jas, ostr, nast, W, H, plochost, pasiky)
 
 
-def _posudok(sw, sh, jas, ostr, nast, W, H) -> tuple[bool, str]:
+def _posudok(sw, sh, jas, ostr, nast, W, H, plochost=0.0, pasiky=0.0) -> tuple[bool, str]:
     if min(sw, sh) < nast["min_height"]:
         return False, f"malé rozlíšenie {sw}x{sh}"
     z = zoom(sw, sh, W, H)
@@ -116,6 +124,10 @@ def _posudok(sw, sh, jas, ostr, nast, W, H) -> tuple[bool, str]:
         return False, f"tmavé (jas {jas:.0f})"
     if ostr < nast["min_sharp"]:
         return False, f"nízka ostrosť ({ostr:.2f})"
+    if plochost >= nast["max_flat"]:
+        return False, f"titulná karta, logo alebo text v zábere ({plochost:.0%} plochých snímok)"
+    if pasiky >= nast["max_strips"]:
+        return False, f"artefakty filmovej pásky ({pasiky:.0%} snímok s pásikmi)"
     return True, "ok"
 
 
