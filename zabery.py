@@ -1283,6 +1283,27 @@ def montage(files: list[tuple[Path, float]], out: Path, W: int = 1080, H: int = 
     return subprocess.run(cmd).returncode == 0 and out.exists()
 
 
+def nekvalitne_klipy(cfg: dict, con: sqlite3.Connection) -> set[str]:
+    """ID klipov z katalógu (okrem vlastných), ktoré neprejdú kontrolou kvality kamery (kamera.kvalita_ok).
+    Výsledok sa pamätá v output/.kvalita-klipov.json, takže sa každý klip meria len raz."""
+    out: set[str] = set()
+    try:
+        import kamera
+        nast = kamera.nastavenie(cfg)
+        cf = Path(cfg.get("_dir", ROOT)) / "output" / ".kvalita-klipov.json"
+        cache = kamera.nacitaj_cache(cf)
+        n0 = len(cache)
+        for r in con.execute("SELECT id, subor FROM klipy WHERE zdroj != 'vlastne'"):
+            f = absf(r["subor"])
+            if f.exists() and not kamera.kvalita_ok(f, nast, cache=cache)[0]:
+                out.add(r["id"].lower())
+        if len(cache) != n0:
+            kamera.uloz_cache(cf, cache)
+    except Exception as e:  # noqa: BLE001  kontrola nesmie zhodiť render
+        print(f"  ! kontrola kvality katalógu zlyhala ({e})")
+    return out
+
+
 def _lb_aktivne(cfg: dict) -> bool:
     try:
         import kamera
@@ -1312,6 +1333,7 @@ def apply_to_variants(cfg: dict, variants: list[dict], record: bool = True, db: 
     excl |= s_ludmi(con, float(zc.get("ludia_max", LUDIA_MAX)))   # ľudia v zábere: nikdy (len ambientné zábery)
     if _lb_aktivne(cfg):   # letterbox potrebuje celý zdroj: klipy už orezané na 9:16 sa nepoužijú (vlastné zvislé idú s pruhmi)
         excl |= {r[0].lower() for r in con.execute("SELECT id FROM klipy WHERE vyska > sirka AND zdroj != 'vlastne'")}
+        excl |= nekvalitne_klipy(cfg, con)   # titulné karty, text, dierky pásky, tma, rozmazanie: kontrola kvality aj pre katalóg
 
     def make_picker() -> Picker:
         return Picker(con, seed=variants[0].get("video_id", ""), exclude=excl, min_p=zc.get("min_p", 0.45),
@@ -1380,9 +1402,13 @@ def apply_to_variants(cfg: dict, variants: list[dict], record: bool = True, db: 
             h = hashlib.sha1("|".join(f"{r['id']}:{d:.2f}" for r, d in zip(rows, plan)).encode()).hexdigest()[:10]
             clip = base / "footage" / "katalog" / "montaze" / f"m-{h}.mp4"
             lb16 = _lb_aktivne(cfg)
-            clip = clip.with_name(clip.stem + "-16x9.mp4") if lb16 else clip
+            mw = 1920
+            if lb16:   # každý film ostáva vo svojom pomere strán (4:3 ako 4:3, 16:9 ako 16:9), bez orezu a bez pruhov po bokoch
+                sw0, sh0 = rows[0]["sirka"] or 1920, rows[0]["vyska"] or 1080
+                mw = max(1080, min(2000, int(1080 * sw0 / sh0) // 2 * 2))
+                clip = clip.with_name(f"{clip.stem}-lb{mw}.mp4")
             if build and not clip.exists() and not montage(list(zip(files, [d + 0.4 for d in plan])), clip,
-                                                           *((1920, 1080) if lb16 else ()), vojst=lb16):
+                                                           *((mw, 1080) if lb16 else ()), vojst=lb16):
                 clip, rows, strih = files[0], rows[:1], "jeden"
         typ = vzhlad(rows[0])
         v["clip"], v["zdroj"], v["klip_id"] = str(clip), rows[0]["zdroj"], rows[0]["id"]
