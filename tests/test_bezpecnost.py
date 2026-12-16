@@ -118,3 +118,31 @@ class KnizniceTextov(unittest.TestCase):
             self.assertEqual(rows[0]["vysledok"], "chyba")
         finally:
             bezpecnost.LOG, bezpecnost._LOG_PREDVOLENY, dennik.SUBOR, dennik.REPORT = o
+
+
+class DuplicityTest(unittest.TestCase):
+    def test_captions_csv_has_no_cross_account_duplicates(self):
+        import yaml
+        root = Path(__file__).resolve().parent.parent
+        cfg = yaml.safe_load((root / "config.yaml").read_text(encoding="utf-8"))
+        self.assertEqual(bezpecnost.duplicity(cfg, historia=False), [])
+
+    def test_detects_same_text_on_two_accounts(self):
+        d = Path(tempfile.mkdtemp())
+        (d / "strategy").mkdir()
+        (d / "strategy" / "captions.csv").write_text(
+            "niche,caption,on_screen_text\na,toto je rovnaky popis #x,\nb,Toto je rovnaký popis #y,\n", encoding="utf-8")
+        cfg = {"publish": {"buffer": {"ucty": [{"nazov": "u1", "niky": ["a"]}, {"nazov": "u2", "niky": ["b"]}]}}}
+        o = bezpecnost.ROOT
+        bezpecnost.ROOT = d
+        try:
+            r = bezpecnost.duplicity(cfg)
+        finally:
+            bezpecnost.ROOT = o
+        self.assertEqual(len(r), 1)
+        self.assertEqual(r[0]["ucty"], ["u1", "u2"])
+
+    def test_safe_caption_varies_by_video(self):
+        cfg = {}
+        a = {bezpecnost.oprav_popis(cfg, {"video_id": f"v{i}", "title": "X"}, "sme 4 z Bratislavy", 0) for i in range(12)}
+        self.assertGreater(len(a), 3)

@@ -47,3 +47,9 @@ Odstráň staré `styles` (text-hore / len-text / karaoke) a pridaj:
 
 1. `python lavide.py render spaky -n 3` a pozri MP4 v `output/spaky/`: veta hore, verš v strede dole, biele písmo, žiadne karaoke.
 2. Pixely bezpečnej zóny sú neoficiálne. Jedno video nahraj na TikTok ako **súkromné** a pozri v appke, či text nezakrýva popis ani tlačidlá. Ak áno, posuň `top_y`, `verse_bottom_y` alebo `margin_right` v `config.yaml`.
+
+
+## Pravidlo publikovania (2026-12-16, výskum: strategy/tiktok-detekcia-spamu.md)
+Publikuje sa len natívne v aplikácii TikTok / TikTok Studio alebo cez schválený plánovač (Buffer). Žiadne neoficiálne
+boty, emulátory ani automatizácia prihlásenia (TikTok trestá "unauthorized automation"). Texty sa nesmú opakovať medzi
+účtami (`python bezpecnost.py kontrola` hlási duplicity). Nikdy nevytvárať nový účet po bane.

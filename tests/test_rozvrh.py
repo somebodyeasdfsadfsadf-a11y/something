@@ -117,3 +117,17 @@ class RozbehTest(unittest.TestCase):
         c["schedule"]["rozbeh"] = {**self.RB, "zaciatok": dt.date.today().isoformat()}
         self.assertEqual(lavide.weekly_count(c, "x"), 28)
         self.assertEqual(lavide.weekly_count(cfg(**PER_ACC), "x"), 63)
+
+
+class JitterTest(unittest.TestCase):
+    def test_jitter_is_bounded_deterministic_and_distinct(self):
+        order = vids("piatok_vecer", 6) + vids("introvert", 6)
+        c = cfg(**PER_ACC, jitter_min=5)
+        a = lavide.assign_times(c, order, START, set())
+        b = lavide.assign_times(c, order, START, set())
+        self.assertEqual(a, b)
+        base = lavide.assign_times(cfg(**PER_ACC), order, START, set())
+        diffs = [abs((x - y).total_seconds()) / 60 for x, y in zip(a, base)]
+        self.assertTrue(all(d <= 5 for d in diffs))
+        self.assertTrue(any(d > 0 for d in diffs))
+        self.assertEqual(len({t.isoformat() for t in a}), len(a))

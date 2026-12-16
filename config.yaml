@@ -145,6 +145,7 @@ schedule:
   na_ucet_denne: 3           # 2026-12-14: 3 videá denne na každý TikTok účet (3 účty = 9 denne)
   casy_uctov: ["08:30", "17:30", "20:00"]   # podľa histórie: najlepšie 6-11 h a 17-20 h
   posun_uctov_min: 15        # 2. účet o 15 min neskôr, 3. o 30 min
+  jitter_min: 5              # 2026-12-16: každé video ±5 min od základného času (TikTok neláka strojové rytmy; 0 = vypnuté)
   # Zahriatie účtov (2026-12-15, schválené): prvý týždeň len 4 videá denne spolu na všetky účty (1–2 na účet, 2 sa strieda),
   # potom 2 na účet a každé 2 dni o 1 viac na účet, až do na_ucet_denne (9 denne spolu). Automaticky, bez ručného zásahu.
   rozbeh:

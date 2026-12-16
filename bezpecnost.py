@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import csv
 import datetime as dt
+import hashlib
 import re
 import sys
 import unicodedata
@@ -147,7 +148,9 @@ def oprav_popis(cfg: dict, v: dict, cap: str, i: int = 0, pr: dict | None = None
     por = skontroluj(cap, pr)
     if not por:
         return cap
-    nove = bezpecny_popis(v.get("title", "LaVide"), i, pr)
+    # náhrada sa vyberá podľa videa (nie podľa poradia), aby sa ten istý bezpečný popis neopakoval na viacerých účtoch
+    h = int(hashlib.sha1(str(v.get("video_id", "")).encode()).hexdigest(), 16)
+    nove = bezpecny_popis(v.get("title", "LaVide"), h + i, pr)
     zapis("popis", v.get("video_id", ""), cap, por, "nahradené bezpečným popisom")
     return nove
 
@@ -218,6 +221,46 @@ def kontrola_projektu(cfg: dict) -> list[dict]:
     return uniq
 
 
+def _kluc_textu(t: str) -> str:
+    """Text bez hashtagov, diakritiky a interpunkcie: na zistenie rovnakých textov."""
+    t = re.sub(r"#\w+", " ", norm(t))
+    return " ".join(re.sub(r"[^a-z0-9 ]+", " ", t).split())
+
+
+def duplicity(cfg: dict, historia: bool = True) -> list[dict]:
+    """Rovnaký popis alebo text na obrazovke použitý na VIAC ÚČTOCH = signál spamu (TikTok: siete účtov s podobným
+    obsahom, strategy/tiktok-detekcia-spamu.md). Kontroluje captions.csv (nika -> účet z publish.buffer.ucty)
+    a históriu strategy/videa-log.csv. Na jednom účte opakovanie hlási tiež, ak ide o ten istý text v inom videu
+    toho istého dňa. Vracia [{typ, text, ucty}]."""
+    acc_of = {}
+    for u in ((cfg.get("publish") or {}).get("buffer") or {}).get("ucty") or []:
+        for n in u.get("niky") or []:
+            acc_of[str(n)] = str(u.get("nazov"))
+    S = ROOT / "strategy"
+    seen: dict[tuple[str, str], set[str]] = {}
+
+    def add(typ: str, text: str, niche: str) -> None:
+        k = _kluc_textu(text)
+        if len(k) < 8 or niche not in acc_of:
+            return
+        seen.setdefault((typ, k), set()).add(acc_of[niche])
+        seen.setdefault((typ + "_t", k), set()).add(text.strip()[:120])
+
+    for f, ctext, cnika in ((S / "captions.csv", ("caption", "on_screen_text"), "niche"),
+                            (S / "videa-log.csv", ("popis", "text_na_obrazovke"), "nika")):
+        if f.exists() and (historia or f.name != "videa-log.csv"):
+            with open(f, encoding="utf-8-sig", newline="") as fh:
+                for r in csv.DictReader(fh):
+                    for c, typ in zip(ctext, ("popis", "text na obrazovke")):
+                        if r.get(c):
+                            add(typ, r[c], r.get(cnika) or "")
+    out = []
+    for (typ, k), ucty in seen.items():
+        if not typ.endswith("_t") and len(ucty) > 1:
+            out.append({"typ": typ, "text": sorted(seen[(typ + "_t", k)])[0], "ucty": sorted(ucty)})
+    return out
+
+
 def prehlad(cfg: dict) -> dict:
     """Pre panel: pravidlá, posledné zamietnutia, kontrola textov a ník."""
     pr = pravidla()
@@ -239,6 +282,8 @@ def main(argv: list[str]) -> None:
     hits = kontrola_projektu(lavide.load_config(ROOT / "config.yaml"))
     for h in hits:
         print(f"  ! {h['kde']} {h['id']}: {', '.join(p['kategoria'] for p in h['porusenia'])} · {h['text'][:90]}")
+    for d in duplicity(lavide.load_config(ROOT / "config.yaml")):
+        print(f"  ! duplicita ({d['typ']}) na účtoch {', '.join(d['ucty'])}: {d['text'][:90]}")
     print(f"  bezpečnosť: {len(hits)} textov neprejde (pri zverejnení sa nahradia alebo vyradia)")
 
 

@@ -43,3 +43,15 @@ cas,typ,udalost,detail,vysledok
 2026-12-15T21:18,zverejnenie,Automatika: Doplnenie Buffera,"-> log: C:\Users\matej\Music\Marketing\lavide-video\strategy\videa-log.csv · ✓ Sat 19.12. 08:45 2026-12-19/0845_spaky-SP-L3-ba008f.mp4 -> tt-vnutro · ✓ Sun 20.12. 09:00 2026-12-20/0900_spaky-SP-L1-a46d3a.mp4 -> tt-hudba · -> Buffer: 2 naplánovaných, vo fronte: tt-noc 10, tt-vnutro 10, tt-hudba 10 · 18883bd..56e5b66 HEAD -> main · -> Buffer: 0 nových príspevkov naplánovaných. Vo fronte: tt-noc 10, tt-vnutro 10, tt-hudba 10.",ok
 2026-12-16T06:15,zverejnenie,Buffer,"✓ Sat 19.12. 08:30 2026-12-19/0830_spaky-SP-L5-12503d.mp4 -> tt-noc · -> Buffer: 1 nových príspevkov naplánovaných. Vo fronte: tt-noc 10, tt-vnutro 10, tt-hudba 10.",ok
 2026-12-16T06:17,zverejnenie,Automatika: Doplnenie Buffera,"schválenie: 1 z 18 videí ide na zverejnenie · ! [rejected] HEAD -> main (fetch first) · error: failed to push some refs to 'https://github.com/somebodyeasdfsadfsadf-a11y/lavide-video.git' · -> Buffer: 0 nových príspevkov naplánovaných. Vo fronte: tt-noc 10, tt-vnutro 10, tt-hudba 10.",ok
+2026-12-16T07:03,chyba,Filter zachytil text zo zdroja (popis),"v0: sme 4 z Bratislavy · vymyslene_tvrdenia. Oprav zdroj textu (captions.csv, šablóny).",chyba
+2026-12-16T07:03,chyba,Filter zachytil text zo zdroja (popis),"v1: sme 4 z Bratislavy · vymyslene_tvrdenia. Oprav zdroj textu (captions.csv, šablóny).",chyba
+2026-12-16T07:03,chyba,Filter zachytil text zo zdroja (popis),"v2: sme 4 z Bratislavy · vymyslene_tvrdenia. Oprav zdroj textu (captions.csv, šablóny).",chyba
+2026-12-16T07:03,chyba,Filter zachytil text zo zdroja (popis),"v3: sme 4 z Bratislavy · vymyslene_tvrdenia. Oprav zdroj textu (captions.csv, šablóny).",chyba
+2026-12-16T07:03,chyba,Filter zachytil text zo zdroja (popis),"v4: sme 4 z Bratislavy · vymyslene_tvrdenia. Oprav zdroj textu (captions.csv, šablóny).",chyba
+2026-12-16T07:03,chyba,Filter zachytil text zo zdroja (popis),"v5: sme 4 z Bratislavy · vymyslene_tvrdenia. Oprav zdroj textu (captions.csv, šablóny).",chyba
+2026-12-16T07:03,chyba,Filter zachytil text zo zdroja (popis),"v6: sme 4 z Bratislavy · vymyslene_tvrdenia. Oprav zdroj textu (captions.csv, šablóny).",chyba
+2026-12-16T07:03,chyba,Filter zachytil text zo zdroja (popis),"v7: sme 4 z Bratislavy · vymyslene_tvrdenia. Oprav zdroj textu (captions.csv, šablóny).",chyba
+2026-12-16T07:03,chyba,Filter zachytil text zo zdroja (popis),"v8: sme 4 z Bratislavy · vymyslene_tvrdenia. Oprav zdroj textu (captions.csv, šablóny).",chyba
+2026-12-16T07:03,chyba,Filter zachytil text zo zdroja (popis),"v9: sme 4 z Bratislavy · vymyslene_tvrdenia. Oprav zdroj textu (captions.csv, šablóny).",chyba
+2026-12-16T07:03,chyba,Filter zachytil text zo zdroja (popis),"v10: sme 4 z Bratislavy · vymyslene_tvrdenia. Oprav zdroj textu (captions.csv, šablóny).",chyba
+2026-12-16T07:03,chyba,Filter zachytil text zo zdroja (popis),"v11: sme 4 z Bratislavy · vymyslene_tvrdenia. Oprav zdroj textu (captions.csv, šablóny).",chyba

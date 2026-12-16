@@ -24,3 +24,15 @@ cas,kde,video_id,text,kategoria,vzor,akcia
 2026-12-15T14:54,popis,spaky-SP-L3-0d8cd6,"bicie, klavír, akustika, basa. nahrali sme to naživo. ktorý nástroj počuješ ako prvý? Špaky #bubenik #kapela #akustika #lavide",vymyslene_tvrdenia,\b(napisal|napisala|napisali|zlozil|zlozili|nahral|nahrali|nahrala|vydal|vydali|zahral|zahrali|skomponoval|skomponovali|spievam|spievame)\b,nahradené bezpečným popisom
 2026-12-15T14:54,popis,spaky-SP-L1-2da3e1,"sme 4 z Bratislavy: bicie, klavír, akustika, basa. Špaky #novahudba #akustika #slovenskahudba #lavide",vymyslene_tvrdenia,\bsme (4|5|3|styria|stvorica|kapela|studenti|chalani|z bratislavy|z kosic|z nitry)\b,nahradené bezpečným popisom
 2026-12-15T14:54,popis,spaky-SP-L1-a46d3a,"sme 4 z Bratislavy: bicie, klavír, akustika, basa. Špaky #novahudba #akustika #slovenskahudba #lavide",vymyslene_tvrdenia,\bsme (4|5|3|styria|stvorica|kapela|studenti|chalani|z bratislavy|z kosic|z nitry)\b,nahradené bezpečným popisom
+2026-12-16T07:03,popis,v0,sme 4 z Bratislavy,vymyslene_tvrdenia,\bsme (4|5|3|styria|stvorica|kapela|studenti|chalani|z bratislavy|z kosic|z nitry)\b,nahradené bezpečným popisom
+2026-12-16T07:03,popis,v1,sme 4 z Bratislavy,vymyslene_tvrdenia,\bsme (4|5|3|styria|stvorica|kapela|studenti|chalani|z bratislavy|z kosic|z nitry)\b,nahradené bezpečným popisom
+2026-12-16T07:03,popis,v2,sme 4 z Bratislavy,vymyslene_tvrdenia,\bsme (4|5|3|styria|stvorica|kapela|studenti|chalani|z bratislavy|z kosic|z nitry)\b,nahradené bezpečným popisom
+2026-12-16T07:03,popis,v3,sme 4 z Bratislavy,vymyslene_tvrdenia,\bsme (4|5|3|styria|stvorica|kapela|studenti|chalani|z bratislavy|z kosic|z nitry)\b,nahradené bezpečným popisom
+2026-12-16T07:03,popis,v4,sme 4 z Bratislavy,vymyslene_tvrdenia,\bsme (4|5|3|styria|stvorica|kapela|studenti|chalani|z bratislavy|z kosic|z nitry)\b,nahradené bezpečným popisom
+2026-12-16T07:03,popis,v5,sme 4 z Bratislavy,vymyslene_tvrdenia,\bsme (4|5|3|styria|stvorica|kapela|studenti|chalani|z bratislavy|z kosic|z nitry)\b,nahradené bezpečným popisom
+2026-12-16T07:03,popis,v6,sme 4 z Bratislavy,vymyslene_tvrdenia,\bsme (4|5|3|styria|stvorica|kapela|studenti|chalani|z bratislavy|z kosic|z nitry)\b,nahradené bezpečným popisom
+2026-12-16T07:03,popis,v7,sme 4 z Bratislavy,vymyslene_tvrdenia,\bsme (4|5|3|styria|stvorica|kapela|studenti|chalani|z bratislavy|z kosic|z nitry)\b,nahradené bezpečným popisom
+2026-12-16T07:03,popis,v8,sme 4 z Bratislavy,vymyslene_tvrdenia,\bsme (4|5|3|styria|stvorica|kapela|studenti|chalani|z bratislavy|z kosic|z nitry)\b,nahradené bezpečným popisom
+2026-12-16T07:03,popis,v9,sme 4 z Bratislavy,vymyslene_tvrdenia,\bsme (4|5|3|styria|stvorica|kapela|studenti|chalani|z bratislavy|z kosic|z nitry)\b,nahradené bezpečným popisom
+2026-12-16T07:03,popis,v10,sme 4 z Bratislavy,vymyslene_tvrdenia,\bsme (4|5|3|styria|stvorica|kapela|studenti|chalani|z bratislavy|z kosic|z nitry)\b,nahradené bezpečným popisom
+2026-12-16T07:03,popis,v11,sme 4 z Bratislavy,vymyslene_tvrdenia,\bsme (4|5|3|styria|stvorica|kapela|studenti|chalani|z bratislavy|z kosic|z nitry)\b,nahradené bezpečným popisom
