@@ -17,6 +17,7 @@ from __future__ import annotations
 import csv
 import datetime as dt
 import importlib.util
+import itertools
 import json
 import os
 import re
@@ -840,7 +841,7 @@ def vypni_vm(sila: bool = False) -> tuple[bool, str]:
     """Korektne vypne Linux VM (len v paneli vo VM). Vyžaduje sudoers pravidlo na `systemctl poweroff`, nič iné."""
     if not sys.platform.startswith("linux"):
         return False, "Vypnutie VM je len v paneli, ktorý beží vo VM."
-    if JOB["bezi"] and not sila:
+    if (JOB["bezi"] or QUEUE) and not sila:
         return False, f"Práve beží úloha ({JOB['nazov'] or 'bez názvu'}). Počkaj, kým dobehne, alebo vypni aj tak."
     if subprocess.run(["sudo", "-n", "-l", "/usr/bin/systemctl", "poweroff"], capture_output=True).returncode != 0:
         return False, "Vo VM chýba povolenie na vypnutie (sudoers). Napíš to Claude."
@@ -850,7 +851,25 @@ def vypni_vm(sila: bool = False) -> tuple[bool, str]:
 
 
 JOB_LOCK = threading.Lock()
-JOB: dict = {"id": 0, "nazov": "", "bezi": False, "krok": "", "pokrok": None, "riadky": [], "vysledok": "", "sprava": ""}
+JOB: dict = {"id": 0, "nazov": "", "bezi": False, "krok": "", "pokrok": None, "riadky": [], "vysledok": "", "sprava": "", "fronta": []}
+QUEUE: list[dict] = []   # čakajúce úlohy (spoločná fronta panela); pristupuje sa k nim len pod JOB_LOCK
+_QSEQ = itertools.count(1)
+PRIO_VYSOKA, PRIO_BEZNA, PRIO_NIZKA = 0, 1, 2
+
+
+def job_prio(akcia: str) -> int:
+    """Poradie vo fronte: render a náhrady idú prvé, dlhé sťahovanie záberov posledné (a beží aj s nižšou prioritou procesu)."""
+    a = akcia.removeprefix("auto_")
+    if a in ("tyzden", "nahrad", "zamietni", "zverejni", "schranka"):
+        return PRIO_VYSOKA
+    if a in ("zabery", "spotify"):
+        return PRIO_NIZKA
+    return PRIO_BEZNA
+
+
+def _fronta_snimka() -> list[dict]:
+    return [{"poradie": i + 1, "akcia": q["akcia"], "nazov": q["nazov"], "prio": q["prio"]} for i, q in enumerate(sorted(QUEUE, key=lambda q: (q["prio"], q["seq"])))]
+
 FRIENDLY_ERRORS = [
     (r"ffmpeg|ffprobe", "Chýba FFmpeg. V okne „Čo potrebujem od teba“ ho nainštaluješ jedným klikom."),
     (r"No module named|ModuleNotFoundError", "Chýbajú knižnice. V okne „Čo potrebujem od teba“ klikni na Doinštalovať."),
@@ -963,6 +982,15 @@ def key_lines(lines: list[str], k: int = 6) -> str:
     return " · ".join(dict.fromkeys(hits[-k:]))
 
 
+def nizka_priorita(prio: int | None) -> dict:
+    """Dlhé sťahovanie beží s nižšou prioritou procesu, aby nebrzdilo panel a ostatné programy."""
+    if prio != PRIO_NIZKA:
+        return {}
+    if sys.platform.startswith("win"):
+        return {"creationflags": getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0x4000)}
+    return {"preexec_fn": lambda: os.nice(10)}
+
+
 def _run(nazov: str, steps: list[tuple], akcia: str = "") -> None:
     env = {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUNBUFFERED": "1", "LAVIDE_GUI": "1"}
     if sys.platform.startswith("win") and "pythonw" in Path(sys.executable).name.lower():
@@ -975,7 +1003,7 @@ def _run(nazov: str, steps: list[tuple], akcia: str = "") -> None:
         JOB["riadky"].append(f"── {label}")
         try:
             pr = subprocess.Popen(cmd, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env,
-                                  text=True, encoding="utf-8", errors="replace")
+                                  text=True, encoding="utf-8", errors="replace", **nizka_priorita(JOB.get("prio")))
         except OSError as e:
             JOB["riadky"].append(f"! {e}")
             if optional:
@@ -1017,18 +1045,51 @@ def _run_locked(nazov: str, steps: list[tuple], akcia: str) -> None:
         _run(nazov, steps, akcia)
     finally:
         automat.odomkni()
+        pump()   # hneď spusti ďalšiu úlohu z fronty
+
+
+def _pump_locked() -> None:
+    """Spustí najprv najdôležitejšiu čakajúcu úlohu (pri rovnakej dôležitosti tú, čo prišla skôr). Volať pod JOB_LOCK."""
+    if JOB["bezi"] or not QUEUE:
+        return
+    q = min(QUEUE, key=lambda q: (q["prio"], q["seq"]))
+    if not automat.zamkni(q["nazov"]):  # automatika na pozadí (Plánovač úloh) práve niečo robí, úloha počká vo fronte
+        return
+    QUEUE.remove(q)
+    JOB.update(id=JOB["id"] + 1, nazov=q["nazov"], akcia=q["akcia"], piesen=q["piesen"], prio=q["prio"], bezi=True,
+               krok="Spúšťam …", pokrok=None, riadky=[], vysledok="", sprava="", fronta=_fronta_snimka())
+    threading.Thread(target=_run_locked, args=(q["nazov"], q["steps"], q["akcia"]), daemon=True).start()
+
+
+def pump() -> None:
+    with JOB_LOCK:
+        _pump_locked()
+
+
+def fronta_tick(every_s: float = 15) -> None:
+    """Úloha čakajúca na automatiku (Plánovač) sa spustí, keď sa zámok uvoľní."""
+    while True:
+        time.sleep(every_s)
+        try:
+            pump()
+        except Exception:  # noqa: BLE001
+            pass
 
 
 def start_job(akcia: str, piesen: str = "") -> tuple[bool, str]:
+    """Spustí úlohu, alebo ju zaradí do spoločnej fronty (už nič neodmieta). Správa „Zaradené …“ = čaká."""
     with JOB_LOCK:
-        if JOB["bezi"]:
-            return False, f"Práve beží: {JOB['nazov']}. Počkaj, kým dobehne."
         nazov, steps = job_steps(akcia, piesen)
-        if not automat.zamkni(nazov):  # automatika na pozadí (Plánovač úloh) práve niečo robí
-            return False, f"Na pozadí práve beží: {automat.zamok_drzi()}. Počkaj, kým dobehne."
-        JOB.update(id=JOB["id"] + 1, nazov=nazov, bezi=True, krok="Spúšťam …", pokrok=None, riadky=[], vysledok="", sprava="")
-    threading.Thread(target=_run_locked, args=(nazov, steps, akcia), daemon=True).start()
-    return True, nazov
+        q = next((x for x in QUEUE if x["akcia"] == akcia and x["piesen"] == piesen), None)   # rovnaká úloha už čaká
+        if q is None:
+            q = {"seq": next(_QSEQ), "akcia": akcia, "piesen": piesen, "nazov": nazov, "steps": steps, "prio": job_prio(akcia)}
+            QUEUE.append(q)
+            JOB["fronta"] = _fronta_snimka()
+            _pump_locked()
+        if q in QUEUE:
+            poradie = next(f["poradie"] for f in _fronta_snimka() if f["akcia"] == akcia and f["nazov"] == nazov)
+            return True, f"Zaradené do fronty ({poradie}.): {nazov}."
+        return True, nazov
 
 
 # ------------------------------------------------------------------ prehľad
@@ -1076,7 +1137,7 @@ def diary(cfg: dict | None = None) -> dict:
     zdr = dennik.zdravie(rows)
     asks = [a for a in computed_asks(cfg if cfg is not None else load_cfg()) if not a.get("nepovinne")]
     if JOB["bezi"]:
-        zdr.insert(0, {"stav": "ok", "text": f"Práve beží: {JOB['nazov']} ({JOB['krok']})."})
+        zdr.insert(0, {"stav": "ok", "text": f"Práve beží: {JOB['nazov']} ({JOB['krok']})." + (f" Vo fronte čaká: {len(JOB['fronta'])}." if JOB.get("fronta") else "")})
     if asks:
         zdr.append({"stav": "pozor", "text": f"V okne „Čo potrebujem od teba“ je niečo pre teba (počet: {len(asks)}, nič naliehavé)."})
     return {"zdravie": zdr, "suhrn": dennik.suhrn(rows), "zaznamy": list(reversed(rows[-200:])), "zmeny": git_changes()}
@@ -1212,7 +1273,7 @@ def make_server(port: int = PORT):
                 nahrada = ""
                 if body.get("hlas") == 0:  # NIE: stiahni z Buffera, ak ešte nevyšlo, a vyrob náhradu (iný záber/text)
                     ok, msg = start_job("zamietni", s)
-                    nahrada = "Vyrábam náhradné video." if ok else "Náhrada sa vyrobí, keď dobehne aktuálna úloha (tlačidlo Doplniť náhrady)."
+                    nahrada = "Náhrada čaká vo fronte, vyrobí sa po aktuálnej úlohe." if msg.startswith("Zaradené") else "Vyrábam náhradné video."
                 self._json({"ok": True, "nahrada": nahrada})
             elif path == "/api/mobil/hotovo":
                 set_mobile_done(cfg, body.get("kluc", ""), bool(body.get("hotovo")))
@@ -1523,6 +1584,7 @@ def main() -> None:
     threading.Thread(target=buffer_auto, daemon=True).start()
     threading.Thread(target=cistenie_auto, daemon=True).start()
     threading.Thread(target=git_auto, daemon=True).start()
+    threading.Thread(target=fronta_tick, daemon=True).start()
     print(f"LaVide ovládací panel beží na {url}")
     print("Toto okno nechaj otvorené (môžeš ho minimalizovať). Zavrieš ho tlačidlom Vypnúť v paneli.")
     if "--bez-prehliadaca" not in sys.argv:
@@ -1725,13 +1787,13 @@ function tab(t){curTab=t;document.querySelectorAll('nav button[data-t]').forEach
  if(t==='zabery'){if($('zf').src.endsWith('blank'))$('zf').src='/zabery';else{const w=$('zf').contentWindow;const d=w&&w.document.getElementById('done');if(d&&d.style.display==='block'&&w.load)w.load()}}if(t==='zabery')$('zf').contentWindow.focus();
  ({stav:loadStav,nastavenie:loadSet,dotazy:loadAsks,videa:loadVids,mobil:loadMob,buffer:loadBuf,metriky:loadMet,model:loadOv,tyzden:loadOv,dennik:loadDen,audit:loadAud,automat:loadAuto,bezpecnost:loadBz})[t]?.()}
 $('off').onclick=async()=>{if(!confirm('Vypnúť panel?'))return;await post('/api/vypni');document.body.innerHTML='<p style="padding:40px">Panel je vypnutý. Znova ho spustíš dvojklikom na gui.bat.</p>'};
-async function run(a,extra){const j=await post('/api/spusti',Object.assign({akcia:a},extra||{}));if(!j.ok)alert(j.sprava);poll()}
+async function run(a,extra){const j=await post('/api/spusti',Object.assign({akcia:a},extra||{}));if(!j.ok||(j.sprava||'').startsWith('Zaradené'))alert(j.sprava);poll()}
 async function poll(){const j=await get('/api/uloha');if(!j.id)return;$('job').style.display='block';$('jn').textContent=j.nazov+(j.bezi?' …':'');
- $('jk').textContent=j.krok||'';$('jm').textContent=j.sprava||'';$('jm').style.color=j.vysledok==='chyba'?'#e74c3c':'#2ecc71';
+ $('jk').textContent=(j.krok||'')+((j.fronta||[]).length?' · vo fronte: '+j.fronta.map(f=>f.poradie+'. '+f.nazov).join(', '):'');$('jm').textContent=j.sprava||'';$('jm').style.color=j.vysledok==='chyba'?'#e74c3c':'#2ecc71';
  $('jb').style.width=j.bezi?(j.pokrok?(100*j.pokrok[0]/j.pokrok[1])+'%':'15%'):'100%';$('jl').textContent=(j.riadky||[]).join('\n');
- document.querySelectorAll('.big').forEach(b=>{b.disabled=j.bezi;b.title=j.bezi?`Teraz beží: ${j.nazov}. Tlačidlo sa odomkne, keď to dobehne.`:'';
+ document.querySelectorAll('.big').forEach(b=>{b.disabled=false;b.title=j.bezi?`Teraz beží: ${j.nazov}. Ďalšia úloha sa zaradí do fronty.`:'';
   let h=b.nextElementSibling&&b.nextElementSibling.classList.contains('beh')?b.nextElementSibling:null;
-  if(j.bezi){if(!h){h=document.createElement('div');h.className='mut beh';b.after(h)}h.textContent=`Teraz beží „${j.nazov}“ (priebeh vpravo dole). Tlačidlo sa odomkne, keď to dobehne.`}else if(h)h.remove()});
+  if(j.bezi){if(!h){h=document.createElement('div');h.className='mut beh';b.after(h)}h.textContent=`Teraz beží „${j.nazov}“ (priebeh vpravo dole). Ak klikneš, úloha sa zaradí do fronty.`}else if(h)h.remove()});
  if(j.bezi)setTimeout(poll,1500);else if(lastJob!==j.id){lastJob=j.id;tab(curTab);refreshBadge()}}
 async function loadOv(){const o=await get('/api/prehlad');
  $('mvety').innerHTML=o.model.vety.map(v=>'<p>'+esc(v)+'</p>').join('');
@@ -1915,6 +1977,7 @@ async function loadStav(){const j=await get('/api/stav');if(j.chyba){$('st-cas')
  h+=b.bezi?`<p style="font-size:17px">${FAZ_IC[b.faza]||'⚙️'} ${esc(b.nazov)}<br><span class="mut">${esc(b.krok)}${b.od?' · od '+esc(b.od):''}${b.zdroj==='tep'?' · spustené z príkazového riadka/automatiky':b.zdroj==='proces'?' · zistené podľa procesu':''}</span></p>`+(b.percent!=null?`<div class="bar"><i style="width:${b.percent}%"></i></div><div class="mut">${b.hotovo}/${b.celkom} (${b.percent} %)</div>`:'<div class="bar"><i style="width:15%"></i></div>'):
   `<p class="mut">Nič nebeží.${b.na_pozadi?` Na pozadí (automatika): <b>${esc(b.na_pozadi)}</b>.`:''}${b.posledny_vysledok?` Posledná úloha: ${b.posledny_vysledok==='ok'?'✅ hotovo':'❌ '+esc(b.sprava)}.`:''}</p>`;
  if(j.behy.length>1)h+='<div class="mut">'+j.behy.map(x=>`${FAZ_IC[x.faza]||'⚙️'} ${esc(x.nazov)}${x.celkom?` ${x.hotovo||0}/${x.celkom}`:''}`).join(' · ')+'</div>';
+ if((j.fronta||[]).length)h+='<div><b>Vo fronte (čaká na dokončenie bežiacej úlohy)</b><ol>'+j.fronta.map(f=>`<li>${esc(f.nazov)}${f.prio>=2?' <span class="mut">(nízka priorita, dlhé sťahovanie)</span>':''}</li>`).join('')+'</ol></div>';
  if(j.procesy.length)h+=`<div class="mut">Živé procesy: ${j.procesy.map(p=>`${esc(p.druh)} #${p.pid}`).join(', ')}</div>`;
  h+='<div class="row mut">'+j.fazy.map(f=>{const on=b.bezi&&b.faza===f.k,pb=j.posledne_behy[f.k];return `<span style="padding:3px 9px;border-radius:12px;background:${on?'var(--ac)':'#333'};color:${on?'#fff':'inherit'}">${FAZ_IC[f.k]} ${esc(f.n)}${pb?` <small>(posledne ${esc(pb.cas.slice(5))}${pb.vysledok==='chyba'?' ❌':''})</small>`:''}</span>`}).join('')+'</div>';
  $('st-beh').innerHTML=h;
