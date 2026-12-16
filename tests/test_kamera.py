@@ -93,7 +93,7 @@ class Render(unittest.TestCase):
                 self.assertEqual(r.stdout.strip(), "1080,1920")
                 # horný pruh (y 0-200) je čierny, obraz sa nestratil (stred nie je čierny)
                 for y, cmp in ((100, "<"), (900, ">")):
-                    r = subprocess.run(["ffmpeg", "-v", "error", "-ss", "3", "-i", str(out), "-frames:v", "1",
+                    r = subprocess.run(["ffmpeg", "-v", "error", "-ss", "2", "-i", str(out), "-frames:v", "1",
                                         "-vf", f"crop=1080:20:0:{y},signalstats,metadata=print:key=lavfi.signalstats.YAVG:file=-",
                                         "-f", "null", "-"], capture_output=True, text=True)
                     yavg = float(r.stdout.split("YAVG=")[1].split()[0])

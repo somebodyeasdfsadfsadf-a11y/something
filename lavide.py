@@ -1013,11 +1013,19 @@ def plan_rhythm_cut(cfg: dict, v: dict, audio: Path, dur: float) -> list[tuple[P
         print(f"  ! strih do rytmu: málo klipov ({len(pool) + 1}), video ostane z jedného klipu")
         return None
     try:
-        r = beats.estimate_beats(beats.onset_envelope(audio, v["start"], dur), dur)
-    except Exception as e:  # noqa: BLE001  detekcia nikdy nesmie zhodiť render
-        print(f"  ! detekcia dôb zlyhala ({e}), pevné strihy")
-        r = None
-    cuts = beats.plan_cuts(dur, n, r[0] if r else None)
+        meta = song_meta(cfg, v["song"])
+    except (KeyError, SystemExit):  # bez priečinka piesne (napr. test): detekcia dôb
+        meta = {}
+    bpm = float(meta.get("bpm") or 0)
+    if bpm and meta.get("prvy_doch_s") is not None:  # LV-1: tempo a prvý takt zadané ručne, bez detekcie
+        r = (beats.grid_from_bpm(bpm, float(meta["prvy_doch_s"]), v["start"], dur), 1.0)
+    else:
+        try:
+            r = beats.estimate_beats(beats.onset_envelope(audio, v["start"], dur), dur)
+        except Exception as e:  # noqa: BLE001  detekcia nikdy nesmie zhodiť render
+            print(f"  ! detekcia dôb zlyhala ({e}), pevné strihy")
+            r = None
+    cuts = beats.plan_cuts(dur, n, r[0] if r else None, every=beats.beats_per_cut(bpm))
     out = []
     for c, d0 in zip([Path(v["clip"]), *pool[:n - 1]], beats.segments(dur, cuts)):
         ln = probe_duration(c)

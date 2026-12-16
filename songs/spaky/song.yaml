@@ -4,3 +4,7 @@ videos: 16            # Špaky = hlavný test (16 popisov v captions.csv)
 # Texty na obrazovku a popisy berie zo strategy/captions.csv.
 # Vlastné hľadania stock záberov (inak sa odvodia z textu):
 # stock_queries: ["city night walk pov", "friends street night handheld"]
+# LV-1: tempo a čas prvej doby 1. taktu zadaj ručne (ťukni v audio editore). Bez nich sa dôby detegujú automaticky.
+# bpm: 100
+# prvy_doch_s: 0.0
+# Oficiálny zvuk: pieseň musí byť cez distribútora v knižnici TikToku; videá pripájaj na ňu, nie na "original sound".
