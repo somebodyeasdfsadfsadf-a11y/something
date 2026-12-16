@@ -1,20 +1,20 @@
 # Denník – report
 
-_Automaticky z `dennik.py`, 2026-12-16 15:56. Zdroj: `strategy/dennik.csv`._
+_Automaticky z `dennik.py`, 2026-12-16 19:21. Zdroj: `strategy/dennik.csv`._
 
 ## Zdravie
 
-- ✅ Posledná dávka: 16.12. 15:56.
+- ✅ Posledná dávka: 16.12. 16:08.
 - ✅ Metriky naposledy: 16.12..
 - ❌ Neopravená chyba: Hľadám nové zábery (2026-12-16 15:03): Niečo sa nepodarilo. Podrobnosti sú nižšie, pošli ich Claude v projekte. -> vlastné: 0 nových klipov z 9 videí
 
 ## Posledných 7 dní
 
-- Záznamy za posledných 7 dní: 67, chyby: 8.
-- Projekt: 9×, naposledy 2026-12-16 14:49 – Náhrada za NIE (Úloha bola zrušená. ! spaky-SP-L3-ecd89b: len 2 rôznych záberov z 4, video sa nevyrobí · ! spaky-SP-L1-e1bfa5: len 2 rôz)
+- Záznamy za posledných 7 dní: 74, chyby: 8.
+- Projekt: 14×, naposledy 2026-12-16 16:12 – Náhrada za NIE (! spaky-SP-L5-7b762d: len 1 rôzny záber z 4, video sa nevyrobí · ! spaky-SP-L1-1804d5: na účte tt-vnutro nie sú čerstvé )
 - Nastavenia: 8×, naposledy 2026-12-16 12:52 – Automatika: vypnutá Doplnenie Buffera
 - Príprava na mobil: 32×, naposledy 2026-12-16 15:16 – Buffer (-> Buffer: 0 nových príspevkov naplánovaných. Vo fronte: tt-noc 0, tt-vnutro 0, tt-hudba 0.)
-- Dávky videí: 6×, naposledy 2026-12-16 15:56 – Skúšobné videá (! klip canvasdownloader_lavide_1797337272827.mp4 preskočený: čiernobiely alebo sépiový záber (sýtosť 0.04) · ! klip canv)
+- Dávky videí: 8×, naposledy 2026-12-16 19:21 – Skúšobné videá (Úloha bola zrušená. ! klip vl-7e0297-01.mp4 preskočený: dierky filmovej pásky na okraji (0.51) · ! klip vl-ec65c3-01.mp4)
 - Zábery: 8×, naposledy 2026-12-16 15:51 – Hľadám nové zábery (Sťahovanie je pozastavené. Obnovíš ho v karte Stav. -> vlastné: 0 nových klipov z 9 videí)
 - Metriky: 3×, naposledy 2026-12-16 06:20 – Automatika: Metriky (-> 65 hodnôt do C:\Users\matej\Music\Marketing\lavide-video\strategy\metriky.csv · -> C:\Users\matej\Music\Marketing\lav)
 - Chyby: 1×, naposledy 2026-12-16 12:45 – Automatika: Doplnenie Buffera (Nespustila sa, 45 min bežalo: Náhrada za NIE. Skúsi sa nabudúce.)
@@ -23,6 +23,13 @@ _Automaticky z `dennik.py`, 2026-12-16 15:56. Zdroj: `strategy/dennik.csv`._
 
 | čas | typ | udalosť | výsledok | detail |
 |---|---|---|---|---|
+| 2026-12-16 19:21 | davka | Skúšobné videá | info | Úloha bola zrušená. ! klip vl-7e0297-01.mp4 preskočený: dierky filmovej pásky na okraji (0.51) · ! klip vl-ec65c3-01.mp4 preskočený: titulná |
+| 2026-12-16 16:12 | projekt | Náhrada za NIE | ok | ! spaky-SP-L5-7b762d: len 1 rôzny záber z 4, video sa nevyrobí · ! spaky-SP-L1-1804d5: na účte tt-vnutro nie sú čerstvé zábery, video sa rad |
+| 2026-12-16 16:12 | projekt | Náhrada za NIE | ok | ! spaky-SP-L5-7b762d: len 1 rôzny záber z 4, video sa nevyrobí · ! spaky-SP-L1-1804d5: na účte tt-vnutro nie sú čerstvé zábery, video sa rad |
+| 2026-12-16 16:12 | projekt | Náhrada za NIE | ok | ! spaky-SP-L3-ddf908: na účte tt-vnutro nie sú čerstvé zábery, video sa radšej nevyrobí · ! spaky-SP-L1-f81214: na účte tt-hudba nie sú čers |
+| 2026-12-16 16:12 | projekt | Náhrada za NIE | ok | ! spaky-SP-L3-ddf908: na účte tt-vnutro nie sú čerstvé zábery, video sa radšej nevyrobí · ! spaky-SP-L1-f81214: na účte tt-hudba nie sú čers |
+| 2026-12-16 16:11 | projekt | Náhrada za NIE | ok | ! spaky-SP-L1-ed795e: na účte tt-hudba nie sú čerstvé zábery, video sa radšej nevyrobí · ! spaky-SP-L1-23d342: na účte tt-vnutro nie sú čers |
+| 2026-12-16 16:08 | davka | Zvyšok dávky | ok | ! klip canvasdownloader_lavide_1797336828394.mp4 preskočený: dierky filmovej pásky na okraji (0.51) · ! klip canvasdownloader_lavide_1797337 |
 | 2026-12-16 15:56 | davka | Skúšobné videá | ok | ! klip canvasdownloader_lavide_1797337272827.mp4 preskočený: čiernobiely alebo sépiový záber (sýtosť 0.04) · ! klip canvasdownloader_lavide_ |
 | 2026-12-16 15:51 | zabery | Hľadám nové zábery | info | Sťahovanie je pozastavené. Obnovíš ho v karte Stav. -> vlastné: 0 nových klipov z 9 videí |
 | 2026-12-16 15:20 | davka | Skúšobné videá | info | Úloha bola zrušená. ! klip vl-da2db9-01.mp4 preskočený: tmavé (jas 26) · ! klip vl-ec65c3-01.mp4 preskočený: tmavé (jas 29) · ! klip canvasd |
@@ -46,10 +53,3 @@ _Automaticky z `dennik.py`, 2026-12-16 15:56. Zdroj: `strategy/dennik.csv`._
 | 2026-12-16 10:17 | nastavenie | Apify pripojený | info |  |
 | 2026-12-16 07:53 | zverejnenie | Buffer | ok | -> Buffer: 0 nových príspevkov naplánovaných. Vo fronte: tt-noc 0, tt-vnutro 0, tt-hudba 0. |
 | 2026-12-16 06:20 | metriky | Automatika: Metriky | ok | -> 65 hodnôt do C:\Users\matej\Music\Marketing\lavide-video\strategy\metriky.csv · -> C:\Users\matej\Music\Marketing\lavide-video\strategy\t |
-| 2026-12-16 06:17 | zverejnenie | Automatika: Doplnenie Buffera | ok | schválenie: 1 z 18 videí ide na zverejnenie · ! [rejected] HEAD -> main (fetch first) · error: failed to push some refs to 'https://github.c |
-| 2026-12-16 06:15 | zverejnenie | Buffer | ok | ✓ Sat 19.12. 08:30 2026-12-19/0830_spaky-SP-L5-12503d.mp4 -> tt-noc · -> Buffer: 1 nových príspevkov naplánovaných. Vo fronte: tt-noc 10, tt |
-| 2026-12-15 21:18 | zverejnenie | Automatika: Doplnenie Buffera | ok | -> log: C:\Users\matej\Music\Marketing\lavide-video\strategy\videa-log.csv · ✓ Sat 19.12. 08:45 2026-12-19/0845_spaky-SP-L3-ba008f.mp4 -> tt |
-| 2026-12-15 18:42 | zverejnenie | Buffer | ok | -> Buffer: 0 nových príspevkov naplánovaných. Vo fronte: tt-noc 10, tt-vnutro 10, tt-hudba 10. |
-| 2026-12-15 14:46 | projekt | Synchronizácia s projektom | ok |  |
-| 2026-12-15 14:45 | zverejnenie | Buffer | chyba | Niečo sa nepodarilo. Podrobnosti sú nižšie, pošli ich Claude v projekte. with self.open(mode='w', encoding=encoding, errors=errors, newline= |
-| 2026-12-15 14:29 | projekt | Synchronizácia s projektom | ok |  |
