@@ -1306,7 +1306,29 @@ def _beh_pokrok(i: int, n: int, text: str) -> None:
         pass
 
 
-def cmd_render(cfg: dict, song: str, n: int | None = None, typ: str = "test", preview: bool = False) -> list[dict]:
+def vyber_vzorku(variants: list[dict], k: int) -> list[dict]:
+    """K videí z plánu, ktoré sú čo najrôznejšie: najprv nové účty, potom nové témy (nika), potom nové háčiky. Pri zhode poradie plánu."""
+    chosen, ucty, temy, hooky = [], set(), set(), set()
+    tema = lambda v: (v.get("caption_row") or {}).get("niche") or v.get("hook_id")  # noqa: E731
+    pool = list(enumerate(variants))
+    while pool and len(chosen) < k:
+        i, v = max(pool, key=lambda iv: (iv[1].get("ucet") not in ucty, tema(iv[1]) not in temy, iv[1].get("hook_id") not in hooky, -iv[0]))
+        pool.remove((i, v))
+        chosen.append((i, v))
+        ucty.add(v.get("ucet")); temy.add(tema(v)); hooky.add(v.get("hook_id"))
+    return [v for _, v in sorted(chosen)]
+
+
+def najdi_plan_zvysku(cfg: dict, song: str) -> str:
+    """Posledná dávka, ktorej zvyšok sa ešte nerenderoval (output/<pieseň>/plan-<dávka>.json), alebo ''."""
+    plany = sorted((p(cfg, "output") / song).glob("plan-*.json"), key=lambda f: f.stat().st_mtime)
+    return plany[-1].stem.removeprefix("plan-") if plany else ""
+
+
+def cmd_render(cfg: dict, song: str, n: int | None = None, typ: str = "test", preview: bool = False,
+               vzorka: int | None = None, pokracuj: str | None = None) -> list[dict]:
+    """vzorka=K: naplánuje celú dávku, vyrenderuje len K rôznorodých videí (zvyšok plánu uloží do plan-<dávka>.json).
+    pokracuj=<dávka>: dorenderuje zvyšok uloženého plánu a pridá ho k už hotovým videám tej dávky."""
     d = song_dir(cfg, song)
     al = load_aligned(cfg, song)
     hf = d / "build" / "hooks.json"
@@ -1314,9 +1336,26 @@ def cmd_render(cfg: dict, song: str, n: int | None = None, typ: str = "test", pr
     if not hooks:
         sys.exit("Žiadne háčiky na render.")
     n = n or (3 if preview else song_meta(cfg, song).get("videos", cfg.get("render", {}).get("videos_per_song", 15)))
-    batch = "P" if preview else next_batch_id(cfg, typ)
+    batch = pokracuj or ("P" if preview else next_batch_id(cfg, typ))
     cfg = phase_cfg(cfg)
-    variants = plan_variants(cfg, song, hooks, n, seed=f"{song}-{batch}")
+    planf = p(cfg, "output") / song / f"plan-{batch}.json"
+    hotove: list[dict] = []
+    if pokracuj:
+        if not planf.exists():
+            sys.exit(f"Dávka {batch} nemá nič na dorenderovanie.")
+        variants = json.loads(planf.read_text(encoding="utf-8"))
+        vf = p(cfg, "output") / song / f"variants-{batch}.json"
+        hotove = json.loads(vf.read_text(encoding="utf-8")) if vf.exists() else []
+        typ = (hotove[0].get("typ") if hotove else None) or typ
+    else:
+        variants = plan_variants(cfg, song, hooks, n, seed=f"{song}-{batch}")
+        if vzorka and not preview and vzorka < len(variants):
+            vz = vyber_vzorku(variants, vzorka)
+            ids = {v["video_id"] for v in vz}
+            planf.parent.mkdir(parents=True, exist_ok=True)
+            planf.write_text(json.dumps([v for v in variants if v["video_id"] not in ids], ensure_ascii=False, indent=1), encoding="utf-8")
+            print(f"  skúšobná vzorka: {len(vz)} z {len(variants)} videí (zvyšok čaká na „Dorenderovať zvyšok dávky“)")
+            variants = vz
     try:  # katalóg záberov (zabery.py): schválené a vlastné zábery majú prednosť, zamietnuté sa nepoužijú
         import zabery
         if not preview:
@@ -1348,10 +1387,14 @@ def cmd_render(cfg: dict, song: str, n: int | None = None, typ: str = "test", pr
     if preview:
         print(f"  -> náhľad {len(variants)} videí v {outdir} (nezapisuje sa do logu ani dávok)")
         return variants
+    if pokracuj:
+        planf.unlink(missing_ok=True)
+        variants = hotove + variants
     txt = json.dumps(variants, ensure_ascii=False, indent=1)
     (outdir / f"variants-{batch}.json").write_text(txt, encoding="utf-8")
     (outdir / "variants.json").write_text(txt, encoding="utf-8")  # posledná dávka, z nej berie publish
-    register_batch(cfg, batch, typ, song, len(variants))
+    if not pokracuj:
+        register_batch(cfg, batch, typ, song, len(variants))
     print(f"  -> dávka {batch}: {len(variants)} videí v {outdir} (súbory {batch}_*.mp4)")
     return variants
 
@@ -2518,8 +2561,9 @@ def captions_batch(cfg: dict, song: str) -> None:
 
 
 def main() -> None:
-    cmd = next((x for x in sys.argv[1:] if x in ("render", "release", "publish", "nahrad", "tyzden", "stock", "align", "hooks")), "")
-    faza = {"render": "render", "release": "render", "nahrad": "render", "tyzden": "render", "publish": "planovanie",
+    cmd = next((x for x in sys.argv[1:] if x in ("render", "release", "publish", "nahrad", "tyzden", "vzorka", "dorenderuj", "stock", "align", "hooks")), "")
+    faza = {"render": "render", "release": "render", "nahrad": "render", "tyzden": "render", "vzorka": "render", "dorenderuj": "render",
+            "publish": "planovanie",
             "stock": "stahovanie"}.get(cmd)
     if not faza:
         return _main()
@@ -2547,6 +2591,10 @@ def _main() -> None:
             s.add_argument("--confirm", action="store_true", help="naozaj pripraviť zložku na zverejnenie (alebo nahrať do Postizu)")
         if c == "publish":
             s.add_argument("--len-schvalene", action="store_true", help="len videá schválené v ovládacom paneli (ÁNO)")
+    vz = sub.add_parser("vzorka", help="skúšobné videá: vyrenderuje len N rôznorodých videí z týždennej dávky, bez plánovania")
+    vz.add_argument("--piesen"); vz.add_argument("-n", type=int, default=4)
+    dr = sub.add_parser("dorenderuj", help="dorenderuje zvyšok dávky po schválení skúšobných videí")
+    dr.add_argument("--piesen")
     sub.add_parser("vycisti", help="zmaže staré MP4 už nahraté do Buffera (ponechá posledné dávky)")
     st = sub.add_parser("stock", help="stiahne stock zábery (Pexels/Pixabay API)")
     st.add_argument("song")
@@ -2608,6 +2656,25 @@ def _main() -> None:
                 dennik.zapis("davka", "Týždenný beh (tyzden.bat)", f"pieseň {ws or '-'}", "ok")
             except OSError:
                 pass
+    elif a.cmd == "vzorka":
+        ws = a.piesen or cfg.get("weekly_song")
+        if not ws:
+            sys.exit("Chýba pieseň (config weekly_song alebo --piesen).")
+        print(f"1/2 popisy a háčiky pre {ws}"); _beh_krok("1/2 popisy a háčiky")
+        captions_batch(cfg, ws)
+        cmd_hooks(cfg, ws)
+        print(f"2/2 skúšobné videá pre {ws}"); _beh_krok("2/2 render skúšobných videí", "render")
+        cmd_render(cfg, ws, weekly_count(cfg, ws), typ="release", vzorka=max(1, a.n))
+        print("  -> skúšobné videá čakajú na schválenie v ovládacom paneli")
+    elif a.cmd == "dorenderuj":
+        ws = a.piesen or cfg.get("weekly_song")
+        if not ws:
+            sys.exit("Chýba pieseň (config weekly_song alebo --piesen).")
+        b = najdi_plan_zvysku(cfg, ws)
+        if not b:
+            sys.exit("Nie je čo dorenderovať: najprv vyrob skúšobné videá.")
+        print(f"zvyšok dávky {b} pre {ws}"); _beh_krok("render zvyšku dávky", "render")
+        cmd_render(cfg, ws, typ="release", pokracuj=b)
     elif a.cmd == "metrics":
         cmd_metrics(cfg, a.days)
     elif a.cmd == "weights":
