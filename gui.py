@@ -350,6 +350,26 @@ def set_approval(cfg: dict, song: str, video_id: str, hlas: int | None, niky=Non
     return d
 
 
+def vzorka_stav(cfg: dict, song: str) -> dict:
+    """Skúšobné videá: ktorá dávka má nedorenderovaný zvyšok, koľko vzoriek je hotových a koľko schválených (ÁNO)."""
+    out = {"batch": "", "zostava": 0, "vzoriek": 0, "schvalene": 0, "moze": False}
+    if not re.fullmatch(r"[\w-]+", song or ""):
+        return out
+    d = approval_file(cfg, song).parent
+    plany = sorted(d.glob("plan-*.json"), key=lambda f: f.stat().st_mtime)
+    if not plany:
+        return out
+    b = plany[-1].stem.removeprefix("plan-")
+    try:
+        zostava = len(json.loads(plany[-1].read_text(encoding="utf-8")))
+        vz = json.loads((d / f"variants-{b}.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return out
+    hlasy = read_approval(cfg, song)["hlasy"]
+    ano = sum(hlasy.get(v.get("video_id")) == 1 for v in vz)
+    return {"batch": b, "zostava": zostava, "vzoriek": len(vz), "schvalene": ano, "moze": zostava > 0 and ano > 0}
+
+
 def published_ids() -> set[str]:
     return {r.get("video_id") for r in read_csv(S / "videa-log.csv") if r.get("video_id")}
 
@@ -858,7 +878,7 @@ _QSEQ = itertools.count(1)
 # Skupiny úloh a ich poradie (prvá = najdôležitejšia). Poradie si používateľ mení v karte Stav, ukladá sa do fronta-nastavenie.json.
 SKUPINY = {
     "buffer": ("Buffer (dopĺňanie fronty)", {"buffer"}),
-    "render": ("Render (týždenná dávka)", {"tyzden"}),
+    "render": ("Render (týždenná dávka, skúšobné videá)", {"tyzden", "vzorka", "dorenderuj"}),
     "nahrady": ("Náhrady za NIE", {"nahrad", "zamietni"}),
     "planovanie": ("Plánovanie, zverejnenie, metriky, model", {"zverejni", "schranka", "metriky", "model", "tiktok"}),
     "ostatne": ("Ostatné (synchronizácia, čistenie, inštalácie, skúška)", set()),
@@ -866,7 +886,7 @@ SKUPINY = {
 }
 PREDVOLENE_PORADIE = list(SKUPINY)
 PAUZOVATELNE = {"stahovanie"}   # tieto úlohy sa dajú pozastaviť a dôležitejšia úloha ich sama preruší (po nej sa obnovia)
-LIMIT_MIN = {"nahrad": 15, "zamietni": 20, "buffer": 15, "zabery": 60, "tyzden": 90, "git": 5, "tiktok": 15}
+LIMIT_MIN = {"nahrad": 15, "zamietni": 20, "buffer": 15, "zabery": 60, "tyzden": 90, "vzorka": 30, "dorenderuj": 90, "git": 5, "tiktok": 15}
 LIMIT_PREDVOLENY_MIN = 45
 FRONTA_NASTAVENIE = ROOT / "fronta-nastavenie.json"
 _PROC: dict = {"a": None, "b": None}
@@ -966,6 +986,18 @@ def py(*args: str) -> list[str]:
 def job_steps(akcia: str, piesen: str = "") -> tuple[str, list[tuple]]:
     if akcia == "zabery":
         return "Hľadám nové zábery", [("Pripravujem zábery", py("zabery.py", "priprav"), False)]
+    if akcia in ("vzorka", "dorenderuj"):   # skúšobné videá: len N rôznorodých, potom po schválení zvyšok dávky; bez plánovania a Buffera
+        song, _, n = piesen.partition("|")
+        if not re.fullmatch(r"[\w-]*", song) or not (n or "0").isdigit():
+            raise ValueError("zlé údaje")
+        pies = ["--piesen", song] if song else []
+        if akcia == "vzorka":
+            return "Skúšobné videá", git_pull_steps() + [
+                ("Vyrábam skúšobné videá", py("lavide.py", "vzorka", *pies, "-n", str(min(max(int(n or 4), 1), 20))), False),
+            ] + git_push_steps("Ovládací panel: skúšobné videá")
+        return "Zvyšok dávky", git_pull_steps() + [
+            ("Dorenderúvam zvyšok dávky", py("lavide.py", "dorenderuj", *pies), False),
+        ] + git_push_steps("Ovládací panel: zvyšok dávky")
     if akcia == "tyzden":
         return "Týždenná dávka", git_pull_steps() + [
             ("Vyrábam týždennú dávku", py("lavide.py", "tyzden", "--bez-zverejnenia", *(["--piesen", piesen] if piesen else [])), False),
@@ -1035,7 +1067,7 @@ def friendly(lines: list[str]) -> str:
     return "Niečo sa nepodarilo. Podrobnosti sú nižšie, pošli ich Claude v projekte."
 
 
-JOB_TYP = {"zabery": "zabery", "model": "model", "tyzden": "davka", "zverejni": "zverejnenie", "metriky": "metriky", "tiktok": "nastavenie", "schranka": "zverejnenie", "buffer": "zverejnenie", "skuska": "nastavenie", "nahrad": "davka", "cistenie": "projekt", "cistenie_ukaz": "projekt",
+JOB_TYP = {"zabery": "zabery", "model": "model", "tyzden": "davka", "vzorka": "davka", "dorenderuj": "davka", "zverejni": "zverejnenie", "metriky": "metriky", "tiktok": "nastavenie", "schranka": "zverejnenie", "buffer": "zverejnenie", "skuska": "nastavenie", "nahrad": "davka", "cistenie": "projekt", "cistenie_ukaz": "projekt",
            "ffmpeg": "nastavenie", "kniznice": "nastavenie", "git": "projekt"}
 KEY_LINE = re.compile(r"Zmazan|Nič na zmazanie|Zmazalo|TikTok|->|dávka|fáza|spárovaných|ručné metriky|schválenie|Katalóg|katalóg záberov|^\s*!|zlyhal|Error|chyba", re.I)
 
@@ -1405,6 +1437,8 @@ def make_server(port: int = PORT):
                     self._html(zabery.page_html())
                 elif zabery.handle_get(self, self.path):
                     pass
+                elif u.path == "/api/vzorka":
+                    self._json(vzorka_stav(cfg, q.get("piesen", "")))
                 elif u.path == "/api/prehlad":
                     self._json(overview(cfg))
                 elif u.path == "/api/uloha":
@@ -1494,7 +1528,10 @@ def make_server(port: int = PORT):
                     h = read_approval(cfg, body.get("piesen", ""))["hlasy"]
                     dennik.zapis("zverejnenie", "Schválenie videí",
                                  f"{sum(v == 1 for v in h.values())} ÁNO, {sum(v == 0 for v in h.values())} NIE", "info")
-                ok, msg = start_job(body.get("akcia", ""), body.get("piesen", ""))
+                piesen = body.get("piesen", "")
+                if body.get("akcia") == "vzorka":
+                    piesen = f"{piesen}|{int(body.get('pocet') or 4)}"
+                ok, msg = start_job(body.get("akcia", ""), piesen)
                 self._json({"ok": ok, "sprava": msg}, 200 if ok else 409)
             elif path == "/api/schval":
                 s, vid = body.get("piesen", ""), body.get("video_id", "")
@@ -1940,8 +1977,12 @@ td,th{padding:6px;border-bottom:1px solid var(--line);text-align:left;vertical-a
 
 <section id="tyzden"><h2>Týždenná dávka</h2><div class="card">
 <p>Jedno tlačidlo: stiahne čísla, naučí model, vyrobí nové videá. Na mobil idú až po tvojom ÁNO v karte Videá.</p>
-<div class="row">Pieseň: <select id="song"></select>
+<div class="row">Pieseň: <select id="song" onchange="vzStav()"></select>
 <button class="big" id="go" onclick="run('tyzden',{piesen:$('song').value})">Vyrobiť týždennú dávku</button></div>
+<div class="row" style="margin-top:10px">Skúška: <input id="nvz" type="number" min="1" max="20" value="4" style="width:60px">
+<button class="big" id="vz" onclick="run('vzorka',{piesen:$('song').value,pocet:+$('nvz').value||4})">Vyrobiť skúšobné videá</button>
+<button class="big" id="dr" disabled onclick="run('dorenderuj',{piesen:$('song').value})">Dorenderovať zvyšok dávky</button></div>
+<p class="mut" id="vzinfo">Skúšobné videá: vyrenderuje sa len zvolený počet z aktuálneho výberu, s rôznymi témami a účtami, rovno na schválenie v karte Videá (bez plánovania a Buffera). Po tvojom ÁNO sa odomkne dorenderovanie zvyšku.</p>
 <p class="mut">Trvá to 10–40 minút podľa počítača. Panel môžeš nechať tak, stav vidíš vpravo dole.</p></div></section>
 
 <div id="rv" style="display:none;position:fixed;inset:0;z-index:50;background:#000;color:#fff;flex-direction:column;align-items:center;justify-content:center">
@@ -2047,7 +2088,10 @@ async function loadOv(){const o=await get('/api/prehlad');
  const opts=o.piesne.map(s=>`<option value="${esc(s.id)}" ${s.id===o.tyzdenna?'selected':''}>${esc(s.nazov)}${s.audio?'':' (chýba nahrávka)'}</option>`).join('');
  $('song').innerHTML=opts;$('wsong').innerHTML=opts;
  $('nast').innerHTML=`Kľúč Pixabay: ${o.nastavenia.pixabay?'✓':'chýba'} · Pexels (voliteľný): ${o.nastavenia.pexels?'✓':'nie'} · TikTok metriky: ${o.nastavenia.tiktok?'✓ automaticky':'ručne'}<br>Zložka na mobil: ${esc(o.nastavenia.zlozka)}<br>Synchronizácia s projektom: ${o.git?'zapnutá':'vypnutá (nevadí)'}`;
- badge(o.dotazy)}
+ badge(o.dotazy);vzStav()}
+async function vzStav(){const j=await get('/api/vzorka?piesen='+encodeURIComponent($('song').value||''));$('dr').disabled=!j.moze;
+ $('dr').title=j.moze?'':(j.zostava?'Najprv schváli aspoň jednu skúšobnú vzorku (ÁNO) v karte Videá.':'Nie je čo dorenderovať.');
+ $('vzinfo').textContent=j.batch&&j.zostava?`Dávka ${j.batch}: ${j.vzoriek} skúšobných videí, ${j.schvalene} schválených (ÁNO), zvyšok ${j.zostava} videí čaká. `+(j.moze?'Zvyšok môžeš dorenderovať.':'Zvyšok sa odomkne po prvom ÁNO v karte Videá.'):'Skúšobné videá: vyrenderuje sa len zvolený počet z aktuálneho výberu, s rôznymi témami a účtami, rovno na schválenie v karte Videá (bez plánovania a Buffera). Po tvojom ÁNO sa odomkne dorenderovanie zvyšku.'}
 function badge(n){$('nd').hidden=!n;$('nd').textContent=n}
 async function refreshBadge(){const j=await get('/api/dotazy');badge(j.dotazy.length)}
 async function setW(){await post('/api/dotaz',{id:'_tyzdenna',odpoved:$('wsong').value});loadOv()}
