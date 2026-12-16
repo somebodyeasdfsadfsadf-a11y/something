@@ -281,6 +281,8 @@ vstup:
 # skóre = povolené slová - 2 x zakázané slová; film musí mať skóre >= min_skore a zhodu tagov s témou >= min_zhoda.
 # Prázdne = predvolené zoznamy z iarchiv.py (PRED_POVOLENE, PRED_ZAKAZANE).
 archiv:
+  # Bezpečnostný zákaz: kolekcie, z ktorých sa nikdy nebere (vlogs je zakázaná natvrdo aj v kóde, tu sa dajú pridať ďalšie)
+  zakazane_kolekcie: [vlogs]
   predfilter:
     min_skore: 1
     min_zhoda: 0.35
