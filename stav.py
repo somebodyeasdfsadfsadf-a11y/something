@@ -381,6 +381,7 @@ def prehlad(cfg: dict, job: dict, root: Path = ROOT, now: dt.datetime | None = N
             "behy": [{"pid": r["pid"], "faza": r.get("faza", ""), "nazov": r.get("nazov", ""), "krok": r.get("krok", ""),
                       "hotovo": r.get("hotovo"), "celkom": r.get("celkom"), "od": r.get("bezi_od", ""), "zdroj": r.get("zdroj", "")}
                      for r in zive],
+            "fronta": list(job.get("fronta") or []),
             "procesy": procesy, "posledne_behy": posledne_behy(cfg, root, now, bd),
             "katalog": kat, "cistenie": cistenie(root), "davky": dav, "buffer": fronta_buffer(cfg),
             "odhad": odhady(cfg, job, beh_panel, fz, zive, kat, dav, root, now, bd),

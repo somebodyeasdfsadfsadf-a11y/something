@@ -28,6 +28,7 @@ from pathlib import Path
 
 import zabery as Z
 import beh
+import fronta
 
 IA_SEARCH, IA_META, IA_DL = "https://archive.org/advancedsearch.php", "https://archive.org/metadata/", "https://archive.org/download/"
 TRUSTED = {"prelinger"}                      # kolekcie s kurátorsky overenou verejnou doménou
@@ -460,7 +461,7 @@ def stav(con) -> str:
 
 
 def main() -> None:
-    with beh.beh("stahovanie", "Sťahovanie klipov (Internet Archive)"):
+    with beh.beh("stahovanie", "Sťahovanie klipov (Internet Archive)"), fronta.db_zamok("Sťahovanie klipov (Internet Archive)"):
         _main()
 
 

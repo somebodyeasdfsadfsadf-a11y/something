@@ -35,6 +35,7 @@ import unicodedata
 from pathlib import Path
 
 import beh  # srdcový tep behu pre kartu Stav v paneli (len zápis, nič nemení)
+import fronta  # spoločný zámok na databázu (panel, príkazový riadok, automatika)
 
 ROOT = Path(__file__).resolve().parent
 KAT = ROOT / "footage" / "katalog"
@@ -310,7 +311,7 @@ AUTO = ["nalady", "niky", "tagy"]   # prepíšu sa len ak klip nebol ručne upra
 def connect(path: Path | None = None) -> sqlite3.Connection:
     path = path or DB_PATH
     path.parent.mkdir(parents=True, exist_ok=True)
-    con = sqlite3.connect(str(path), timeout=30)
+    con = sqlite3.connect(str(path), timeout=120)
     con.row_factory = sqlite3.Row
     con.executescript(SCHEMA)
     have = {r[1] for r in con.execute("PRAGMA table_info(klipy)")}
@@ -1967,7 +1968,11 @@ def main() -> None:
                    "priprav": ("stahovanie", "Príprava záberov"), "": ("stahovanie", "Zábery (všetko)")}.get(cmd, (None, None))
     if not faza:   # snimky, hodnotenie, stav, hlasuj, vyber ... nie sú dlhé behy
         return _main()
-    with beh.beh(faza, nazov):
+    if cmd == "":   # všetko naraz: zámok na databázu si berie _main sám a pred hlasovaním (dlho otvorený server) ho pustí
+        with beh.beh(faza, nazov):
+            _main()
+        return
+    with beh.beh(faza, nazov), fronta.db_zamok(nazov):   # spoločný zámok na databázu (panel aj príkazový riadok)
         _main()
 
 
@@ -1991,6 +1996,8 @@ def _main() -> None:
     h = sub.add_parser("hlasuj"); h.add_argument("--port", type=int, default=8765)
     v = sub.add_parser("vyber"); v.add_argument("nika", nargs="?", default=""); v.add_argument("-n", type=int, default=6)
     a = ap.parse_args()
+    if not a.cmd:
+        fronta.zamkni("Zábery (všetko)")
     con = connect()
     if a.cmd == "import":
         cmd_vstup(con, _cfg()); cmd_import(con, a.dlzka)
@@ -2030,7 +2037,10 @@ def _main() -> None:
         print("3/5 už stiahnuté zábery"); beh.krok("3/5 CLIP tagovanie", "tagovanie"); cmd_sync(con); auto_tag(con); zmeraj_nove(con)
         print("4/5 (stock vypnutý)"); cmd_zaloha(con)
         print("5/5 prehľad"); print(cmd_stav(con))
-        if counts(con)["zostava"]:
+        pocet = counts(con)["zostava"]
+        con.close()
+        fronta.uvolni()   # hlasovací server beží dlho, databázu nesmie držať
+        if pocet:
             cmd_hlasuj()
 
 
