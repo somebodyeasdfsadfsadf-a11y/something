@@ -176,5 +176,17 @@ class TestPickerUcet(Temp):
             zabery.cmd_stiahni = old
 
 
+class TestObsahFilmu(unittest.TestCase):
+    def test_predfilter_komedia_von_dokument_dnu(self):
+        self.assertFalse(iarchiv.predfilter({"title": "A funny comedy starring Joe", "subject": ["city"]})[0])
+        self.assertTrue(iarchiv.predfilter({"title": "Scenic city traffic", "subject": ["documentary"]})[0])
+        self.assertFalse(iarchiv.predfilter({"title": "Untitled reel"})[0])  # nič povolené = skóre 0
+
+    def test_zhoda_s_temou(self):
+        self.assertEqual(iarchiv.zhoda_tem({"title": "Night traffic", "subject": ["street", "neon"]}, "noc", "night")[0], 1.0)
+        self.assertEqual(iarchiv.zhoda_tem({"title": "Cooking at home"}, "noc", "night")[0], 0.0)
+        self.assertLess(iarchiv.zhoda_tem({"description": "a quiet street"}, "ulica")[0], 1.0)
+
+
 if __name__ == "__main__":
     unittest.main()

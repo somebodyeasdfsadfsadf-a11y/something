@@ -276,3 +276,11 @@ vstup:
   varianty: 2         # koľko variantov k jednému kúsku (0–2)
   blur: 0.45          # kúsky s ostrosťou pod 45 % mediánu videa sa vyradia
   povodne: presunut   # presunut = do vstup/spracovane/; zmazat = šetrí disk
+
+# Výber filmov z Internet Archive (iarchiv.py): obsah sa posudzuje z metadát ešte pred sťahovaním.
+# skóre = povolené slová - 2 x zakázané slová; film musí mať skóre >= min_skore a zhodu tagov s témou >= min_zhoda.
+# Prázdne = predvolené zoznamy z iarchiv.py (PRED_POVOLENE, PRED_ZAKAZANE).
+archiv:
+  predfilter:
+    min_skore: 1
+    min_zhoda: 0.35

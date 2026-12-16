@@ -1310,10 +1310,13 @@ def nekvalitne_klipy(cfg: dict, con: sqlite3.Connection) -> set[str]:
 
 def vyradene_kvalitou(con: sqlite3.Connection) -> set[str]:
     """Klipy, ktoré neprešli kontrolou kvality (čiernobiele, karty, dierky ...) pri poslednom meraní; nejdú ani do hlasovania."""
-    try:
-        return {r[0] for r in con.execute("SELECT id FROM kvalita_vyradene")}
-    except sqlite3.Error:
-        return set()
+    out: set[str] = set()
+    for tab in ("kvalita_vyradene", "obsah_vyradene"):   # obsah_vyradene: klipy z filmov s nevhodným obsahom (iarchiv.py spatne)
+        try:
+            out |= {r[0].lower() for r in con.execute(f"SELECT id FROM {tab}")}
+        except sqlite3.Error:
+            pass
+    return out
 
 
 def _lb_aktivne(cfg: dict) -> bool:
