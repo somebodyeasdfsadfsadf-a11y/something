@@ -1,5 +1,9 @@
 # Voliteľné: hodnotenie záberov modelom CLIP (tools/clip_tagger.py). Nie je potrebné pre zvyšok automatizácie.
-# Grafická karta NVIDIA: najprv nainštaluj torch podľa https://pytorch.org/get-started/locally/ (CUDA verzia).
-torch>=2.2
-open_clip_torch>=2.24
+# Ľahká verzia (odporúčaná, bez torchu):
+onnxruntime>=1.17
+tokenizers>=0.15
+numpy>=1.24
 Pillow>=10
+# Voliteľne ťažšia verzia cez torch (--backend torch), pri GPU najprv torch podľa https://pytorch.org/get-started/locally/ :
+# torch>=2.2
+# open_clip_torch>=2.24
