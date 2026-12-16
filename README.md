@@ -49,6 +49,12 @@ Všetko beží na tvojom počítači, bez Claude a bez tokenov. Žiadne AI zábe
 5. Videá a popisy pre TikTok, Instagram Reels a YouTube Shorts idú do zložky na zverejnenie s plánom (časy podľa `posting_slots.csv`, max. 2 denne). Postup v časti [Zverejňovanie zadarmo](#zverejňovanie-zadarmo-bez-postizu).
 6. Každé video sa zapíše do `strategy/videa-log.csv` (pieseň, úryvok, formát, zdroj záberu, čas). Týždenný beh nájde zverejnené príspevky a stiahne metriky do `strategy/metriky.csv`.
 
+### Aktualizácia panela (sama)
+Panel si pri štarte a potom každých 10 minút stiahne novú verziu z GitHubu (vetva `main`) a keď sa zmenil kód
+a nič nebeží, sám sa reštartuje (okno ostane otvorené a obnoví sa). Posúva sa len dopredu: tvoje neuložené zmeny
+(napr. `config.yaml`), zábery, výstupy ani `.env` neprepíše; keď by niečo prepísal, nič nezmení a dôvod je v karte
+**Stav** (vetva, čas poslednej kontroly, výsledok). Ručne: dvojklik na `aktualizuj.bat` (`python aktualizacia.py teraz`).
+
 ## Inštalácia (raz, cca 15 minút)
 
 1. Nainštaluj **Python 3.10+** (python.org, pri inštalácii zaškrtni „Add to PATH“) a **FFmpeg**:
