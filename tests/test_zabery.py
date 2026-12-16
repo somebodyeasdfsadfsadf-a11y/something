@@ -93,7 +93,7 @@ class TestScoreTags(unittest.TestCase):
 
 class TestStock(Temp):
     def tag(self, cid, ludia=0.0):
-        self.con.execute("UPDATE klipy SET ext_json=? WHERE id=?", (json.dumps({"ludia": ludia, "tvar": 0}), cid))
+        self.con.execute("UPDATE klipy SET ext_json=? WHERE id=?", (json.dumps({"ludia": ludia, "tvar": 0, "deti": 0}), cid))
         self.con.commit()
 
     def zapni(self):
@@ -443,12 +443,17 @@ class TestVeto(Temp):
         self.add("o")
         self.add("v", zdroj="vlastne")
         self.add("nt")   # bez CLIP tagov
-        for cid, j in (("p", {"ludia": 0.4}), ("o", {"ludia": 0.05, "tvar": 0.02}), ("v", {"tvar": 0.9})):
+        self.add("d")    # dieťa: zakázané vždy
+        for cid, j in (("p", {"ludia": 0.4, "deti": 0}), ("o", {"ludia": 0.05, "tvar": 0.02, "deti": 0}), ("v", {"tvar": 0.9}),
+                       ("d", {"deti": 0.6})):
             self.con.execute("UPDATE klipy SET ext_json=? WHERE id=?", (json.dumps(j), cid))
         self.con.commit()
-        self.assertEqual(zabery.s_ludmi(self.con), {"p"})
-        self.assertEqual(zabery.s_ludmi(self.con, 0), set())
-        self.assertEqual(zabery.zamietnute_z_db(zabery.DB_PATH, 0.25), {"p"})
+        self.assertEqual(zabery.s_ludmi(self.con, 0.25) - {"nt"}, {"p", "d"})   # prah ľudí zapnutý v config.yaml
+        self.assertEqual(zabery.s_ludmi(self.con) - {"nt"}, {"d"})              # predvolene ľudia povolení, deti nie
+        self.con.execute("UPDATE klipy SET ext_json=? WHERE id='nt'", (json.dumps({"ludia": 0.0}),))   # CLIP z čias pred príznakom deti
+        self.con.commit()
+        self.assertIn("nt", zabery.s_ludmi(self.con))                           # bez príznaku deti = nehodnotený, nevyberie sa
+        self.assertEqual(zabery.zamietnute_z_db(zabery.DB_PATH, 0.25) - {"nt"}, {"p", "d"})
 
     def test_bez_pouzitelnych_klipov_nevrati_zamietnuty(self):
         self.add("a", hlas=0)

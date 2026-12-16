@@ -60,6 +60,7 @@ FEATURE_PROMPTS = {
     "interier": (["an indoor room with furniture", "inside an apartment"], []),
     "kapela": (["a band rehearsing in a small room", "a small concert seen from the crowd"], ["sk_cz_hudba"]),
     "tvar": (["a close-up of a person's face"], []),
+    "deti": (["children playing", "a child or a baby", "kids at a school or playground", "a toddler"], []),
     "grafika": (["a map with place names and labels", "a title card with large text", "a diagram, chart or infographic",
                  "a screenshot or document with printed text", "a logo on a plain background"], []),
     "alkohol": (["a person smoking a cigarette", "glasses of beer or alcohol"], []),

@@ -42,7 +42,7 @@ class Montaz16(unittest.TestCase):
         import json
         import sqlite3
         con = zabery.connect(Path(tempfile.mkdtemp()) / "k.sqlite")
-        for cid, js in (("a", {"grafika": 0.6}), ("b", {"grafika": 0.01, "ludia": 0.0})):
+        for cid, js in (("a", {"grafika": 0.6, "deti": 0.0}), ("b", {"grafika": 0.01, "ludia": 0.0, "deti": 0.0})):
             zabery.upsert(con, {"id": cid, "subor": f"x/{cid}.mp4", "zdroj": "archive", "poskytovatel": "t", "licencia": "x",
                                 })
             con.execute("UPDATE klipy SET ext_json=? WHERE id=?", (json.dumps(js), cid))

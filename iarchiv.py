@@ -308,7 +308,9 @@ def nahlad_ok(img, enc, bank) -> tuple[bool, str]:
         _, feats, _ = __import__("clip_tagger").score(enc.images([img]), bank)
     except Exception:  # noqa: BLE001  bez modelu sa film posudzuje až po stiahnutí
         return True, ""
-    if float(feats.get("ludia", 0)) + float(feats.get("tvar", 0)) >= Z.LUDIA_MAX:
+    if float(feats.get("deti", 0)) >= Z.DETI_MAX:
+        return False, "náhľad: deti"
+    if Z.LUDIA_MAX > 0 and float(feats.get("ludia", 0)) + float(feats.get("tvar", 0)) >= Z.LUDIA_MAX:
         return False, "náhľad: ľudia alebo tvár"
     if float(feats.get("grafika", 0)) >= Z.GRAFIKA_MAX:
         return False, "náhľad: grafika, karta alebo text"
