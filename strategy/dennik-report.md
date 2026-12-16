@@ -1,6 +1,6 @@
 # Denník – report
 
-_Automaticky z `dennik.py`, 2026-12-15 18:42. Zdroj: `strategy/dennik.csv`._
+_Automaticky z `dennik.py`, 2026-12-16 06:15. Zdroj: `strategy/dennik.csv`._
 
 ## Zdravie
 
@@ -10,10 +10,10 @@ _Automaticky z `dennik.py`, 2026-12-15 18:42. Zdroj: `strategy/dennik.csv`._
 
 ## Posledných 7 dní
 
-- Záznamy za posledných 7 dní: 41, chyby: 4.
+- Záznamy za posledných 7 dní: 43, chyby: 4.
 - Projekt: 8×, naposledy 2026-12-15 14:46 – Synchronizácia s projektom
 - Nastavenia: 6×, naposledy 2026-12-15 10:55 – Apify pripojený
-- Príprava na mobil: 21×, naposledy 2026-12-15 18:42 – Buffer (-> Buffer: 0 nových príspevkov naplánovaných. Vo fronte: tt-noc 10, tt-vnutro 10, tt-hudba 10.)
+- Príprava na mobil: 23×, naposledy 2026-12-16 06:15 – Buffer (✓ Sat 19.12. 08:30 2026-12-19/0830_spaky-SP-L5-12503d.mp4 -> tt-noc · -> Buffer: 1 nových príspevkov naplánovaných. Vo f)
 - Dávky videí: 2×, naposledy 2026-12-15 09:49 – Automatika: Týždenná dávka (-> dávka R02: 63 videí v C:\Users\matej\Music\Marketing\lavide-video\output\spaky (súbory R02_*.mp4) · -> dávka čaká na )
 - Zábery: 2×, naposledy 2026-12-14 14:21 – Hľadám nové zábery (-> vlastné: 0 nových klipov z 0 videí · náhľadové listy: 24 klipov -> C:\Users\matej\Music\Marketing\lavide-video\footag)
 - Metriky: 2×, naposledy 2026-12-15 08:41 – Automatika: Metriky (! účet tt-vnutro: Zatiaľ len podozrenie (1–2 videá). Nič nemeň, model tieto videá neučí. Ak budú ďalšie 3 po sebe s ~0 z)
@@ -22,6 +22,8 @@ _Automaticky z `dennik.py`, 2026-12-15 18:42. Zdroj: `strategy/dennik.csv`._
 
 | čas | typ | udalosť | výsledok | detail |
 |---|---|---|---|---|
+| 2026-12-16 06:15 | zverejnenie | Buffer | ok | ✓ Sat 19.12. 08:30 2026-12-19/0830_spaky-SP-L5-12503d.mp4 -> tt-noc · -> Buffer: 1 nových príspevkov naplánovaných. Vo fronte: tt-noc 10, tt |
+| 2026-12-15 21:18 | zverejnenie | Automatika: Doplnenie Buffera | ok | -> log: C:\Users\matej\Music\Marketing\lavide-video\strategy\videa-log.csv · ✓ Sat 19.12. 08:45 2026-12-19/0845_spaky-SP-L3-ba008f.mp4 -> tt |
 | 2026-12-15 18:42 | zverejnenie | Buffer | ok | -> Buffer: 0 nových príspevkov naplánovaných. Vo fronte: tt-noc 10, tt-vnutro 10, tt-hudba 10. |
 | 2026-12-15 14:46 | projekt | Synchronizácia s projektom | ok |  |
 | 2026-12-15 14:45 | zverejnenie | Buffer | chyba | Niečo sa nepodarilo. Podrobnosti sú nižšie, pošli ich Claude v projekte. with self.open(mode='w', encoding=encoding, errors=errors, newline= |
@@ -50,5 +52,3 @@ _Automaticky z `dennik.py`, 2026-12-15 18:42. Zdroj: `strategy/dennik.csv`._
 | 2026-12-14 14:21 | zabery | Hľadám nové zábery | ok | -> vlastné: 0 nových klipov z 0 videí · náhľadové listy: 24 klipov -> C:\Users\matej\Music\Marketing\lavide-video\footage\archive/sheet-*.jp |
 | 2026-12-14 14:12 | zverejnenie | Buffer | ok | -> Buffer: 0 nových príspevkov naplánovaných. Vo fronte: tt-noc 1, tt-vnutro 1, tt-hudba 0. |
 | 2026-12-14 14:08 | zabery | Hľadám nové zábery | ok | -> vlastné: 0 nových klipov z 0 videí · náhľadové listy: 12 klipov -> C:\Users\matej\Music\Marketing\lavide-video\footage\archive/sheet-*.jp |
-| 2026-12-14 13:56 | davka | Týždenná dávka | ok | -> dávka R01: 16 videí v C:\Users\matej\Music\Marketing\lavide-video\output\spaky (súbory R01_*.mp4) · -> dávka čaká na schválenie v ovládac |
-| 2026-12-14 13:53 | zverejnenie | Buffer | ok | -> Buffer: 0 nových príspevkov naplánovaných. Vo fronte: tt-noc 1, tt-vnutro 1, tt-hudba 0. |

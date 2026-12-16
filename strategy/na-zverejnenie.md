@@ -10,7 +10,6 @@ Po zverejnení netreba nič zapisovať, metriky si príspevok nájdu samé podľ
 - [ ] **Tue 15.12. 18:00** · `2026-12-15/1800_spaky-SP-L3-16df90` · tiktok · bicie, klavír, akustika, basa. nič viac|mám nárok 
 - [ ] **Thu 17.12. 20:30** · `2026-12-17/2030_spaky-SP-L3-51b78a` · tiktok · bicie, klavír, akustika, basa. nič viac|mám nárok 
 - [ ] **Fri 18.12. 18:00** · `2026-12-18/1800_spaky-SP-L3-c19974` · tiktok · poslúchaj basu pod refrénom|mám nárok na vrátenie 
-- [ ] **Sat 19.12. 08:30** · `2026-12-19/0830_spaky-SP-L5-12503d` · tiktok · len na jednu noc, vraj|nepýtaš sa, čo ostane v nás
 - [ ] **Sat 19.12. 09:00** · `2026-12-19/0900_spaky-SP-L3-e1f8d4` · tiktok · bicie, klavír, akustika, basa. nič viac|mám nárok 
 - [ ] **Sat 19.12. 11:30** · `2026-12-19/1130_spaky-SP-L3-df575e` · tiktok · sobota ráno, skladám si včerajšok|mám nárok na vrá
 - [ ] **Sat 19.12. 17:30** · `2026-12-19/1730_spaky-SP-L5-410769` · tiktok · len na jednu noc, vraj|nepýtaš sa, čo ostane v nás
