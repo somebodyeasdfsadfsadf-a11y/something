@@ -93,7 +93,7 @@ class FakeHttp:
             return Resp({"response": {"docs": [{"identifier": "film_a"}, {"identifier": "film_b"}]}})
         if "/metadata/" in url:
             ident = url.rsplit("/", 1)[1]
-            meta = {"collection": "prelinger", "title": "City street 1950", "year": 1950, "creator": "Someone"}
+            meta = {"collection": "prelinger", "title": "City street night rain window streetcar river forest scenic 1950", "subject": ["night", "rain", "window", "river", "forest"], "year": 1950, "creator": "Someone"}
             if ident == "film_b":
                 meta["title"] = "Whiskey advertisement"
             return Resp({"metadata": meta, "files": [{"name": f"{ident}.mp4", "width": 640, "height": 480, "size": "9000000", "length": "60"}]})
