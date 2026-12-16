@@ -21,6 +21,7 @@ from zoneinfo import ZoneInfo
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tools"))
+import beh  # noqa: E402
 import publikovanie as pub  # noqa: E402
 from tiktok_login import ENV, read_env  # noqa: E402
 
@@ -274,6 +275,13 @@ def zoznam_fronty(cfg: dict, log=print) -> int:
 
 
 def main() -> None:
+    if any(x in sys.argv for x in ("--kanaly", "zoznam")):
+        return _main()
+    with beh.beh("planovanie", "Buffer: doplnenie fronty"):
+        _main()
+
+
+def _main() -> None:
     for stream in (sys.stdout, sys.stderr):
         try:
             stream.reconfigure(encoding="utf-8", errors="replace")

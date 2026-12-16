@@ -1887,9 +1887,11 @@ async function loadStav(){const j=await get('/api/stav');if(j.chyba){$('st-cas')
  $('st-cas').textContent='· aktualizované '+j.teraz.slice(11)+' (obnovuje sa každé 3 s)';const v=j.verzia,b=j.beh;
  $('st-ver').innerHTML=`<b>Verzia panela:</b> ${esc(v.commit||'bez git')} · kód z ${esc(v.cas_commitu||v.cas_suboru||'?')} <span class="mut">(súbory zmenené ${esc(v.cas_suboru||'?')})</span>`+(v.bezi_stary?' <b style="color:#e67e22">⚠ panel beží starší kód, zavri a otvor ho znova</b>':'');
  let h='<b>Čo práve beží</b>';
- h+=b.bezi?`<p style="font-size:17px">${FAZ_IC[b.faza]||'⚙️'} ${esc(b.nazov)}<br><span class="mut">${esc(b.krok)}</span></p>`+(b.percent!=null?`<div class="bar"><i style="width:${b.percent}%"></i></div><div class="mut">${b.hotovo}/${b.celkom} (${b.percent} %)</div>`:'<div class="bar"><i style="width:15%"></i></div>'):
+ h+=b.bezi?`<p style="font-size:17px">${FAZ_IC[b.faza]||'⚙️'} ${esc(b.nazov)}<br><span class="mut">${esc(b.krok)}${b.od?' · od '+esc(b.od):''}${b.zdroj==='tep'?' · spustené z príkazového riadka/automatiky':b.zdroj==='proces'?' · zistené podľa procesu':''}</span></p>`+(b.percent!=null?`<div class="bar"><i style="width:${b.percent}%"></i></div><div class="mut">${b.hotovo}/${b.celkom} (${b.percent} %)</div>`:'<div class="bar"><i style="width:15%"></i></div>'):
   `<p class="mut">Nič nebeží.${b.na_pozadi?` Na pozadí (automatika): <b>${esc(b.na_pozadi)}</b>.`:''}${b.posledny_vysledok?` Posledná úloha: ${b.posledny_vysledok==='ok'?'✅ hotovo':'❌ '+esc(b.sprava)}.`:''}</p>`;
- h+='<div class="row mut">'+j.fazy.map(f=>`<span style="padding:3px 9px;border-radius:12px;background:${b.bezi&&b.faza===f.k?'var(--ac)':'#333'};color:${b.bezi&&b.faza===f.k?'#fff':'inherit'}">${FAZ_IC[f.k]} ${esc(f.n)}</span>`).join('')+'</div>';
+ if(j.behy.length>1)h+='<div class="mut">'+j.behy.map(x=>`${FAZ_IC[x.faza]||'⚙️'} ${esc(x.nazov)}${x.celkom?` ${x.hotovo||0}/${x.celkom}`:''}`).join(' · ')+'</div>';
+ if(j.procesy.length)h+=`<div class="mut">Živé procesy: ${j.procesy.map(p=>`${esc(p.druh)} #${p.pid}`).join(', ')}</div>`;
+ h+='<div class="row mut">'+j.fazy.map(f=>{const on=b.bezi&&b.faza===f.k,pb=j.posledne_behy[f.k];return `<span style="padding:3px 9px;border-radius:12px;background:${on?'var(--ac)':'#333'};color:${on?'#fff':'inherit'}">${FAZ_IC[f.k]} ${esc(f.n)}${pb?` <small>(posledne ${esc(pb.cas.slice(5))}${pb.vysledok==='chyba'?' ❌':''})</small>`:''}</span>`}).join('')+'</div>';
  $('st-beh').innerHTML=h;
  $('st-blok').hidden=!j.blokatory.length;$('st-blok').innerHTML='<b>⛔ Blokuje</b>'+j.blokatory.map(x=>`<p>${esc(x.text)} <a href="#" onclick="tab('${x.kam}');return false">otvoriť</a></p>`).join('');
  const k=j.katalog,pc=k.spolu?Math.round(100*k.otagovane/k.spolu):0;
@@ -1900,8 +1902,10 @@ async function loadStav(){const j=await get('/api/stav');if(j.chyba){$('st-cas')
  $('st-dav').innerHTML=`<b>Videá</b><p>Čaká na schválenie: <b>${d.caka_na_schvalenie}</b> · schválené: ${d.schvalene} · zamietnuté: ${d.zamietnute}</p>
   <p>V rade na zverejnenie: <b>${d.v_rade}</b> <span class="mut">(v Bufferi naplánované: ${f.spolu}${f.zapnuty?'':', Buffer vypnutý'}${f.posledne?', posledné odoslanie '+esc(f.posledne):''})</span></p>
   <div class="mut">${d.piesne.map(p=>`${esc(p.piesen)}: ${p.spolu} videí`).join(' · ')||'Zatiaľ žiadna dávka.'}</div>`;
- const e=j.chyby;$('st-err').innerHTML='<b>Posledné chyby</b>'+(e['denník'].length?e['denník'].slice().reverse().map(x=>`<p>❌ <span class="mut">${esc(x.cas)}</span> <b>${esc(x.udalost)}</b> ${esc(x.detail)}</p>`).join(''):'<p class="mut">V denníku nie sú žiadne chyby.</p>')+
-  (e.log.length?`<details><summary class="mut">app.log (zmenený ${esc(e.log_cas)})</summary><pre>${esc(e.log.join('\n'))}</pre></details>`:'')}
+ const e=j.chyby,ch=x=>`<p>❌ <span class="mut">${esc(x.cas)}</span> <b>${esc(x.udalost)}</b> ${esc(x.detail)}</p>`;
+ $('st-err').innerHTML=`<b>Chyby za posledných ${e.hranica_h} h</b>`+(e['denník'].length?e['denník'].slice().reverse().map(ch).join(''):'<p class="mut">Žiadne nové chyby.</p>')+
+  (e.log.length?`<details><summary class="mut">app.log (zmenený ${esc(e.log_cas)})</summary><pre>${esc(e.log.join('\n'))}</pre></details>`:'')+
+  ((e.stare.length||e.log_stary.length)?`<details><summary class="mut">Staré chyby (staršie než ${e.hranica_h} h, už neplatia)</summary>${e.stare.slice().reverse().map(ch).join('')}${e.log_stary.length?`<pre>${esc(e.log_stary.join('\n'))}</pre>`:''}</details>`:'')}
 async function loadVer(){const v=await get('/api/verzia');$('ver').innerHTML=`verzia <b>${esc(v.commit||'?')}</b> · kód ${esc(v.cas_commitu||v.cas_suboru||'?')}`+(v.bezi_stary?' <b style="color:#e67e22">⚠ starší kód v pamäti</b>':'')}
 setInterval(()=>{if(curTab==='stav'&&!document.hidden)loadStav()},3000);loadVer();setInterval(loadVer,30000);
 get('/api/nastavenie').then(j=>tab(j.zostava.length?'nastavenie':'dotazy'));loadOv();poll();audBadge();setInterval(audBadge,600000);auBadge();setInterval(()=>auBadge(),300000);

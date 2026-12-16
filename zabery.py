@@ -34,6 +34,8 @@ import time
 import unicodedata
 from pathlib import Path
 
+import beh  # srdcový tep behu pre kartu Stav v paneli (len zápis, nič nemení)
+
 ROOT = Path(__file__).resolve().parent
 KAT = ROOT / "footage" / "katalog"
 DB_PATH = KAT / "katalog.sqlite"
@@ -858,7 +860,7 @@ def _cmd_stiahni_stock(con: sqlite3.Connection, n: int = 30, pause: float = 2.0,
             text = f"{q} {niche} {c['text']}"
             if register(con, c["id"], out, "internet", text, poskytovatel=c["poskytovatel"], url=c["url"], autor=c["autor"],
                         licencia=c["licencia"], licencia_url=c["licencia_url"], hladanie=q):
-                have.add(c["id"]); got += 1
+                have.add(c["id"]); got += 1; beh.pokrok(got, n, f"stock klip {got}/{n}")
                 print(f"  ↓ {niche:13s} {q:35s} {c['id']}")
                 con.commit()
             time.sleep(pause)
@@ -1891,6 +1893,17 @@ def auto_tag(con: sqlite3.Connection, limit: int = 60) -> int:
 
 
 def main() -> None:
+    cmd = sys.argv[1] if len(sys.argv) > 1 and not sys.argv[1].startswith("-") else ""
+    faza, nazov = {"import": ("rezanie", "Rezanie záberov"), "stiahni": ("stahovanie", "Sťahovanie klipov"),
+                   "archive": ("stahovanie", "Sťahovanie klipov (Internet Archive)"), "sync": ("tagovanie", "Synchronizácia katalógu"),
+                   "priprav": ("stahovanie", "Príprava záberov"), "": ("stahovanie", "Zábery (všetko)")}.get(cmd, (None, None))
+    if not faza:   # snimky, hodnotenie, stav, hlasuj, vyber ... nie sú dlhé behy
+        return _main()
+    with beh.beh(faza, nazov):
+        _main()
+
+
+def _main() -> None:
     for stream in (sys.stdout, sys.stderr):
         try:
             stream.reconfigure(encoding="utf-8", errors="replace")
@@ -1938,15 +1951,15 @@ def main() -> None:
                 print("  katalóg je prázdny"); break
             print(f"  {k + 1}. {r['id']:22s} {r['zdroj']:8s} hlas={r['hlas']} stock={r['stock_skore']} niky={r['niky']}")
     elif a.cmd == "priprav":
-        print("1/4 vlastné videá"); cmd_vstup(con, _cfg()); cmd_import(con)
-        print("2/4 Internet Archive (hlavný zdroj) a Wikimedia Commons, bez kľúča"); cmd_archiv_hlavny(con)
-        print("3/4 už stiahnuté zábery"); cmd_sync(con); auto_tag(con)
+        print("1/4 vlastné videá"); beh.krok("1/4 vlastné videá, rezanie", "rezanie"); cmd_vstup(con, _cfg()); cmd_import(con)
+        print("2/4 Internet Archive (hlavný zdroj) a Wikimedia Commons, bez kľúča"); beh.krok("2/4 sťahovanie z Internet Archive a Commons", "stahovanie"); cmd_archiv_hlavny(con)
+        print("3/4 už stiahnuté zábery"); beh.krok("3/4 CLIP tagovanie", "tagovanie"); cmd_sync(con); auto_tag(con)
         print("4/4 (stock vypnutý)"); cmd_zaloha(con)
         print(cmd_stav(con))
     else:  # jeden príkaz na všetko
-        print("1/5 vlastné videá"); cmd_vstup(con, _cfg()); cmd_import(con)
-        print("2/5 Internet Archive (hlavný zdroj) a Wikimedia Commons, bez kľúča"); cmd_archiv_hlavny(con)
-        print("3/5 už stiahnuté zábery"); cmd_sync(con); auto_tag(con)
+        print("1/5 vlastné videá"); beh.krok("1/5 vlastné videá, rezanie", "rezanie"); cmd_vstup(con, _cfg()); cmd_import(con)
+        print("2/5 Internet Archive (hlavný zdroj) a Wikimedia Commons, bez kľúča"); beh.krok("2/5 sťahovanie z Internet Archive a Commons", "stahovanie"); cmd_archiv_hlavny(con)
+        print("3/5 už stiahnuté zábery"); beh.krok("3/5 CLIP tagovanie", "tagovanie"); cmd_sync(con); auto_tag(con)
         print("4/5 (stock vypnutý)"); cmd_zaloha(con)
         print("5/5 prehľad"); print(cmd_stav(con))
         if counts(con)["zostava"]:

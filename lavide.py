@@ -1289,6 +1289,22 @@ def cmd_nahrad(cfg: dict, song: str) -> list[dict]:
     return new
 
 
+def _beh_krok(text: str, faza: str | None = None) -> None:
+    try:
+        import beh
+        beh.krok(text, faza)
+    except ImportError:
+        pass
+
+
+def _beh_pokrok(i: int, n: int, text: str) -> None:
+    try:
+        import beh
+        beh.pokrok(i - 1, n, text, min_s=0)  # i-ty video sa práve robí, hotových je i-1
+    except ImportError:
+        pass
+
+
 def cmd_render(cfg: dict, song: str, n: int | None = None, typ: str = "test", preview: bool = False) -> list[dict]:
     d = song_dir(cfg, song)
     al = load_aligned(cfg, song)
@@ -1318,6 +1334,7 @@ def cmd_render(cfg: dict, song: str, n: int | None = None, typ: str = "test", pr
         if out.exists():
             print(f"  [{i}/{len(variants)}] {out.name} (už existuje)")
             continue
+        _beh_pokrok(i, len(variants), f"render {batch}: video {i}/{len(variants)}")
         print(f"  [{i}/{len(variants)}] {out.name}  {v['hook_id']} · {Path(v['clip']).name} · {v['overlay'][:40]}")
         try:
             render_one(cfg, al, v, audio, out, preview)
@@ -2511,6 +2528,17 @@ def captions_batch(cfg: dict, song: str) -> None:
 
 
 def main() -> None:
+    cmd = next((x for x in sys.argv[1:] if x in ("render", "release", "publish", "nahrad", "tyzden", "stock", "align", "hooks")), "")
+    faza = {"render": "render", "release": "render", "nahrad": "render", "tyzden": "render", "publish": "planovanie",
+            "stock": "stahovanie"}.get(cmd)
+    if not faza:
+        return _main()
+    import beh
+    with beh.beh(faza, f"lavide {cmd}"):
+        _main()
+
+
+def _main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--config", default=str(ROOT / "config.yaml"))
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -2562,23 +2590,23 @@ def main() -> None:
     elif a.cmd == "publish":
         cmd_publish(cfg, a.song, a.start, a.confirm, a.len_schvalene)
     elif a.cmd == "release":
-        print("1/4 zarovnanie textu"); ensure_aligned(cfg, a.song, a.realign)
+        print("1/4 zarovnanie textu"); _beh_krok("1/4 zarovnanie textu"); ensure_aligned(cfg, a.song, a.realign)
         print("2/4 háčiky"); cmd_hooks(cfg, a.song)
-        print("3/4 render"); cmd_render(cfg, a.song, a.n, typ="release")
-        print("4/4 plán"); cmd_publish(cfg, a.song, a.start, a.confirm)
+        print("3/4 render"); _beh_krok("3/4 render", "render"); cmd_render(cfg, a.song, a.n, typ="release")
+        print("4/4 plán"); _beh_krok("4/4 plán zverejnenia", "planovanie"); cmd_publish(cfg, a.song, a.start, a.confirm)
     elif a.cmd == "vycisti":
         cleanup_output(cfg)
     elif a.cmd == "stock":
         cmd_stock(cfg, a.song, a.per_query)
     elif a.cmd == "tyzden":
         ws = a.piesen or cfg.get("weekly_song")
-        print("1/4 metriky"); cmd_metrics(cfg, 30)
-        print("2/4 váhy modelu"); cmd_weights(cfg)
+        print("1/4 metriky"); _beh_krok("1/4 metriky"); cmd_metrics(cfg, 30)
+        print("2/4 váhy modelu"); _beh_krok("2/4 váhy modelu"); cmd_weights(cfg)
         if ws:
-            print(f"3/4 popisy a háčiky pre {ws}")
+            print(f"3/4 popisy a háčiky pre {ws}"); _beh_krok("3/4 popisy a háčiky")
             captions_batch(cfg, ws)
             cmd_hooks(cfg, ws)
-            print(f"4/4 videá pre {ws}")
+            print(f"4/4 videá pre {ws}"); _beh_krok("4/4 render videí", "render")
             cmd_render(cfg, ws, weekly_count(cfg, ws), typ="release")
             if a.bez_zverejnenia:
                 print("  -> dávka čaká na schválenie v ovládacom paneli")

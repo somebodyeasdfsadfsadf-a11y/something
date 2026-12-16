@@ -5,6 +5,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import beh  # noqa: E402
 import stav  # noqa: E402
 
 
@@ -38,6 +39,56 @@ class TestStav(unittest.TestCase):
             self.assertEqual(r["beh"]["percent"], 30)
             self.assertEqual(r["beh"]["faza"], "render")
             self.assertIn("verzia", r)
+
+    def test_tep_zive_a_osirele(self):
+        import datetime as dt
+        import os
+        with tempfile.TemporaryDirectory() as d:
+            bd = Path(d)
+            now = dt.datetime(2026, 12, 16, 12, 0, 0)
+            ok = {"pid": os.getpid(), "faza": "tagovanie", "nazov": "CLIP", "krok": "CLIP 5/10", "hotovo": 5, "celkom": 10,
+                  "start": "2026-12-16T11:00:00", "tep": "2026-12-16T11:59:50"}
+            (bd / "1.json").write_text(json.dumps(ok), encoding="utf-8")
+            (bd / "2.json").write_text(json.dumps(ok | {"pid": 99999999}), encoding="utf-8")        # proces nežije
+            (bd / "3.json").write_text(json.dumps(ok | {"tep": "2026-12-16T09:00:00"}), encoding="utf-8")  # tep starý
+            self.assertEqual(len(beh.zive(bd, now)), 1)
+            r = stav.prehlad({}, {"bezi": False}, bd / "x", now, bd)
+            self.assertTrue(r["beh"]["bezi"])
+            self.assertEqual((r["beh"]["faza"], r["beh"]["percent"], r["beh"]["zdroj"]), ("tagovanie", 50, "tep"))
+
+    def test_beh_zapis_a_posledne(self):
+        import os
+        with tempfile.TemporaryDirectory() as d:
+            old = beh.DIR
+            beh.DIR = Path(d)
+            try:
+                with beh.beh("render", "Test"):
+                    beh.pokrok(2, 4, "video 2/4", min_s=0)
+                    self.assertEqual(beh.zive(Path(d))[0]["hotovo"], 2)
+                self.assertEqual(beh.zive(Path(d)), [])
+                self.assertEqual(beh.posledne(Path(d))[-1]["vysledok"], "ok")
+                with self.assertRaises(ValueError):
+                    with beh.beh("render", "Zle"):
+                        raise ValueError("x")
+                self.assertEqual(beh.posledne(Path(d))[-1]["vysledok"], "chyba")
+            finally:
+                beh.DIR = old
+
+    def test_stare_chyby_su_zvlast(self):
+        import datetime as dt
+        import dennik
+        now = dt.datetime(2026, 12, 16, 12, 0, 0)
+        rows = [{"cas": "2026-12-10T10:00:00", "udalost": "Buffer", "detail": "stará", "vysledok": "chyba"},
+                {"cas": "2026-12-16T10:00:00", "udalost": "Render", "detail": "nová", "vysledok": "chyba"}]
+        orig = dennik.citaj
+        dennik.citaj = lambda *a, **k: rows
+        try:
+            with tempfile.TemporaryDirectory() as d:
+                r = stav.prehlad({}, {"bezi": False}, Path(d), now, Path(d) / "b")
+        finally:
+            dennik.citaj = orig
+        self.assertEqual([x["detail"] for x in r["chyby"]["denník"]], ["nová"])
+        self.assertEqual([x["detail"] for x in r["chyby"]["stare"]], ["stará"])
 
 
 if __name__ == "__main__":

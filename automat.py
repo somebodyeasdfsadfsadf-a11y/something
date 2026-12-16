@@ -182,6 +182,8 @@ def spusti(uloha: str, hned: bool = False, cakaj_min: int = 45) -> str:
         if not hned and not na_rade(uloha, citaj_stav(), cast=0.5):  # medzitým ju dobehol iný beh
             return "preskocene"
         print(f"{dt.datetime.now():%Y-%m-%d %H:%M} {nazov}")
+        import beh, stav
+        beh.zacni(stav.faza(nazov) or "planovanie", nazov, krok="automatika")
         gui.JOB.update(nazov=nazov, bezi=True, krok="", pokrok=None, riadky=[], vysledok="", sprava="")
         gui._run(nazov, steps, uloha)  # zapíše denník (ok/chyba s vysvetlením)
         ok = gui.JOB.get("vysledok") == "ok"
@@ -194,6 +196,11 @@ def spusti(uloha: str, hned: bool = False, cakaj_min: int = 45) -> str:
         gui.dennik.zapis("chyba", nazov, str(e), "chyba")
         return "chyba"
     finally:
+        try:
+            import beh
+            beh.skonci("ok" if gui.JOB.get("vysledok") == "ok" else "chyba", gui.JOB.get("sprava", "") or "")
+        except Exception:  # noqa: BLE001 – tep nikdy nezhodí úlohu
+            pass
         odomkni()
 
 

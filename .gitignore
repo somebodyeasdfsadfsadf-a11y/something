@@ -41,3 +41,4 @@ automat-stav.tmp
 footage/vstup/*
 !footage/vstup/.gitkeep
 !footage/vstup/*/.gitkeep
+stav-beh/

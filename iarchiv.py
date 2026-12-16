@@ -27,6 +27,7 @@ import time
 from pathlib import Path
 
 import zabery as Z
+import beh
 
 IA_SEARCH, IA_META, IA_DL = "https://archive.org/advancedsearch.php", "https://archive.org/metadata/", "https://archive.org/download/"
 TRUSTED = {"prelinger"}                      # kolekcie s kurátorsky overenou verejnou doménou
@@ -245,6 +246,7 @@ def cmd_ia(con, pridaj: int = 24, pauza: float = 1.5, seed=None, http=None, per_
                 continue
             mark(con, ident, "ok" if n else "bez-klipov", "" if n else "žiadny použiteľný úsek", n, tema)
             added += n
+            beh.pokrok(min(added, pridaj), pridaj, f"Internet Archive: {added}/{pridaj} klipov, preskúmaných filmov {looked}")
             print(f"  ↓ {tema:6s} {ident[:40]:40s} +{n} klipov ({info['licence'][1]})")
             time.sleep(pauza)
     print(f"  -> Internet Archive: {added} nových klipov z {looked} preskúmaných filmov")
@@ -266,6 +268,11 @@ def stav(con) -> str:
 
 
 def main() -> None:
+    with beh.beh("stahovanie", "Sťahovanie klipov (Internet Archive)"):
+        _main()
+
+
+def _main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("cmd", nargs="?", default="run", choices=["run", "stav"])
     ap.add_argument("-n", type=int, default=24)
