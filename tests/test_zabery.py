@@ -33,7 +33,7 @@ class Temp(unittest.TestCase):
         zabery.ROOT, zabery.KAT, zabery.OWN_DIR, zabery.DB_PATH = self.old
         shutil.rmtree(self.tmp, ignore_errors=True)
 
-    def add(self, cid, zdroj="internet", niky="", hlas=None, stock=0.5, rodic="", text=""):
+    def add(self, cid, zdroj="archive", niky="", hlas=None, stock=0.5, rodic="", text=""):
         f = self.tmp / "clips" / f"{cid}.mp4"
         f.parent.mkdir(exist_ok=True)
         f.write_bytes(b"x")
@@ -79,6 +79,72 @@ class TestScoreTags(unittest.TestCase):
     def test_glossy(self):
         self.assertTrue(zabery.is_glossy("Aerial drone shot of city"))
         self.assertFalse(zabery.is_glossy("rain window night"))
+
+
+class TestStock(Temp):
+    def tag(self, cid, ludia=0.0):
+        self.con.execute("UPDATE klipy SET ext_json=? WHERE id=?", (json.dumps({"ludia": ludia, "tvar": 0}), cid))
+        self.con.commit()
+
+    def zapni(self):
+        (self.tmp / "config.yaml").write_text("zabery:\n  stock: true\n", encoding="utf-8")
+
+    def test_stock_vypnuty_je_mimo_vsetkeho(self):
+        for cid, z in (("pix1", "internet"), ("stk1", "stock"), ("arc1", "archive"), ("vl1", "vlastne")):
+            self.add(cid, zdroj=z)
+        self.assertEqual({r["id"] for r in zabery.all_clips(self.con)}, {"arc1", "vl1"})
+        self.assertEqual({c["id"] for c in zabery.queue(self.con)}, {"arc1", "vl1"})
+        self.assertEqual(zabery.counts(self.con)["spolu"], 2)
+        self.assertEqual({r["id"] for r, _ in zabery.Picker(self.con, seed="x").clips}, {"arc1", "vl1"})
+
+    def test_stock_zapnuty_len_bez_ludi(self):
+        self.zapni()
+        self.add("pix-ok", zdroj="internet"); self.tag("pix-ok", 0.0)
+        self.add("pix-ludia", zdroj="internet"); self.tag("pix-ludia", 0.9)
+        self.add("pix-nehodnoteny", zdroj="internet")
+        self.assertEqual({r["id"] for r in zabery.all_clips(self.con)}, {"pix-ok"})
+
+    def test_stock_podiel_20_percent(self):
+        self.zapni()
+        for i in range(10):
+            self.add(f"s{i}", zdroj="internet"); self.tag(f"s{i}")
+            self.add(f"a{i}", zdroj="archive")
+        pk = zabery.Picker(self.con, seed="q", stock_podiel=0.2)
+        z = [pk.pick_video("")[0]["zdroj"] for _ in range(20)]
+        self.assertEqual(sum(x == "internet" for x in z), 4)
+
+    def test_slova_s_nie_sa_vyradia(self):
+        for i in range(5):
+            self.add(f"d{i}", zdroj="internet", hlas=0, text="drone city")
+        self.assertEqual(zabery.slova_hlasov(self.con)["drone"], (0, 5))
+        qs = zabery.choose_queries(self.con, 1000, zabery.random.Random(1))
+        self.assertTrue(all("drone" not in q.split() for _, q in qs))
+
+
+class TestFilm(Temp):
+    def clip(self, cid, film, jas=0.3):
+        self.add(cid, zdroj="archive", rodic=film)
+        self.con.execute("UPDATE klipy SET jas=? WHERE id=?", (jas, cid)); self.con.commit()
+
+    def test_video_z_jedneho_filmu_a_doplnenie_podla_farby(self):
+        for i in range(4):
+            self.clip(f"a{i}", "ia:A", 0.30)
+        for i in range(2):
+            self.clip(f"b{i}", "ia:B", 0.31)
+        for i in range(2):
+            self.clip(f"c{i}", "ia:C", 0.80)
+        pk = zabery.Picker(self.con, seed="s", vlastne_podiel=0, stock_podiel=0)
+        v1 = pk.pick_video("", 3)
+        self.assertEqual({r["rodic"] for r in v1}, {"ia:A"})          # film s dosť klipmi
+        v2 = pk.pick_video("", 3)                                   # A už má 1 klip: doplní sa z najpodobnejšieho filmu B, nie C
+        self.assertEqual(len(v2), 3)
+        self.assertNotIn("ia:C", {r["rodic"] for r in v2})
+
+    def test_prepinac_vypnuty(self):
+        for i in range(3):
+            self.clip(f"a{i}", "ia:A"); self.clip(f"b{i}", "ia:B")
+        pk = zabery.Picker(self.con, seed="s", vlastne_podiel=0, stock_podiel=0, jeden_film=False)
+        self.assertEqual(len(pk.pick_video("", 3)), 3)
 
 
 class TestPicker(Temp):

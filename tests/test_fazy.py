@@ -67,7 +67,7 @@ class Fazy(unittest.TestCase):
         self.assertEqual(rep["faza"], 1)
         self.assertEqual(set(rows(st, "hacik", "aktivne")), {"SP-L1", "SP-L3", "SP-L5"})
         self.assertGreaterEqual(len(rows(st, "styl_videa", "aktivne")), 3)  # obraz: viac presetov naraz
-        self.assertEqual(set(rows(st, "zaber", "aktivne")), {"archive", "stock"})
+        self.assertEqual(set(rows(st, "zaber", "aktivne")), {"archive"})
 
     def test_expands_with_mutation_of_leader(self):
         st = F.default_state()

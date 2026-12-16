@@ -570,6 +570,7 @@ def list_clips(cfg: dict, song: str) -> dict[str, list[Path]]:
     groups: dict[str, list[Path]] = {}
     # render.exclude_clips: names of clips that look like ads (drone, timelapse, CGI) or are off-topic
     excl = {x.lower() for x in cfg.get("render", {}).get("exclude_clips", []) or []}
+    stock_on = bool((cfg.get("zabery") or {}).get("stock", False))
     seen: set[str] = set()  # the same stock clip is often saved under several search folders
     try:  # zamietnuté zábery (hlas NIE v katalógu) sa nepoužijú nikdy, nech ich plán vyberie z ktoréhokoľvek priečinka
         import zabery
@@ -583,6 +584,8 @@ def list_clips(cfg: dict, song: str) -> dict[str, list[Path]]:
                 if f.suffix.lower() not in VIDEO_EXT | IMAGE_EXT:
                     continue
                 key = f.stem.lower()
+                if not stock_on and (clip_source(f) == "stock" or "internet" in [x.lower() for x in f.parts[-3:-1]]):
+                    continue  # stock (Pixabay/Pexels) je vypnutý prepínačom zabery.stock (predvolene false)
                 if "montaze" in {x.lower() for x in f.parts}:
                     continue  # hotové montáže nie sú zdroj: obsahujú nezistené zábery
                 if key in excl or (clip_source(f) == "stock" and key in seen):
@@ -2017,8 +2020,11 @@ def is_glossy(*texts: str) -> bool:
 
 
 def cmd_stock(cfg: dict, song: str, per_query: int) -> None:
-    """Download portrait stock clips via the official Pexels / Pixabay APIs (free license for social use).
+    """Stock je predvolene vypnutý (zabery.stock: false). Download portrait stock clips via the official Pexels / Pixabay APIs (free license for social use).
     Queries come from songs/<song>/song.yaml: stock_queries, else config stock.queries."""
+    if not (cfg.get("zabery") or {}).get("stock", False):
+        print("  stock je vypnutý (zabery.stock: false v config.yaml): používa sa Internet Archive a vlastné zábery")
+        return
     import requests
 
     meta = song_meta(cfg, song)

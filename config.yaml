@@ -247,6 +247,9 @@ cleanup:
 # Katalóg záberov. potvrdit_zdroje: vlastné klipy, ktorých cesta obsahuje tento text, idú do videí až po ÁNO
 # v rýchlom hlasovaní (karta Zábery). Canvas slučky a oficiálny klip: najprv vzorka na 👍/👎, potom aktivácia.
 zabery:
+  stock: true           # Pixabay/Pexels zdroj; false = nikde. Vždy len klipy po CLIP kontrole bez ľudí (neohodnotené sa nepoužijú)
+  jeden_film: true      # video z klipov jedného zdrojového filmu (archív); ak film nemá dosť klipov, doplní sa z filmu s podobnou farbou
+  stock_podiel: 0.2     # podiel videí so stock záberom; zvyšok Internet Archive a vlastné
   potvrdit_zdroje: [canvasdownloader, official-music-video]
   vlastne_podiel: 0.7   # aspoň tento podiel videí má vlastný záber (TikTok vyraďuje stock ako neoriginálny obsah); 0.33 = každé 3.
 
