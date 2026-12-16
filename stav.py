@@ -173,6 +173,14 @@ def verzia(root: Path = ROOT) -> dict:
     except (OSError, subprocess.SubprocessError):
         pass
     try:
+        import aktualizacia
+        out["aktualizacia"] = aktualizacia.citaj_stav(root)
+        out["nacitany"] = (aktualizacia._NACITANY.get("commit") or "")[:7]
+        out["vetva"] = subprocess.run(["git", "symbolic-ref", "--short", "-q", "HEAD"], cwd=root, capture_output=True, text=True,
+                                      encoding="utf-8", errors="replace", timeout=5).stdout.strip()
+    except (OSError, subprocess.SubprocessError, ImportError):
+        pass
+    try:
         newest = max((root / n).stat().st_mtime for n in ("gui.py", "stav.py") if (root / n).exists())
         out["cas_suboru"] = dt.datetime.fromtimestamp(newest).isoformat(timespec="minutes").replace("T", " ")
         out["bezi_stary"] = bool(NACITANE) and newest > NACITANE + 1
