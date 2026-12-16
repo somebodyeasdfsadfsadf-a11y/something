@@ -906,8 +906,64 @@ def cerstve_na_ucet(cfg: dict, con: sqlite3.Connection | None = None, db: Path |
 KAPELOVE_NIKY = ["sk_cz_hudba", "muzikanti"]   # kapelové zábery len pri textoch z pohľadu poslucháča (fan page hudba)
 
 
+def zamietnute(con: sqlite3.Connection) -> set[str]:
+    """Všetky zamietnuté zábery (hlas NIE) ako malé písmená: id aj názov súboru bez prípony.
+    Berie sa tabuľka klipy aj posledný platný hlas z hlasy_log, takže veto prežije aj nový katalóg alebo vynulovaný stĺpec."""
+    out: set[str] = set()
+    try:
+        for r in con.execute("SELECT id, subor FROM klipy WHERE hlas=0"):
+            out |= {r[0].lower(), Path(r[1].replace("\\", "/")).stem.lower()}
+        last: dict[str, int] = {}
+        for r in con.execute("SELECT klip, hlas FROM hlasy_log ORDER BY rowid"):
+            if r[1] in (0, 1):
+                last[r[0]] = r[1]
+            elif r[1] == -1:
+                last.pop(r[0], None)
+        out |= {k.lower() for k, h in last.items() if h == 0}
+    except sqlite3.Error:
+        pass
+    return out
+
+
+LUDIA_MAX = 0.25   # CLIP príznak ľudia + tvár nad touto hodnotou = záber s ľuďmi, nevyberie sa (zabery.ludia_max, 0 = vypnuté)
+
+
+def s_ludmi(con: sqlite3.Connection, prah: float = LUDIA_MAX) -> set[str]:
+    """Tvrdý filter: klipy z internetu, ktoré CLIP označil ako ľudia / tvár. Vlastné zábery kapely sa nefiltrujú.
+    Klip bez CLIP tagov (ešte neohodnotený) sa tu nedá posúdiť, ostáva a CLIP ho ohodnotí pri ďalšom tagovaní."""
+    out: set[str] = set()
+    if not prah or prah <= 0:
+        return out
+    try:
+        for r in con.execute("SELECT id, subor, ext_json FROM klipy WHERE zdroj!='vlastne' AND ext_json!='' AND ext_json IS NOT NULL"):
+            try:
+                f = json.loads(r[2])
+            except ValueError:
+                continue
+            if float(f.get("ludia", 0)) + float(f.get("tvar", 0)) >= prah:
+                out |= {r[0].lower(), Path(r[1].replace("\\", "/")).stem.lower()}
+    except sqlite3.Error:
+        pass
+    return out
+
+
+def zamietnute_z_db(db: Path, ludia_max: float = 0.0) -> set[str]:
+    """To isté pre lavide.py: len na čítanie, bez vytvárania katalógu; bez databázy prázdna množina.
+    ludia_max > 0 pridá aj zábery s ľuďmi (s_ludmi)."""
+    if not db.exists():
+        return set()
+    try:
+        con = sqlite3.connect(f"file:{db.as_posix()}?mode=ro", uri=True, timeout=30)
+        try:
+            return zamietnute(con) | s_ludmi(con, ludia_max)
+        finally:
+            con.close()
+    except sqlite3.Error:
+        return set()
+
+
 def all_clips(con: sqlite3.Connection, exclude: set[str] | None = None) -> list:
-    ex = {x.lower() for x in exclude or set()}
+    ex = {x.lower() for x in exclude or set()} | zamietnute(con)
     return [r for r in con.execute("SELECT * FROM klipy")
             if r["id"].lower() not in ex and Path(r["subor"]).stem.lower() not in ex and absf(r["subor"]).exists()]
 
@@ -1045,11 +1101,14 @@ def apply_to_variants(cfg: dict, variants: list[dict], record: bool = True, db: 
     Bez katalógu alebo bez použiteľných klipov vráti varianty bez zmeny."""
     base = Path(cfg.get("_dir", ROOT))
     dbp = db or (base / "footage" / "katalog" / "katalog.sqlite")
-    if not variants or not dbp.exists():
+    if not variants:
         return variants
+    if not dbp.exists():
+        return variants   # bez katalógu nie sú žiadne hlasy
     con = connect(dbp)
     zc = cfg.get("zabery") or {}
     excl = set((cfg.get("render") or {}).get("exclude_clips") or [])
+    excl |= s_ludmi(con, float(zc.get("ludia_max", LUDIA_MAX)))   # ľudia v zábere: nikdy (len ambientné zábery)
 
     def make_picker() -> Picker:
         return Picker(con, seed=variants[0].get("video_id", ""), exclude=excl, min_p=zc.get("min_p", 0.45),
@@ -1078,8 +1137,9 @@ def apply_to_variants(cfg: dict, variants: list[dict], record: bool = True, db: 
                     pk = make_picker()
             except Exception as e:  # noqa: BLE001  sťahovanie nikdy nezhodí render
                 print(f"  ! sťahovanie nových záberov zlyhalo: {e}")
-    if not pk.clips:
-        return variants
+    if not pk.clips:   # katalóg nemá nič použiteľné: ostanú pôvodné zábery, ale zamietnuté nikdy
+        veto = zamietnute(con) | {x.lower() for x in excl}
+        return [v for v in variants if Path(str(v.get("clip", ""))).stem.lower() not in veto]
     acct_used: dict[str, set[str]] = {}
     strihy = [x for x in zc.get("strihy", list(STRIHY)) if x in STRIHY] or ["jeden"]
     out, seen, zlog = [], set(), []
