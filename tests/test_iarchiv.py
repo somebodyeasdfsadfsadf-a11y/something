@@ -198,3 +198,79 @@ class TestMarkPoDoplneniStlpcov(Temp):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestKolekcie(Temp):
+    def test_licencia_nasa_a_stock(self):
+        self.assertEqual(iarchiv.licence_check({"collection": ["nasa"]})[0], "kolekcia")
+        self.assertIsNone(iarchiv.licence_check({"collection": ["nasa"], "licenseurl": "https://creativecommons.org/licenses/by/4.0/"}))
+        self.assertEqual(iarchiv.licence_check({"collection": "stock_footage", "licenseurl": "https://creativecommons.org/publicdomain/zero/1.0/", "year": 2012})[0], "pd-url")
+        self.assertIsNone(iarchiv.licence_check({"collection": "stock_footage", "licenseurl": "http://creativecommons.org/licenses/by-nc-nd/2.5/"}))
+        self.assertIsNone(iarchiv.licence_check({"collection": "opensource_movies", "licenseurl": "https://creativecommons.org/publicdomain/mark/1.0/", "year": 2024}))
+
+    def test_odmietni_z_docu(self):
+        pn, kol = iarchiv.pred_nastavenie(), iarchiv.KOLEKCIE
+        self.assertIsNone(iarchiv.odmietni_z_docu({"identifier": "x"}, kol, pn, "mesto", "city"))
+        self.assertIn("licencia", iarchiv.odmietni_z_docu({"identifier": "x", "collection": "community", "title": "City street"}, kol, pn, "mesto", "city"))
+        self.assertIn("obsah", iarchiv.odmietni_z_docu({"identifier": "x", "collection": "nasa", "title": "Astronaut crew interview"}, kol, pn, "vesmir", "earth orbit"))
+        self.assertIsNone(iarchiv.odmietni_z_docu({"identifier": "x", "collection": "nasa", "title": "Aurora over Earth orbit", "subject": ["space", "aurora"]}, kol, pn, "vesmir", "aurora"))
+
+    def test_mark_po_pridani_stlpcov_nepada(self):
+        self.con.execute(iarchiv.SCHEMA)
+        iarchiv.mark(self.con, "a", "ok", "", 2, "mesto", "nasa")
+        iarchiv.zapis_zhodu(self.con, "a", 0.5, "city")
+        iarchiv.mark(self.con, "b", "preskoceny", "x", 0, "mesto", "prelinger")  # predtým: počet stĺpcov nesedel
+        self.assertEqual(self.con.execute("SELECT kolekcia FROM ia_filmy WHERE id='b'").fetchone()[0], "prelinger")
+
+    def test_skore_kolekcii_utlmi_slabu(self):
+        import random
+        self.con.execute(iarchiv.SCHEMA)
+        for i in range(30):
+            iarchiv.mark(self.con, f"s{i}", "bez-klipov", "", 0, "t", "slaba")
+            iarchiv.mark(self.con, f"d{i}", "ok", "", 3, "t", "dobra")
+        prvy = [iarchiv.skore_kolekcii(self.con, random.Random(i), ["slaba", "dobra"])[0] for i in range(40)]
+        self.assertGreater(prvy.count("dobra"), 35)
+
+    def test_limiter_rozostup(self):
+        import time
+        lim = iarchiv.Limiter(0.05)
+        t = time.monotonic()
+        for _ in range(4):
+            lim.wait()
+        self.assertGreaterEqual(time.monotonic() - t, 0.14)
+
+    def test_search_docs_dotaz(self):
+        class H:
+            def get(self, url, **kw):
+                self.p = kw["params"]
+                return Resp({"response": {"docs": [{"identifier": "z"}, {"title": "bez id"}]}})
+        h = H()
+        docs = iarchiv.search_docs(h, "aurora", "nasa", 100, 1)
+        self.assertEqual([d["identifier"] for d in docs], ["z"])
+        self.assertIn("collection:nasa", h.p["q"])
+        self.assertIn("licenseurl", h.p["fl[]"])
+        iarchiv.search_docs(h, "x", "stock_footage", 100, 1)
+        self.assertIn("licenseurl:(*publicdomain*)", h.p["q"])
+
+
+class TestZakazVlogs(Temp):
+    def test_vlogs_nikdy(self):
+        self.assertIsNone(iarchiv.licence_check({"collection": ["vlogs", "prelinger"]}))
+        self.assertIsNone(iarchiv.licence_check({"collection": ["nasa", "Vlogs"]}))
+        self.assertTrue(iarchiv.bad_content({"title": "my daily vlog"}))
+        self.assertNotIn("vlogs", iarchiv.kolekcie_nastavenie())
+
+    def test_vlogs_zakaz_sa_neda_vypnut_configom(self):
+        (zabery.ROOT / "config.yaml").write_text("archiv:\n  zakazane_kolekcie: [iny]\n  kolekcie:\n    vlogs: {licencia: kolekcia}\n", encoding="utf-8")
+        self.assertIn("vlogs", iarchiv.zakazane_kolekcie())
+        self.assertIn("iny", iarchiv.zakazane_kolekcie())
+        self.assertNotIn("vlogs", iarchiv.kolekcie_nastavenie())
+
+    def test_dopyt_vylucuje_vlogs(self):
+        class H:
+            def get(self, url, **kw):
+                self.q = kw["params"]["q"]
+                return Resp({"response": {"docs": []}})
+        h = H()
+        iarchiv.search_docs(h, "city", "prelinger", 10, 1)
+        self.assertIn("-collection:vlogs", h.q)
