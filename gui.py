@@ -1891,11 +1891,9 @@ def nova_verzia_ide() -> str:
 
 def restartuj_panel() -> None:
     """Spustí panel znova s novým kódom. Okno ostane otvorené (pýta sa toho istého portu) a samo sa obnoví."""
-    print(f"{dt.datetime.now():%H:%M:%S} reštart panela po aktualizácii")
-    srv = SERVER
-    if srv is not None:
-        srv.shutdown()
-        srv.server_close()
+    print(f"{dt.datetime.now():%H:%M:%S} reštart panela po aktualizácii", flush=True)
+    # server sa nevypína cez shutdown(): hlavné vlákno by skončilo a zhodilo toto vlákno skôr, než spustí nový panel.
+    # os._exit uvoľní port okamžite a nový panel sa naň pripája opakovane až 30 s.
     if os.environ.get("INVOCATION_ID"):   # systemd služba (VM): Restart=always ho spustí znova sám
         os._exit(0)
     cmd = (SPUSTAC or [sys.executable, str(ROOT / "gui.py"), "--bez-prehliadaca"]) + ["--restart"]
