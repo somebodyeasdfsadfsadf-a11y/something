@@ -474,6 +474,8 @@ def _main() -> None:
     con = Z.connect()
     if a.cmd == "run":
         cmd_ia(con, a.n, a.pauza, dry=a.len_meta)
+        if not a.len_meta:
+            Z.zmeraj_nove(con)   # nové klipy sa nesmú dostať do hlasovania bez zmeranej kvality
     elif a.cmd == "spatne":
         f, k = spatne_oznac(con, pauza=a.pauza, dry=a.len_meta)
         print(f"  -> preskúmaných {f} filmov, označených {k} klipov ako nevhodné (nič sa nemaže)")

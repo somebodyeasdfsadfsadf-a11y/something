@@ -1057,8 +1057,8 @@ def _stock_ok(r) -> bool:
     return float(f.get("ludia", 0)) + float(f.get("tvar", 0)) < LUDIA_MAX
 
 
-def all_clips(con: sqlite3.Connection, exclude: set[str] | None = None) -> list:
-    ex = {x.lower() for x in exclude or set()} | zamietnute(con) | s_ludmi(con) | vyradene_kvalitou(con)  # ľudia/tvár (CLIP), kvalita: nikdy, aj v hlasovaní
+def all_clips(con: sqlite3.Connection, exclude: set[str] | None = None, aj_nezmerane: bool = False) -> list:
+    ex = {x.lower() for x in exclude or set()} | zamietnute(con) | s_ludmi(con) | vyradene_kvalitou(con) | (set() if aj_nezmerane else nezmerane(con))  # ľudia/tvár (CLIP), kvalita: nikdy, aj v hlasovaní
     return [r for r in con.execute(f"SELECT * FROM klipy WHERE {zdroj_sql()}")
             if _stock_ok(r) and r["id"].lower() not in ex and Path(r["subor"]).stem.lower() not in ex and absf(r["subor"]).exists()]
 
@@ -1299,12 +1299,34 @@ def nekvalitne_klipy(cfg: dict, con: sqlite3.Connection) -> set[str]:
                 out.add(r["id"].lower())
         if len(cache) != n0:
             kamera.uloz_cache(cf, cache)
+        con.execute("CREATE TABLE IF NOT EXISTS kvalita_zmerane(id TEXT PRIMARY KEY)")
+        con.execute("DELETE FROM kvalita_zmerane")
+        con.execute("INSERT OR IGNORE INTO kvalita_zmerane SELECT lower(id) FROM klipy WHERE zdroj != 'vlastne'")
         con.execute("CREATE TABLE IF NOT EXISTS kvalita_vyradene(id TEXT PRIMARY KEY)")
         con.execute("DELETE FROM kvalita_vyradene")
         con.executemany("INSERT OR IGNORE INTO kvalita_vyradene VALUES(?)", [(i,) for i in out])
         con.commit()
     except Exception as e:  # noqa: BLE001  kontrola nesmie zhodiť render
         print(f"  ! kontrola kvality katalógu zlyhala ({e})")
+    return out
+
+
+def zmeraj_nove(con: sqlite3.Connection) -> int:
+    """Premeria kvalitu (sýtosť, karty, dierky ...) všetkých klipov; zmeraný klip sa nemeria znova. Volá sa po každom sťahovaní."""
+    return len(nekvalitne_klipy(_cfg(), con))
+
+
+def nezmerane(con: sqlite3.Connection) -> set[str]:
+    """Bezpečné zlyhanie: klip, ktorému ešte nikto nezmeral kvalitu alebo ho nehodnotil CLIP, sa nesmie dostať do hlasovania ani výberu.
+    Platí, len keď sa meranie už raz spustilo (existuje tabuľka kvalita_zmerane), takže staré databázy a testy sa nemenia."""
+    try:
+        con.execute("SELECT 1 FROM kvalita_zmerane LIMIT 1")
+    except sqlite3.Error:
+        return set()
+    out = {r[0].lower() for r in con.execute(
+        "SELECT id FROM klipy WHERE zdroj != 'vlastne' AND lower(id) NOT IN (SELECT id FROM kvalita_zmerane)")}
+    out |= {r[0].lower() for r in con.execute(
+        "SELECT id FROM klipy WHERE zdroj != 'vlastne' AND (ext_json IS NULL OR ext_json = '')")}
     return out
 
 
@@ -1994,13 +2016,13 @@ def _main() -> None:
     elif a.cmd == "priprav":
         print("1/4 vlastné videá"); beh.krok("1/4 vlastné videá, rezanie", "rezanie"); cmd_vstup(con, _cfg()); cmd_import(con)
         print("2/4 Internet Archive (hlavný zdroj) a Wikimedia Commons, bez kľúča"); beh.krok("2/4 sťahovanie z Internet Archive a Commons", "stahovanie"); cmd_archiv_hlavny(con)
-        print("3/4 už stiahnuté zábery"); beh.krok("3/4 CLIP tagovanie", "tagovanie"); cmd_sync(con); auto_tag(con)
+        print("3/4 už stiahnuté zábery"); beh.krok("3/4 CLIP tagovanie", "tagovanie"); cmd_sync(con); auto_tag(con); zmeraj_nove(con)
         print("4/4 (stock vypnutý)"); cmd_zaloha(con)
         print(cmd_stav(con))
     else:  # jeden príkaz na všetko
         print("1/5 vlastné videá"); beh.krok("1/5 vlastné videá, rezanie", "rezanie"); cmd_vstup(con, _cfg()); cmd_import(con)
         print("2/5 Internet Archive (hlavný zdroj) a Wikimedia Commons, bez kľúča"); beh.krok("2/5 sťahovanie z Internet Archive a Commons", "stahovanie"); cmd_archiv_hlavny(con)
-        print("3/5 už stiahnuté zábery"); beh.krok("3/5 CLIP tagovanie", "tagovanie"); cmd_sync(con); auto_tag(con)
+        print("3/5 už stiahnuté zábery"); beh.krok("3/5 CLIP tagovanie", "tagovanie"); cmd_sync(con); auto_tag(con); zmeraj_nove(con)
         print("4/5 (stock vypnutý)"); cmd_zaloha(con)
         print("5/5 prehľad"); print(cmd_stav(con))
         if counts(con)["zostava"]:
