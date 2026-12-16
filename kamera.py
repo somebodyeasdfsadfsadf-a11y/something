@@ -18,6 +18,7 @@ DEFAULTS = {
     "min_height": 480,     # výška zdroja v px (vodorovný zdroj: kratšia strana)
     "min_bright": 35.0,    # priemerný jas 0-255 (príliš tmavé klipy preskočiť)
     "max_flat": 0.5,       # podiel snímok, kde 2 jasové úrovne tvoria > 80 % obrazu (titulná karta, logo, text, čierna)
+    "max_holes": 0.14,     # okraj obrazu (7 % šírky vľavo alebo vpravo) výrazne svetlejší ako stred = dierky filmovej pásky
     "max_strips": 0.5,     # podiel snímok s >= 3 ostrými vodorovnými skokmi jasu (pásik filmovej pásky, mriežka)
     "min_sharp": 1.2,      # priemer |Laplace| (testovací ostrý obraz 4.0, rozmazaný 0.9)
     "y_center": 0.46,      # stred obrazu ako podiel výšky (mierne nad stredom)
@@ -75,7 +76,7 @@ def zoom(sw: int, sh: int, W: int, H: int) -> float:
     return min(W / sw, H / sh) if sw and sh else 99.0
 
 
-def merania(f: Path) -> tuple[float, float, float, float]:
+def merania(f: Path) -> tuple[float, float, float, float, float]:
     """(priemerný jas, ostrosť) z ~3 snímok za prvé 3 s, počítané v numpy (nezávisle od verzie ffmpeg).
     Ostrosť = priemer |Laplace| na šedej snímke 540x304."""
     import numpy as np
@@ -84,7 +85,7 @@ def merania(f: Path) -> tuple[float, float, float, float]:
                         "-f", "rawvideo", "-"], capture_output=True)
     n = len(r.stdout) // (w * h)
     if n == 0:
-        return 0.0, 0.0, 0.0, 0.0
+        return 0.0, 0.0, 0.0, 0.0, 0.0
     raw = np.frombuffer(r.stdout[:n * w * h], dtype=np.uint8).reshape(n, h, w)
     fr = raw[:3].astype(np.float32)  # jas a ostrosť z prvých ~3 s, ako doteraz
     lap = (fr[:, :-2, 1:-1] + fr[:, 2:, 1:-1] + fr[:, 1:-1, :-2] + fr[:, 1:-1, 2:] - 4 * fr[:, 1:-1, 1:-1])
@@ -93,7 +94,11 @@ def merania(f: Path) -> tuple[float, float, float, float]:
     # pásiky: snímky s >= 3 ostrými vodorovnými skokmi jasu (zložené zábery zo starej filmovej pásky)
     riadky = raw.astype(np.float32).mean(axis=2)
     pasiky = float(((np.abs(np.diff(riadky, axis=1)) > 30).sum(axis=1) >= 3).mean())
-    return float(fr.mean()), float(np.abs(lap).mean()), float(plochost), pasiky
+    # dierky filmovej pásky: svetlé obdĺžniky na okraji (7 % šírky) viac ako v strede obrazu
+    pas = max(1, int(w * 0.07))
+    sv = lambda x: (x > 180).mean(axis=(1, 2))  # noqa: E731
+    dierky = float(np.max(np.maximum(sv(raw[:, :, :pas]), sv(raw[:, :, -pas:])) - sv(raw[:, :, int(w * 0.3):int(w * 0.7)])))
+    return float(fr.mean()), float(np.abs(lap).mean()), float(plochost), pasiky, max(0.0, dierky)
 
 
 def kvalita_ok(f: Path, nast: dict, W: int = 1080, H: int = 1920, cache: dict | None = None) -> tuple[bool, str]:
@@ -102,19 +107,19 @@ def kvalita_ok(f: Path, nast: dict, W: int = 1080, H: int = 1920, cache: dict | 
     if cache is not None:
         st = f.stat()
         key = f"{f}|{st.st_size}|{int(st.st_mtime)}"
-        if key in cache:
+        if key in cache and "dierky" in cache[key]:  # staršie záznamy bez dierok sa premerajú
             m = cache[key]
-            return _posudok(m["w"], m["h"], m["jas"], m["ostrost"], nast, W, H, m.get("plochost", 0.0), m.get("pasiky", 0.0))
+            return _posudok(m["w"], m["h"], m["jas"], m["ostrost"], nast, W, H, m.get("plochost", 0.0), m.get("pasiky", 0.0), m.get("dierky", 0.0))
     sw, sh = rozmer(f)
     if min(sw, sh) < nast["min_height"] or zoom(sw, sh, W, H) > nast["max_zoom"]:
         return _posudok(sw, sh, 255.0, 99.0, nast, W, H)
-    jas, ostr, plochost, pasiky = merania(f)
+    jas, ostr, plochost, pasiky, dierky = merania(f)
     if cache is not None:
-        cache[key] = {"w": sw, "h": sh, "jas": jas, "ostrost": ostr, "plochost": plochost, "pasiky": pasiky}
-    return _posudok(sw, sh, jas, ostr, nast, W, H, plochost, pasiky)
+        cache[key] = {"w": sw, "h": sh, "jas": jas, "ostrost": ostr, "plochost": plochost, "pasiky": pasiky, "dierky": dierky}
+    return _posudok(sw, sh, jas, ostr, nast, W, H, plochost, pasiky, dierky)
 
 
-def _posudok(sw, sh, jas, ostr, nast, W, H, plochost=0.0, pasiky=0.0) -> tuple[bool, str]:
+def _posudok(sw, sh, jas, ostr, nast, W, H, plochost=0.0, pasiky=0.0, dierky=0.0) -> tuple[bool, str]:
     if min(sw, sh) < nast["min_height"]:
         return False, f"malé rozlíšenie {sw}x{sh}"
     z = zoom(sw, sh, W, H)
@@ -126,6 +131,8 @@ def _posudok(sw, sh, jas, ostr, nast, W, H, plochost=0.0, pasiky=0.0) -> tuple[b
         return False, f"nízka ostrosť ({ostr:.2f})"
     if plochost >= nast["max_flat"]:
         return False, f"titulná karta, logo alebo text v zábere ({plochost:.0%} plochých snímok)"
+    if dierky >= nast["max_holes"]:
+        return False, f"dierky filmovej pásky na okraji ({dierky:.2f})"
     if pasiky >= nast["max_strips"]:
         return False, f"artefakty filmovej pásky ({pasiky:.0%} snímok s pásikmi)"
     return True, "ok"

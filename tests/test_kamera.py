@@ -24,6 +24,7 @@ class Pravidla(unittest.TestCase):
         self.assertFalse(kamera._posudok(1280, 720, 120, 2.0, N, 1080, 1920, 0.9, 0.0)[0])  # titulná karta, logo, text
         self.assertFalse(kamera._posudok(1280, 720, 120, 2.0, N, 1080, 1920, 0.0, 0.8)[0])  # pásky filmovej pásky
         self.assertTrue(kamera._posudok(1280, 720, 120, 2.0, N, 1080, 1920, 0.1, 0.1)[0])
+        self.assertFalse(kamera._posudok(1280, 720, 120, 2.0, N, 1080, 1920, 0.0, 0.0, 0.22)[0])  # dierky filmovej pásky
 
     def test_ucet_filter(self):
         self.assertEqual(kamera.filter_pre(N, "tt-noc"), "vhs")
