@@ -17,6 +17,12 @@ no likes/follows/comments/DMs, every variant differs in clip, hook or text.
 """
 from __future__ import annotations
 
+try:   # Windows: podprocesy bez cmd okien (bezokien.py); inde nerobí nič
+    import bezokien
+    bezokien.aplikuj()
+except Exception:  # noqa: BLE001
+    pass
+
 import argparse
 import csv
 import datetime as dt
@@ -1092,7 +1098,9 @@ def render_one(cfg: dict, al: dict, v: dict, audio: Path, out: Path, preview: bo
                     lb_dole = kamera.retazec(*kamera.rozmer(multi[0][0]), W, H, lbn, kam, v["video_id"])[1]
     pz = pohyb.settings(cfg)
     if lb:
-        pz = {**pz, "pulz": False}  # letterbox = zdroj bez orezu, pulz by obraz priblížil a orezal
+        # letterbox = zdroj bez orezu: pulz by obraz priblížil a orezal; záblesk/zoom/rozmazanie na strihu pôsobia na celý rám
+        # vrátane čiernych pruhov (pruhy by na chvíľu zošedli = náhodný preblik), preto len tvrdý strih ako z mobilu
+        pz = {**pz, "pulz": False, "prechody": False}
     if pz["pulz"] or (pz["prechody"] and multi):
         grid = None
         if pz["pulz"]:

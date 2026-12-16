@@ -17,6 +17,12 @@ a každé 3. video v dávke má vlastný záber (ak nejaký je).
 """
 from __future__ import annotations
 
+try:   # Windows: podprocesy bez cmd okien (bezokien.py); inde nerobí nič
+    import bezokien
+    bezokien.aplikuj()
+except Exception:  # noqa: BLE001
+    pass
+
 import argparse
 import csv
 import datetime as dt
@@ -125,6 +131,20 @@ def probe(path: Path) -> dict:
     return {"w": w, "h": h, "fps": round(fps, 2), "dur": float(j.get("format", {}).get("duration") or 0)}
 
 
+def scene_strihy(path: Path, start: float = 0, dur: float | None = None, prah: float | None = None) -> list[float]:
+    """Časy (s od začiatku úseku) tvrdých strihov a bliknutí. Meria sa na PÔVODNÝCH snímkach (nie 4 snímky/s ako v frames),
+    preto chytí aj rýchly prestrih medzi podobne jasnými zábermi a jednosnímkový záblesk (ten dá dva zásahy za sebou).
+    Prah vstup.scene (predvolene 0.22; nižšie = citlivejšie)."""
+    prah = seg_prah("scene", 0.22) if prah is None else prah
+    cmd = ["ffmpeg", "-v", "error", "-ss", f"{start:.2f}"] + (["-t", f"{dur:.2f}"] if dur else []) + ["-i", str(path)] + \
+          ["-an", "-vf", f"scale=320:-2,select='gt(scene,{prah})',metadata=print:file=-", "-f", "null", "-"]
+    try:
+        out = subprocess.run(cmd, capture_output=True, text=True, timeout=300).stdout
+    except (OSError, subprocess.SubprocessError):
+        return []
+    return [t for t in (float(m) for m in re.findall(r"pts_time:([0-9.]+)", out)) if not dur or t <= dur]
+
+
 def frames(path: Path, start: float = 0, dur: float | None = None) -> list[dict]:
     """Malé RGB snímky (AFPS/s) -> jas, sýtosť, ostrosť, rozdiel voči predošlej snímke (pohyb). Všetko 0..1."""
     cmd = ["ffmpeg", "-v", "error", "-ss", f"{start:.2f}", "-i", str(path)] + (["-t", f"{dur:.2f}"] if dur else []) + \
@@ -166,6 +186,11 @@ def _frames_py(raw: bytes, n: int) -> list[dict]:
         diff = sum(abs(a - c) for a, c in zip(lum, prev)) / len(lum) if prev else 0.0
         out.append({"jas": sum(lum) / len(lum), "sytost": sat / (AW * AH), "ostrost": grad, "diff": diff})
         prev = lum
+    if out:   # snímky okolo tvrdého strihu alebo bliknutia (presná detekcia na pôvodných snímkach) sú zlé: úsek sa tam rozdelí
+        for t in scene_strihy(path, start, dur):
+            i = int(t * AFPS)
+            for j in range(max(0, i - 1), min(len(out), i + 2)):
+                out[j]["strih"] = True
     return out
 
 
@@ -203,7 +228,7 @@ def segments(fr: list[dict], clip_s: float = 6.0, min_s: float = 2.5, cut: float
     fade = seg_prah("fade", 0.25) if fade is None else fade
     med = sorted(f["diff"] for f in fr)[len(fr) // 2]
     med_sharp = sorted(f["ostrost"] for f in fr)[len(fr) // 2]
-    bad = [f["jas"] < dark or f["diff"] > max(cut, 4 * med)
+    bad = [f["jas"] < dark or f.get("strih") or f["diff"] > max(cut, 4 * med)
            or (blur > 0 and med_sharp > 0.01 and f["ostrost"] < blur * med_sharp) for f in fr]
     runs, s = [], None
     for i, b in enumerate(bad + [True]):
@@ -483,6 +508,9 @@ def cmd_vstup(con: sqlite3.Connection, cfg: dict | None = None, src_dir: Path | 
     min_s, max_s = float(vc.get("min_s", 5)), float(vc.get("max_s", 10))
     clip_s, per_file = float(vc.get("dlzka_s", 7)), int(vc.get("max_klipov", 30))
     nvar = max(0, min(len(VARIANTY) - 1, int(vc.get("varianty", 2))))
+    bez_orezu = _lb_aktivne(cfg or {})   # letterbox: pomer strán zdroja ostáva (4:3 = 4:3, 16:9 = 16:9, 9:16 = 9:16), bez orezu a bez variantov s výrezom
+    if bez_orezu:
+        nvar = 0
     added = 0
     for f in raws:
         if shutil.disk_usage(KAT.parent if KAT.parent.exists() else ROOT).free < min_free_gb * 2**30:
@@ -509,10 +537,14 @@ def cmd_vstup(con: sqlite3.Connection, cfg: dict | None = None, src_dir: Path | 
                 if dur / speed < 4.5 and vi:   # zrýchlený variant by bol príliš krátky
                     continue
                 out = KAT / "vlastne" / f"{cid}.mp4"
-                if not out.exists() and not cut_916(f, out, start, dur, cx, zoom, speed):
+                if bez_orezu:
+                    if not out.exists() and not cut(f, out, start, dur):
+                        continue
+                elif not out.exists() and not cut_916(f, out, start, dur, cx, zoom, speed):
                     continue
+                kw, kh = (pr["w"], pr["h"]) if bez_orezu else (1080, 1920)
                 upsert(con, {"id": cid, "subor": rel(out), "zdroj": "vlastne", "poskytovatel": "mobil", "licencia": "vlastné",
-                             "rodic": key, "od_s": round(start, 2), "dlzka_s": round(dur / speed, 2), "sirka": 1080, "vyska": 1920,
+                             "rodic": key, "od_s": round(start, 2), "dlzka_s": round(dur / speed, 2), "sirka": kw, "vyska": kh,
                              "fps": 30, **{k: round(v, 4) for k, v in st.items()},
                              "stock_skore": stock_score(st, "vlastne", pr["w"], pr["h"], pr["fps"], hint),
                              "nalady": ",".join(moods), "niky": ",".join(niches),
@@ -1167,9 +1199,16 @@ class Picker:
         return 1.0 * (p - 0.5)
 
     def _avail(self, niche: str) -> list:
-        return [c for c in self.clips if skupina(c[0]["id"]) not in self.banned
+        return [c for c in self.clips if skupina(c[0]["id"]) not in self.banned and self._rovnaky_pomer(c[0])
                 and (self.stock_flag or c[0]["zdroj"] not in ZDROJE_STOCK)
                 and (kategoria(c[0]) != "kapelove" or niche in self.kap_niky)]
+
+    zvisly: bool | None = None   # pomer strán aktuálneho videa (zvislý 9:16 vs vodorovný pás); nastaví pick_video
+
+    def _rovnaky_pomer(self, r) -> bool:
+        if self.zvisly is None or not r["sirka"] or not r["vyska"]:
+            return True
+        return (r["vyska"] > r["sirka"]) == self.zvisly
 
     def _take(self, r) -> None:
         self.batch[r["id"]] = self.batch.get(r["id"], 0) + 1
@@ -1246,6 +1285,7 @@ class Picker:
         Kvóta vlastných sa ráta na videá: v každých 3 videách aspoň jedno s vlastným záberom."""
         if not self.clips:
             return []
+        self.zvisly = None
         need_own = self.own < int((self.count + 1) * self.share + 1e-9)
         # stock len na zabery.stock_podiel videí (predvolene 20 %), zvyšok Archive a vlastné; stock je vždy po CLIP kontrole bez ľudí
         self.stock_flag = (self.stock_n < int((self.count + 1) * self.stock_podiel + 1e-9)
@@ -1258,6 +1298,7 @@ class Picker:
             first = self._one(niche, need_own, filmy=filmy)
         if first is None:
             return []
+        self.zvisly = bool(first["vyska"] and first["sirka"] and first["vyska"] > first["sirka"])   # celé video z jedného pomeru strán
         self.stock_flag = first["zdroj"] in ZDROJE_STOCK
         rows = [first]
         film = first["rodic"] if self.jeden_film and self._je_film(first) else None
@@ -1341,6 +1382,22 @@ def nekvalitne_klipy(cfg: dict, con: sqlite3.Connection) -> set[str]:
     return out
 
 
+def klipy_so_strihom(con: sqlite3.Connection, max_klipov: int = 400) -> set[str]:
+    """Spätná kontrola VŠETKÝCH klipov katalógu (vlastné aj archív, stock): klip s prestrihom alebo bliknutím vnútri sa nepoužije.
+    Každý klip sa meria raz (tabuľka strihy_zmerane), najviac max_klipov na volanie, zvyšok pri ďalšom."""
+    con.execute("CREATE TABLE IF NOT EXISTS strihy_zmerane(id TEXT PRIMARY KEY, n INTEGER)")
+    done = {r[0] for r in con.execute("SELECT id FROM strihy_zmerane")}
+    todo = [r for r in con.execute("SELECT id, subor FROM klipy") if r["id"].lower() not in done][:max_klipov]
+    for r in todo:
+        f = absf(r["subor"])
+        if not f.exists():
+            continue
+        n = len([t for t in scene_strihy(f) if t > 0.15])   # prvý zásah na úplnom začiatku nie je strih vnútri klipu
+        con.execute("INSERT OR REPLACE INTO strihy_zmerane VALUES(?,?)", (r["id"].lower(), n))
+    con.commit()
+    return {r[0] for r in con.execute("SELECT id FROM strihy_zmerane WHERE n > 0")}
+
+
 def zmeraj_nove(con: sqlite3.Connection) -> int:
     """Premeria kvalitu (sýtosť, karty, dierky ...) všetkých klipov; zmeraný klip sa nemeria znova. Volá sa po každom sťahovaní."""
     return len(nekvalitne_klipy(_cfg(), con))
@@ -1397,7 +1454,11 @@ def apply_to_variants(cfg: dict, variants: list[dict], record: bool = True, db: 
     con = connect(dbp)
     zc = cfg.get("zabery") or {}
     excl = set((cfg.get("render") or {}).get("exclude_clips") or [])
-    excl |= s_ludmi(con, float(zc.get("ludia_max", LUDIA_MAX)))   # ľudia v zábere: nikdy (len ambientné zábery)
+    excl |= s_ludmi(con, float(zc.get("ludia_max", LUDIA_MAX)))
+    try:
+        excl |= klipy_so_strihom(con)   # prestrih / bliknutie vnútri klipu: nikdy (vlastné ani archív)
+    except Exception as e:  # noqa: BLE001  kontrola nesmie zhodiť render
+        print(f"  ! kontrola strihov zlyhala ({e})")   # ľudia v zábere: nikdy (len ambientné zábery)
     if _lb_aktivne(cfg):   # letterbox potrebuje celý zdroj: klipy už orezané na 9:16 sa nepoužijú (vlastné zvislé idú s pruhmi)
         excl |= {r[0].lower() for r in con.execute("SELECT id FROM klipy WHERE vyska > sirka AND zdroj != 'vlastne'")}
         excl |= nekvalitne_klipy(cfg, con)   # titulné karty, text, dierky pásky, tma, rozmazanie: kontrola kvality aj pre katalóg

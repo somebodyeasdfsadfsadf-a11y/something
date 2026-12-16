@@ -20,6 +20,12 @@ Postup (všetko automaticky, len oficiálne API archive.org, pomalé tempo):
 """
 from __future__ import annotations
 
+try:   # Windows: podprocesy bez cmd okien (bezokien.py); inde nerobí nič
+    import bezokien
+    bezokien.aplikuj()
+except Exception:  # noqa: BLE001
+    pass
+
 import argparse
 import datetime as dt
 import random
@@ -94,9 +100,9 @@ MIN_ZHODA = 0.35
 
 BAD = re.compile(
     r"advert|commercial|trailer|logo|brand|promo|sales|war\b|military|army|navy|soldier|nazi|bomb|atomic|propaganda|"
-    r"nude|sex|venereal|alcohol|drunk|drinking|cigar|smok|beer|wine|liquor|child|kids?\b|baby|infant|school|church|"
+    r"nude|sex|venereal|alcohol|drunk|drinking|cigar|smoking|smoker|beer|wine|liquor|child|kids?\b|baby|infant|school|church|"
     r"funeral|wedding|president|election|politic|police|crime|murder|accident|death|hospital|surg|disease|dental|"
-    r"patient|medical|religio|zoo|animal|safety|first aid|vlog|porn|xxx|erotic|adult|striptease|fetish", re.I)
+    r"patient|medical|religio|zoo\b|animal|safety|first aid|vlog|porn|xxx|erotic|adult|striptease|fetish", re.I)
 
 SCHEMA = "CREATE TABLE IF NOT EXISTS ia_filmy(id TEXT PRIMARY KEY, stav TEXT, dovod TEXT, klipov INTEGER, tema TEXT, cas TEXT)"
 
@@ -643,7 +649,9 @@ def stav(con) -> str:
 
 
 def main() -> None:
-    with beh.beh("stahovanie", "Sťahovanie klipov (Internet Archive)"):   # DB zámok sa berie len pri zápise (mark, process_film)
+    # Zámok na databázu sa drží len pri krátkych zápisoch (mark, register), nie počas celého sťahovania a rezania;
+    # panel a iné úlohy tak nečakajú hodiny.
+    with beh.beh("stahovanie", "Sťahovanie klipov (Internet Archive)"):
         _main()
 
 
@@ -652,11 +660,12 @@ def _main() -> None:
     ap.add_argument("cmd", nargs="?", default="run", choices=["run", "stav", "spatne"])
     ap.add_argument("-n", type=int, default=24)
     ap.add_argument("--pauza", type=float, default=1.5)
+    ap.add_argument("--max-filmov", type=int, default=60, help="najviac koľko filmov sa v jednom behu preskúma (predvolene 60)")
     ap.add_argument("--len-meta", action="store_true", help="suchý beh: len skontroluje metadáta a spočíta, koľko filmov prejde")
     a = ap.parse_args()
     con = Z.connect()
     if a.cmd == "run":
-        cmd_ia(con, a.n, a.pauza, dry=a.len_meta)
+        cmd_ia(con, a.n, a.pauza, dry=a.len_meta, max_filmov=a.max_filmov)
         if not a.len_meta:
             with fronta.db_zamok("Meranie nových klipov"):
                 Z.zmeraj_nove(con)   # nové klipy sa nesmú dostať do hlasovania bez zmeranej kvality
