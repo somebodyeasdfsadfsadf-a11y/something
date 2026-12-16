@@ -176,15 +176,8 @@ def tichy_beh() -> None:
         fh = open(LOG, "a", encoding="utf-8", buffering=1)
         sys.stdout = sys.stderr = fh
     if sys.platform.startswith("win"):
-        no_window = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
-        orig = subprocess.Popen.__init__
-
-        def init(self, *a, **kw):
-            if not kw.get("creationflags"):
-                kw["creationflags"] = no_window
-            orig(self, *a, **kw)
-
-        subprocess.Popen.__init__ = init  # type: ignore[method-assign]
+        import bezokien
+        bezokien.aplikuj(vzdy=True)
 
 
 def kroky(uloha: str, gui) -> tuple[str, list[tuple]]:

@@ -14,6 +14,12 @@ Pod kapotou volá tie isté príkazy ako terminál (lavide.py, zabery.py, tools/
 """
 from __future__ import annotations
 
+try:   # Windows: podprocesy bez cmd okien (bezokien.py); inde nerobí nič
+    import bezokien
+    bezokien.aplikuj()
+except Exception:  # noqa: BLE001
+    pass
+
 import csv
 import datetime as dt
 import importlib.util

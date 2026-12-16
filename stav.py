@@ -6,6 +6,12 @@ a app.log. Každá časť je v try/except, takže chýbajúci zdroj nikdy neskaz
 """
 from __future__ import annotations
 
+try:   # Windows: podprocesy bez cmd okien (bezokien.py); inde nerobí nič
+    import bezokien
+    bezokien.aplikuj()
+except Exception:  # noqa: BLE001
+    pass
+
 import datetime as dt
 import json
 import os

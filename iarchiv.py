@@ -20,6 +20,12 @@ Postup (všetko automaticky, len oficiálne API archive.org, pomalé tempo):
 """
 from __future__ import annotations
 
+try:   # Windows: podprocesy bez cmd okien (bezokien.py); inde nerobí nič
+    import bezokien
+    bezokien.aplikuj()
+except Exception:  # noqa: BLE001
+    pass
+
 import argparse
 import datetime as dt
 import random
