@@ -16,10 +16,10 @@ DEFAULTS = {
     "enabled": False,
     "max_zoom": 2.0,       # zdroj sa zväčší najviac 2x, inak sa klip preskočí
     "min_height": 480,     # výška zdroja v px (vodorovný zdroj: kratšia strana)
-    "min_bright": 35.0,    # priemerný jas 0-255 (príliš tmavé klipy preskočiť)
+    "min_bright": 8.0,     # priemerný jas 0-255; tma a noc sú povolené, vyradí sa len takmer čierny klip
     "max_flat": 0.5,       # podiel snímok, kde 2 jasové úrovne tvoria > 80 % obrazu (titulná karta, logo, text, čierna)
     "peciatka": ["handycam"],  # filtre kamery, ktoré dostanú dátumovú pečiatku (predvolene len účet s handycam = tt-vnutro); [] = nikde
-    "min_sat": 0.12,       # priemerná sýtosť farieb 0-1; pod tým je klip čiernobiely alebo sépiový a vyradí sa
+    "min_sat": 0.08,       # priemerná sýtosť farieb 0-1; pod tým je klip čiernobiely alebo sépiový a vyradí sa
     "max_holes": 0.14,     # okraj obrazu (7 % šírky vľavo alebo vpravo) výrazne svetlejší ako stred = dierky filmovej pásky
     "max_strips": 0.5,     # podiel snímok s >= 3 ostrými vodorovnými skokmi jasu (pásik filmovej pásky, mriežka)
     "min_sharp": 1.2,      # priemer |Laplace| (testovací ostrý obraz 4.0, rozmazaný 0.9)
