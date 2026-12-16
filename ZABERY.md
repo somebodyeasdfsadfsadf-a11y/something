@@ -111,6 +111,8 @@ Sťahovanie je zdvorilé: oficiálne API, po jednom, pauza 2 s medzi požiadavka
 
 **Prečo Wikimedia doteraz padala na limite**: od 2026 dáva klientom bez kontaktu v User-Agent ~10 dotazov/min, s kontaktom (URL alebo e-mail) ~200/min. `tools/archive_fetch.py` teraz posiela odkaz na repo.
 
+Ľudia v archívnych záberoch sú od 2026-12-16 povolení, aj zblízka (zabery.ludia_max: 0 v config.yaml; hodnota 0,25 ich zakáže späť). Deti sú zakázané vždy: CLIP príznak `deti` a slová child, kids, baby, school v metadátach filmu. Stock zostáva bez ľudí.
+
 Rozpoznateľní ľudia v záberoch z internetu: nepoužívaj ich tak, aby to pôsobilo, že sú z kapely alebo že pieseň podporujú (stock záber nezobrazovať ako kapelu).
 
 

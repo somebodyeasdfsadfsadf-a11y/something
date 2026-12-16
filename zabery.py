@@ -1057,22 +1057,26 @@ def zamietnute(con: sqlite3.Connection) -> set[str]:
 
 
 GRAFIKA_MAX = 0.25  # CLIP príznak grafika (mapa, titulná karta, text, logo) nad touto hodnotou = záber sa nevyberie
-LUDIA_MAX = 0.25   # CLIP príznak ľudia + tvár nad touto hodnotou = záber s ľuďmi, nevyberie sa (zabery.ludia_max, 0 = vypnuté)
+DETI_MAX = 0.20     # CLIP príznak deti nad touto hodnotou = záber sa nevyberie (deti sú zakázané vždy)
+# Ľudia v archívnych záberoch sú od 2026-12-16 POVOLENÉ (rozhodnutie používateľa, aj zblízka). Prah platí už len pre stock (ZDROJE_STOCK)
+# a dá sa zapnúť späť v config.yaml: zabery.ludia_max (napr. 0.25 = záber s ľuďmi/tvárou sa nevyberie; 0 = ľudia povolení).
+LUDIA_MAX = 0.0
+STOCK_LUDIA_MAX = 0.25
 
 
 def s_ludmi(con: sqlite3.Connection, prah: float = LUDIA_MAX) -> set[str]:
-    """Tvrdý filter: klipy z internetu, ktoré CLIP označil ako ľudia / tvár. Vlastné zábery kapely sa nefiltrujú.
-    Klip bez CLIP tagov (ešte neohodnotený) sa tu nedá posúdiť, ostáva a CLIP ho ohodnotí pri ďalšom tagovaní."""
+    """Tvrdý filter klipov z internetu podľa CLIP: grafika (karty, text) a deti sa nevyberú VŽDY; ľudia/tvár len ak prah > 0
+    (predvolene povolené). Vlastné zábery kapely sa nefiltrujú. Klip bez CLIP tagov alebo bez príznaku deti (ešte
+    nehodnotený novým tagovaním) sa tu posudzuje ako nehodnotený a nevyberie sa, kým ho CLIP neohodnotí."""
     out: set[str] = set()
-    if not prah or prah <= 0:
-        return out
     try:
         for r in con.execute("SELECT id, subor, ext_json FROM klipy WHERE zdroj!='vlastne' AND ext_json!='' AND ext_json IS NOT NULL"):
             try:
                 f = json.loads(r[2])
             except ValueError:
                 continue
-            if float(f.get("ludia", 0)) + float(f.get("tvar", 0)) >= prah or float(f.get("grafika", 0)) >= GRAFIKA_MAX:
+            if ("deti" not in f or float(f.get("deti", 0)) >= DETI_MAX or float(f.get("grafika", 0)) >= GRAFIKA_MAX
+                    or (prah and prah > 0 and float(f.get("ludia", 0)) + float(f.get("tvar", 0)) >= prah)):
                 out |= {r[0].lower(), Path(r[1].replace("\\", "/")).stem.lower()}
     except sqlite3.Error:
         pass
@@ -1122,7 +1126,7 @@ def _stock_ok(r) -> bool:
         f = json.loads(r["ext_json"] or "")
     except ValueError:
         return False
-    return float(f.get("ludia", 0)) + float(f.get("tvar", 0)) < LUDIA_MAX
+    return float(f.get("ludia", 0)) + float(f.get("tvar", 0)) < STOCK_LUDIA_MAX
 
 
 def all_clips(con: sqlite3.Connection, exclude: set[str] | None = None, aj_nezmerane: bool = False) -> list:
