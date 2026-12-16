@@ -50,5 +50,18 @@ class Montaz16(unittest.TestCase):
         self.assertEqual({x for x in zabery.s_ludmi(con) if x in ("a", "b")}, {"a"})
 
 
+class TestBezpecnyFilter(unittest.TestCase):
+    def test_nezmerany_klip_nejde_do_vyberu(self):
+        import sqlite3
+        con = sqlite3.connect(":memory:")
+        con.row_factory = sqlite3.Row
+        con.execute("CREATE TABLE klipy(id TEXT, zdroj TEXT, ext_json TEXT)")
+        con.executemany("INSERT INTO klipy VALUES(?,?,?)", [("a", "archive", "{}"), ("b", "archive", ""), ("c", "archive", "{}"), ("v", "vlastne", "")])
+        self.assertEqual(zabery.nezmerane(con), set())       # meranie sa ešte nikdy nespustilo = staré správanie
+        con.execute("CREATE TABLE kvalita_zmerane(id TEXT PRIMARY KEY)")
+        con.executemany("INSERT INTO kvalita_zmerane VALUES(?)", [("a",), ("b",)])
+        self.assertEqual(zabery.nezmerane(con), {"b", "c"})   # b bez CLIP, c bez merania; vlastné sa nefiltrujú
+
+
 if __name__ == "__main__":
     unittest.main()
