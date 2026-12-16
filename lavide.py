@@ -1783,6 +1783,12 @@ def cmd_publish(cfg: dict, song: str, start: str | None, confirm: bool, only_app
     when = assign_times(cfg, order, dt.date.fromisoformat(start) if start else None, taken, taken_niches)
     pairs = sorted(zip(when, order), key=lambda x: x[0])
     when, order = [w for w, _ in pairs], [o for _, o in pairs]
+    acc_n = bezpecnost.ucet_niky(cfg)
+    dup = bezpecnost.over_popisy_planu(cfg, [(acc_n[n], caption(cfg, v, i)) for i, v in enumerate(order)
+                                             if (n := (v.get("caption_row") or {}).get("niche", "")) in acc_n])
+    if dup:  # rovnaký popis na dvoch účtoch = signál spamu: chyba, nie varovanie
+        sys.exit("Rovnaký popis na viacerých účtoch (každý účet musí mať vlastný):\n"
+                 + "\n".join(f"  {d['text']}  [{', '.join(d['ucty'])}]" for d in dup))
     mode = "rucne" if manual else cfg["postiz"].get("post_type", "draft")
     print(f"  dávka {todo[0].get('batch', '?')}: {len(order)} videí × {len(platforms)} platformy, "
           + ("zverejníš z mobilu (zložka na publikovanie)" if manual else f"režim Postiz: {mode}"))

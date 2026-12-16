@@ -102,6 +102,8 @@ def fix_unsafe_captions(folder: Path, tz, rq, key: str, log=print) -> int:
     """Popis naplánovaného videa neprejde: zmaž príspevok v Bufferi, prepíš popis bezpečným; bf_fill ho hneď
     naplánuje znova v tom istom čase. Video (text na obrazovke) sa nemení."""
     import bezpecnost
+    import lavide
+    cfg_f = lavide.load_config(ROOT / "config.yaml")
     rec = pub.bf_record(folder)
     n = 0
     for it in pub.folder_items(folder, tz, dt.datetime.now(tz)):
@@ -111,6 +113,7 @@ def fix_unsafe_captions(folder: Path, tz, rq, key: str, log=print) -> int:
             continue
         vid = it["mp4"].stem.split("_", 1)[-1]
         e = rec.get(it["kluc"]) or {}
+        ucty_it = list((e.get("kanaly") or {}))
         try:
             for ucet, x in list((e.get("kanaly") or {}).items()):
                 if x.get("post_id"):
@@ -121,7 +124,10 @@ def fix_unsafe_captions(folder: Path, tz, rq, key: str, log=print) -> int:
             continue
         pub.bf_save(folder, rec)
         title = vid.split("-", 1)[0].capitalize()
-        safe = bezpecnost.bezpecny_popis(title, n)
+        if ucty_it:   # popis vlastný pre účet, nikdy rovnaký ako na inom účte
+            safe = bezpecnost.bezpecny_popis_ucet(title, ucty_it[0], bezpecnost.popisy_ostatnych(cfg_f, ucty_it[0]), n)
+        else:
+            safe = bezpecnost.bezpecny_popis(title, n)
         it["txt"].write_text(f"=== TIKTOK (popis) ===\n{safe}\n", encoding="utf-8")
         bezpecnost.zapis("popis vo fronte", vid, cap, por, "nahradené bezpečným popisom, čas ostáva")
         n += 1

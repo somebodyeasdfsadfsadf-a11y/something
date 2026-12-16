@@ -142,17 +142,96 @@ def filtruj_texty(hook_id: str, texty: list[tuple[str, dict | None]], pr: dict |
     return out
 
 
+_PRIDELENE: dict[str, str] = {}   # kľúč popisu -> účet; platí počas behu, aby dva účty nedostali rovnaký popis ani v jednej dávke
+_SPOJKY = ["dnes", "znova", "potichu", "večer", "cez týždeň", "o polnoci", "po dlhom dni", "bez slov"]
+
+
+def ucet_niky(cfg: dict) -> dict[str, str]:
+    """nika -> účet z publish.buffer.ucty."""
+    out: dict[str, str] = {}
+    for u in ((cfg.get("publish") or {}).get("buffer") or {}).get("ucty") or []:
+        for n in u.get("niky") or []:
+            out.setdefault(str(n), str(u.get("nazov")))
+    return out
+
+
+def popisy_ostatnych(cfg: dict, ucet: str) -> set[str]:
+    """Kľúče (normalizované, bez hashtagov) popisov, ktoré už sú na INÝCH účtoch: captions.csv, videa-log.csv a pridelené v tomto behu."""
+    acc = ucet_niky(cfg)
+    S = ROOT / "strategy"
+    out = {k for k, u in _PRIDELENE.items() if u != ucet}
+    for f, col, cnika in ((S / "captions.csv", "caption", "niche"), (S / "videa-log.csv", "popis", "nika")):
+        if not f.exists():
+            continue
+        with open(f, encoding="utf-8-sig", newline="") as fh:
+            for r in csv.DictReader(fh):
+                u = acc.get(r.get(cnika) or "")
+                if u and u != ucet and r.get(col):
+                    k = _kluc_textu(r[col])
+                    if len(k) >= 8:
+                        out.add(k)
+    return out
+
+
+def bezpecny_popis_ucet(title: str, ucet: str, pouzite: set[str], i: int = 0, pr: dict | None = None) -> str:
+    """Bezpečný popis vlastný pre účet: poradie zoznamu sa pre každý účet začína inde a popis použitý na inom účte sa preskočí.
+    Keď zoznam dôjde, z predlohy sa vygeneruje nový unikátny variant (spojka + predloha). Výsledok sa zapamätá pre ten účet."""
+    pr = pr or pravidla()
+    base = [c.format(title=title) for c in pr["bezpecne_popisy"]]
+    base = [c for c in base if ok(c, pr)] or [f"{title} od LaVide"]
+    tags = pr["bezpecne_hashtagy"] if ok(pr["bezpecne_hashtagy"], pr) else "#lavide"
+    h = int(hashlib.sha1(ucet.encode()).hexdigest(), 16)
+    n = len(base)
+    kandidati = [base[(h + i + j) % n] for j in range(n)]
+    for kolo in range(1, 50):
+        kandidati += [f"{sp}: {c}" if kolo == 1 else f"{sp} {kolo}: {c}" for sp in _SPOJKY for c in base]
+    for c in kandidati:
+        k = _kluc_textu(c)
+        if k not in pouzite and ok(c, pr):
+            _PRIDELENE[k] = ucet
+            return f"{c}\n\n{tags}"
+    raise RuntimeError("nepodarilo sa vygenerovať unikátny popis")
+
+
 def oprav_popis(cfg: dict, v: dict, cap: str, i: int = 0, pr: dict | None = None) -> str:
-    """Pri zverejnení: popis + hashtagy, ktoré neprejdú, nahradí bezpečným (a zapíše prečo)."""
+    """Pri zverejnení: popis + hashtagy, ktoré neprejdú pravidlami ALEBO sú rovnaké ako na inom účte, nahradí
+    bezpečným popisom vlastným pre účet (a zapíše prečo)."""
     pr = pr or pravidla()
     por = skontroluj(cap, pr)
+    ucet = ucet_niky(cfg).get((v.get("caption_row") or {}).get("niche", ""))
+    if not por and ucet:
+        k = _kluc_textu(cap)
+        if len(k) >= 8 and k in popisy_ostatnych(cfg, ucet):
+            por = [{"kategoria": "duplicita", "vzor": "rovnaký popis na inom účte"}]
+        else:
+            _PRIDELENE.setdefault(k, ucet)
     if not por:
         return cap
-    # náhrada sa vyberá podľa videa (nie podľa poradia), aby sa ten istý bezpečný popis neopakoval na viacerých účtoch
-    h = int(hashlib.sha1(str(v.get("video_id", "")).encode()).hexdigest(), 16)
-    nove = bezpecny_popis(v.get("title", "LaVide"), h + i, pr)
+    if ucet:
+        nove = bezpecny_popis_ucet(v.get("title", "LaVide"), ucet, popisy_ostatnych(cfg, ucet) | {_kluc_textu(cap)}, i, pr)
+    else:  # náhrada sa vyberá podľa videa (nie podľa poradia)
+        h = int(hashlib.sha1(str(v.get("video_id", "")).encode()).hexdigest(), 16)
+        nove = bezpecny_popis(v.get("title", "LaVide"), h + i, pr)
     zapis("popis", v.get("video_id", ""), cap, por, "nahradené bezpečným popisom")
     return nove
+
+
+def over_popisy_planu(cfg: dict, popisy: list[tuple[str, str]]) -> list[dict]:
+    """Kontrola pri plánovaní: (účet, popis) – rovnaký popis na dvoch účtoch (v dávke aj v histórii) je CHYBA.
+    Vracia [{text, ucty}]; prázdne = v poriadku."""
+    videne: dict[str, set[str]] = {}
+    text_k: dict[str, str] = {}
+    for ucet, t in popisy:
+        k = _kluc_textu(t)
+        if len(k) < 8:
+            continue
+        videne.setdefault(k, set()).add(ucet)
+        text_k.setdefault(k, t.strip()[:120])
+    for ucet in {u for u, _ in popisy}:
+        for k in popisy_ostatnych(cfg, ucet) & {k for k, us in videne.items() if ucet in us}:
+            # zhoda s históriou: popisy_ostatnych nezahŕňa vlastné pridelené z tohto účtu, takže je to naozaj iný účet
+            videne[k].add("(iný účet v histórii)")
+    return [{"text": text_k[k], "ucty": sorted(us)} for k, us in videne.items() if len(us) > 1]
 
 
 def video_ok(v: dict, pr: dict | None = None, log: bool = True) -> list[dict]:
