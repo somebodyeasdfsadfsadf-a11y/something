@@ -12,6 +12,9 @@ Nechcený záber: pridaj jeho ID (napr. cm-12345-1) na nový riadok do footage/a
 import argparse, csv, datetime as dt, re, subprocess, sys, time
 from pathlib import Path
 import requests
+sys_path = str(Path(__file__).resolve().parent.parent)
+if sys_path not in sys.path: sys.path.insert(0, sys_path)
+import beh
 
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "footage" / "archive"
@@ -223,7 +226,7 @@ def run(a):
             lic.append(dict(clip_id=out.stem, file=str(out.relative_to(ROOT)), source=c["source"], title=c["title"], url=c["url"],
                             licence=c["licence"], licence_url=c["licence_url"], author=c["author"], attribution_required=c["attribution"],
                             download_date=today, segment_start_s=f"{ss:.1f}"))
-        src.unlink(missing_ok=True); write_lic(lic); print("  +", c["id"], c["title"][:50], c["licence"]); time.sleep(a.pause)
+        src.unlink(missing_ok=True); beh.pokrok(len(lic), a.target, f"Commons: {len(lic)}/{a.target} klipov"); write_lic(lic); print("  +", c["id"], c["title"][:50], c["licence"]); time.sleep(a.pause)
     write_lic(lic); sheet()
 
 
@@ -240,4 +243,8 @@ if __name__ == "__main__":
     ap.add_argument("--ia", nargs="*", metavar="KOLEKCIA", help="pridať Internet Archive kolekcie (napr. prelinger)")
     a = ap.parse_args()
     if a.contact: UA["User-Agent"] = f"LaVideFootage/0.3 ({_url_only(a.contact)}; personal, non-commercial) python-requests"
-    sheet() if a.cmd == "sheet" else run(a)
+    if a.cmd == "sheet":
+        sheet()
+    else:
+        with beh.beh("stahovanie", "Sťahovanie klipov (Wikimedia Commons)", krok_="hľadám kandidátov"):
+            run(a)

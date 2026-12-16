@@ -31,6 +31,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import zabery  # noqa: E402
+import beh  # noqa: E402
 
 STOCK_PROMPTS = {
     "amater": ["an amateur smartphone video, handheld, grainy, ordinary moment",
@@ -224,6 +225,7 @@ def run(con, enc, n_frames: int = 5, all_: bool = False, limit: int = 0) -> int:
         return 0
     bank = text_bank(enc)
     done = 0
+    beh.krok(f"CLIP tagovanie 0/{len(rows)}", "tagovanie")
     for i, r in enumerate(rows, 1):
         f = zabery.absf(r["subor"])
         imgs = grab(f, n_frames, r["dlzka_s"] or zabery.probe(f)["dur"] or 3)
@@ -234,6 +236,7 @@ def run(con, enc, n_frames: int = 5, all_: bool = False, limit: int = 0) -> int:
                     (ext_stock, json.dumps(feats), ",".join(niky), r["id"]))
         done += 1
         con.commit()  # po každom klipe: prerušenie nič nestratí
+        beh.pokrok(i, len(rows), f"CLIP tagovanie {i}/{len(rows)}")
         if i % 20 == 0:
             print(f"  {i}/{len(rows)}")
     con.commit()
@@ -252,6 +255,7 @@ if __name__ == "__main__":
     ap.add_argument("--vsetky", action="store_true", help="prepočítať aj už ohodnotené")
     ap.add_argument("--vlakna", type=int, default=2, help="počet CPU vlákien (menej = PC ostane použiteľný)")
     a = ap.parse_args()
+    beh.zacni("tagovanie", "CLIP tagovanie", krok="načítavam model")
     try:
         os.nice(10)
     except (AttributeError, OSError):
@@ -271,5 +275,11 @@ if __name__ == "__main__":
             torch.set_num_threads(max(1, a.vlakna))
             enc = Clip(a.model, a.pretrained, a.device)
     except ImportError:
+        beh.skonci("chyba", "chýba knižnica pre CLIP")
         sys.exit("Chýba knižnica pre CLIP. Nainštaluj: pip install -r requirements-model.txt (pozri ZABERY.md).")
-    run(zabery.connect(), enc, a.snimky, a.vsetky)
+    try:
+        run(zabery.connect(), enc, a.snimky, a.vsetky)
+    except BaseException as e:  # noqa: BLE001
+        beh.skonci("chyba", f"{e.__class__.__name__}: {e}")
+        raise
+    beh.skonci("ok")

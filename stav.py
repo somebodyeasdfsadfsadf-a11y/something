@@ -8,15 +8,21 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import os
 import re
 import subprocess
+import sys
+import time
 from pathlib import Path
+
+import beh
 
 ROOT = Path(__file__).resolve().parent
 try:  # čas kódu v okamihu, keď sa panel spustil (ak je súbor novší, panel beží starší kód)
     NACITANE = max((ROOT / n).stat().st_mtime for n in ("gui.py", "stav.py"))
 except (OSError, ValueError):
     NACITANE = 0.0
+CHYBA_STARA_H = 24   # chyby staršie než toto sa neukazujú ako aktuálne
 CHYBA_RE = re.compile(r"Traceback|Error|Exception|^\s*!|zlyhal|chyba", re.I)
 
 # (kľúč, názov, vzor v názve kroku/úlohy)
@@ -35,6 +41,117 @@ def faza(text: str) -> str:
         if re.search(pat, text or "", re.I):
             return k
     return ""
+
+
+# ---------------------------------------------------------------- živé procesy a reálne časy behov
+SKRIPTY = (("zabery.py", "stahovanie"), ("iarchiv.py", "stahovanie"), ("archive_fetch", "stahovanie"), ("clip_tagger", "tagovanie"),
+           ("lavide.py", "render"), ("buffer_fronta", "planovanie"), ("automat.py", "planovanie"), ("tiktok_schranka", "planovanie"),
+           ("publikovanie.py", "planovanie"), ("dennik.py", ""), ("tyzden", "render"))
+_proc_cache: tuple[float, list[dict]] = (0.0, [])
+
+
+def _zoznam_procesov() -> list[tuple[int, str]]:
+    """[(pid, príkazový riadok)] všetkých procesov. Bez psutil: PowerShell (Windows) alebo ps (Linux/Mac)."""
+    try:
+        import psutil  # type: ignore
+        return [(p.pid, " ".join(p.info["cmdline"] or [p.info["name"] or ""])) for p in psutil.process_iter(["name", "cmdline"])]
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        if os.name == "nt":
+            r = subprocess.run(["powershell", "-NoProfile", "-Command",
+                                "Get-CimInstance Win32_Process | Select-Object ProcessId,Name,CommandLine | ConvertTo-Json -Compress"],
+                               capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=15,
+                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
+            data = json.loads(r or "[]")
+            data = [data] if isinstance(data, dict) else data
+            return [(int(d["ProcessId"]), d.get("CommandLine") or d.get("Name") or "") for d in data]
+        r = subprocess.run(["ps", "-eo", "pid=,args="], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=5).stdout
+        out = []
+        for ln in r.splitlines():
+            pid, _, args = ln.strip().partition(" ")
+            if pid.isdigit():
+                out.append((int(pid), args.strip()))
+        return out
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return []
+
+
+def zive_procesy(vynechaj: set[int] | None = None) -> list[dict]:
+    """Bežiace ffmpeg a python skripty projektu (aj tie, čo nezapisujú tep, alebo boli spustené inde). Cache 4 s."""
+    global _proc_cache
+    if time.time() - _proc_cache[0] > 4:
+        out = []
+        moj = {os.getpid(), os.getppid()}
+        for pid, cmd in _zoznam_procesov():
+            if pid in moj or not cmd:
+                continue
+            low = cmd.lower().replace("\\", "/")
+            nm = low.split()[0].rsplit("/", 1)[-1] if low.split() else ""
+            if re.match(r"ffmpeg(\.exe)?$", nm):
+                out.append({"pid": pid, "druh": "ffmpeg", "faza": "render", "prikaz": cmd[:160]})
+                continue
+            if "python" not in nm or "gui.py" in low or "app.pyw" in low:
+                continue
+            for pat, fz in SKRIPTY:
+                if pat in low:
+                    out.append({"pid": pid, "druh": "python", "faza": fz, "prikaz": cmd[:160]})
+                    break
+        _proc_cache = (time.time(), out)
+    return [p for p in _proc_cache[1] if p["pid"] not in (vynechaj or set())]
+
+
+def _vek(cas: str, now: dt.datetime) -> float | None:
+    try:
+        return (now - dt.datetime.fromisoformat(cas.replace(" ", "T"))).total_seconds()
+    except (ValueError, AttributeError):
+        return None
+
+
+def posledne_behy(cfg: dict, root: Path = ROOT, now: dt.datetime | None = None, bd: Path | None = None) -> dict:
+    """Posledný REÁLNY beh každej fázy: zo srdcového tepu (stav-beh/posledne.json) a, ak chýba, z výstupov a logov
+    (katalóg sťahovaní, najnovšie MP4 v output/, buffer.log, tyzden.log). {faza: {cas, vysledok, zdroj}}"""
+    now = now or dt.datetime.now()
+    best: dict[str, dict] = {}
+
+    def put(faza: str, cas: str, vysl: str, zdroj: str) -> None:
+        if cas and (faza not in best or cas > best[faza]["cas"]):
+            best[faza] = {"cas": cas, "vysledok": vysl, "zdroj": zdroj}
+
+    for r in beh.posledne(bd):
+        put(r.get("faza", ""), (r.get("koniec") or "").replace("T", " ")[:16], r.get("vysledok", ""), "beh")
+
+    def mt(f: Path) -> str:
+        return dt.datetime.fromtimestamp(f.stat().st_mtime).isoformat(timespec="minutes").replace("T", " ")
+    try:
+        base = root / (cfg.get("paths") or {}).get("output", "output")
+        mp4 = [f for f in base.glob("*/*.mp4")] if base.is_dir() else []
+        if mp4:
+            put("render", mt(max(mp4, key=lambda f: f.stat().st_mtime)), "", "výstup")
+    except OSError:
+        pass
+    for fz, names in (("planovanie", ("buffer.log", "tyzden.log", "automat.log")), ("render", ("tyzden.log",))):
+        for n in names:
+            try:
+                put(fz, mt(root / n), "", "log")
+            except OSError:
+                pass
+    try:
+        import zabery
+        if zabery.DB_PATH.exists():
+            con = zabery.connect()
+            try:
+                r = con.execute("SELECT MAX(cas) c FROM stahovania").fetchone()
+                put("stahovanie", (r["c"] or "")[:16].replace("T", " "), "", "katalóg")
+                r = con.execute("SELECT MAX(pridane) c FROM klipy").fetchone()
+                put("stahovanie", (r["c"] or "")[:16].replace("T", " "), "", "katalóg")
+            except Exception:  # noqa: BLE001
+                pass
+            finally:
+                con.close()
+    except Exception:  # noqa: BLE001
+        pass
+    return best
 
 
 def verzia(root: Path = ROOT) -> dict:
@@ -74,6 +191,8 @@ def katalog() -> dict:
             out["bez_tagov"] = out["spolu"] - out["otagovane"]
             r = con.execute("SELECT MAX(cas) c FROM stahovania").fetchone()
             out["posledne_stahovanie"] = (r["c"] or "")[:16].replace("T", " ")
+            r = con.execute("SELECT MAX(pridane) c FROM klipy").fetchone()  # Internet Archive/Commons sa do `stahovania` nezapisujú
+            out["posledne_stahovanie"] = max(out["posledne_stahovanie"], (r["c"] or "")[:16].replace("T", " "))
             r = con.execute("SELECT COUNT(*) n FROM surove WHERE spracovane IS NULL OR spracovane=''").fetchone()
             out["surove_nespracovane"] = r["n"] or 0
         finally:
@@ -164,30 +283,61 @@ def blokatory(cfg: dict) -> list[dict]:
     return out
 
 
-def prehlad(cfg: dict, job: dict, root: Path = ROOT, now: dt.datetime | None = None) -> dict:
+def prehlad(cfg: dict, job: dict, root: Path = ROOT, now: dt.datetime | None = None, bd: Path | None = None) -> dict:
     import automat
     import dennik
     now = now or dt.datetime.now()
     krok = job.get("krok") or ""
     pokrok = job.get("pokrok")
-    beh = {"bezi": bool(job.get("bezi")), "nazov": job.get("nazov") or "", "krok": krok,
-           "faza": faza(f"{job.get('nazov', '')} {krok}") if job.get("bezi") else "",
-           "hotovo": pokrok[0] if pokrok else None, "celkom": pokrok[1] if pokrok else None,
-           "percent": round(100 * pokrok[0] / pokrok[1]) if pokrok and pokrok[1] else None,
-           "posledny_vysledok": job.get("vysledok") or "", "sprava": job.get("sprava") or "",
-           "na_pozadi": "" if job.get("bezi") else automat.zamok_drzi()}
+    beh_panel = bool(job.get("bezi"))
+    zive = beh.zive(bd, now)
+    zive.sort(key=lambda r: r.get("start", ""))
+    procesy = zive_procesy({r["pid"] for r in zive})
+    hb = zive[-1] if zive and not beh_panel else None   # tep z príkazového riadka/automatiky, keď panel sám nič nespustil
+    nazov = job.get("nazov") or "" if beh_panel else (hb["nazov"] if hb else "")
+    if hb:
+        krok = hb.get("krok") or ""
+        pokrok = [hb["hotovo"], hb["celkom"]] if hb.get("hotovo") is not None and hb.get("celkom") else None
+    fz = faza(f"{nazov} {krok}") if (beh_panel or hb) else ""
+    if hb and hb.get("faza"):
+        fz = hb["faza"]
+    elif not (beh_panel or hb) and procesy:   # bez tepu aspoň z procesov
+        fz = next((p["faza"] for p in procesy if p["faza"]), "")
+    bezi = beh_panel or bool(hb) or bool(procesy)
+    if not nazov and procesy:
+        p0 = procesy[0]
+        nazov = "Beží proces" + (" (ffmpeg)" if p0["druh"] == "ffmpeg" else "")
+        krok = krok or p0["prikaz"]
+    beh_ = {"bezi": bezi, "nazov": nazov, "krok": krok, "faza": fz,
+            "hotovo": pokrok[0] if pokrok else None, "celkom": pokrok[1] if pokrok else None,
+            "percent": round(100 * pokrok[0] / pokrok[1]) if pokrok and pokrok[1] else None,
+            "posledny_vysledok": job.get("vysledok") or "", "sprava": job.get("sprava") or "",
+            "na_pozadi": "" if bezi else automat.zamok_drzi(),
+            "zdroj": "panel" if beh_panel else ("tep" if hb else ("proces" if procesy else "")),
+            "od": hb.get("bezi_od", "") if hb else ""}
     try:
         rows = dennik.citaj()
     except Exception:  # noqa: BLE001
         rows = []
-    chyby_den = [{"cas": r["cas"].replace("T", " "), "udalost": r["udalost"], "detail": r["detail"][:200]}
-                 for r in rows if r.get("vysledok") == "chyba"][-5:]
+    lim = now - dt.timedelta(hours=CHYBA_STARA_H)
+    vsetky = [{"cas": r["cas"].replace("T", " "), "udalost": r["udalost"], "detail": r["detail"][:200]}
+              for r in rows if r.get("vysledok") == "chyba"]
+    nove = [x for x in vsetky if (_vek(x["cas"], now) or 0) <= CHYBA_STARA_H * 3600][-5:]
+    stare = [x for x in vsetky if (_vek(x["cas"], now) or 0) > CHYBA_STARA_H * 3600][-5:]
     log = root / "app.log"
     try:
-        log_cas = dt.datetime.fromtimestamp(log.stat().st_mtime).isoformat(timespec="seconds").replace("T", " ")
+        log_dt = dt.datetime.fromtimestamp(log.stat().st_mtime)
+        log_cas = log_dt.isoformat(timespec="seconds").replace("T", " ")
     except OSError:
-        log_cas = ""
-    return {"teraz": now.isoformat(timespec="seconds").replace("T", " "), "beh": beh, "fazy": [{"k": k, "n": n} for k, n, _ in FAZY],
+        log_dt, log_cas = None, ""
+    log_r = posledne_chyby(log)
+    log_stary = bool(log_dt and log_dt < lim)
+    return {"teraz": now.isoformat(timespec="seconds").replace("T", " "), "beh": beh_, "fazy": [{"k": k, "n": n} for k, n, _ in FAZY],
+            "behy": [{"pid": r["pid"], "faza": r.get("faza", ""), "nazov": r.get("nazov", ""), "krok": r.get("krok", ""),
+                      "hotovo": r.get("hotovo"), "celkom": r.get("celkom"), "od": r.get("bezi_od", ""), "zdroj": r.get("zdroj", "")}
+                     for r in zive],
+            "procesy": procesy, "posledne_behy": posledne_behy(cfg, root, now, bd),
             "katalog": katalog(), "davky": davky(cfg, root), "buffer": fronta_buffer(cfg),
-            "chyby": {"denník": chyby_den, "log": posledne_chyby(log), "log_cas": log_cas},
+            "chyby": {"denník": nove, "stare": stare, "log": [] if log_stary else log_r, "log_stary": log_r if log_stary else [],
+                      "log_cas": log_cas, "hranica_h": CHYBA_STARA_H},
             "blokatory": blokatory(cfg), "verzia": verzia(root)}
