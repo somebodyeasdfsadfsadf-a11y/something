@@ -261,6 +261,71 @@ def duplicity(cfg: dict, historia: bool = True) -> list[dict]:
     return out
 
 
+MAX_NA_OBRAZOVKE = 120   # znakov textu na obrazovke (čitateľný za pár sekúnd)
+MAX_POPIS = 150          # znakov popisu bez hashtagov
+_ANGL = {"the", "and", "you", "your", "is", "are", "with", "this", "that", "for", "not", "have", "what", "when", "love", "but", "was"}
+
+
+def _je_anglicky(t: str) -> bool:
+    slova = re.findall(r"[a-zA-Z']+", t.lower())
+    return sum(w in _ANGL for w in slova) >= 2 and not re.search(r"[áäčďéíĺľňóôŕšťúýž]", t.lower())
+
+
+def _texty(cfg: dict) -> list[tuple[str, str, str, str]]:
+    """(kde, id, druh, text) pre texty na obrazovke a popisy; druh = obraz | popis."""
+    out = []
+    f = ROOT / "strategy" / "captions.csv"
+    if f.exists():
+        with open(f, encoding="utf-8-sig", newline="") as fh:
+            for i, r in enumerate(csv.DictReader(fh), 2):
+                for c, druh in (("on_screen_text", "obraz"), ("caption", "popis")):
+                    if r.get(c):
+                        out.append((f"captions.csv ({c})", r.get("hook_id") or f"riadok {i}", druh, r[c]))
+    for i, c in enumerate(cfg.get("captions") or []):
+        out.append(("config.yaml (captions)", str(i + 1), "popis", str(c)))
+    return out
+
+
+def kontrola_pravidiel(cfg: dict) -> dict:
+    """Jedna kontrola textov podľa všetkých pravidiel: zakázané slová, duplicity, dĺžka, jazyk, text mimo spodných 300 px.
+    Vracia {pravidla: [{id, popis, pocet}], nepresli: [{kde, id, text, dovody}], ok}."""
+    nepresli: dict[tuple, dict] = {}
+    pocty = {"slova": 0, "duplicity": 0, "dlzka": 0, "jazyk": 0, "spodok": 0}
+
+    def pridaj(kde: str, ident: str, text: str, kluc: str, dovod: str) -> None:
+        pocty[kluc] += 1
+        e = nepresli.setdefault((kde, ident, text[:200]), {"kde": kde, "id": ident, "text": text[:200], "dovody": []})
+        e["dovody"].append(dovod)
+
+    for x in kontrola_projektu(cfg):
+        for p in x["porusenia"]:
+            pridaj(x["kde"], x["id"], x["text"], "slova", f"zakázané: {p['popis']}")
+    for d in duplicity(cfg):
+        pridaj("duplicita medzi účtami", ", ".join(d["ucty"]), d["text"], "duplicity", f"rovnaký {d['typ']} na viacerých účtoch")
+    for kde, ident, druh, t in _texty(cfg):
+        holy = re.sub(r"#\w+", "", t).strip()
+        lim = MAX_NA_OBRAZOVKE if druh == "obraz" else MAX_POPIS
+        if len(holy) > lim:
+            pridaj(kde, ident, t, "dlzka", f"dlhé: {len(holy)} znakov, limit {lim}")
+        if _je_anglicky(holy):
+            pridaj(kde, ident, t, "jazyk", "nevyzerá po slovensky (angličtina)")
+    try:  # text mimo spodných 300 px: najhorší prípad (blok nízko, veľa riadkov) sa musí posunúť nad hranicu
+        from pohyb import SAFE_BOTTOM, safe_y
+        for riadkov, velkost in ((1, 40), (3, 60), (5, 80)):
+            y = safe_y(1900, riadkov, velkost)
+            if y + int(riadkov * velkost * 1.25) > 1920 - SAFE_BOTTOM:
+                pridaj("rozloženie textu", f"{riadkov} riadkov", f"y={y}", "spodok", "zasahuje do spodných 300 px")
+    except Exception as e:  # noqa: BLE001
+        pridaj("rozloženie textu", "", str(e), "spodok", "kontrola sa nedala spustiť")
+    pravidla_ = [("slova", "Zakázané slová a témy (politika, náboženstvo, vulgarity, ragebait, vymyslené tvrdenia …)"),
+                 ("duplicity", "Rovnaký popis alebo text na obrazovke na viacerých účtoch (signál spamu)"),
+                 ("dlzka", f"Dĺžka: text na obrazovke najviac {MAX_NA_OBRAZOVKE} znakov, popis najviac {MAX_POPIS} (bez hashtagov)"),
+                 ("jazyk", "Jazyk: texty majú byť po slovensky"),
+                 ("spodok", "Text je mimo spodných 300 px (tam je rozhranie TikToku)")]
+    return {"pravidla": [{"id": k, "popis": p, "pocet": pocty[k]} for k, p in pravidla_],
+            "nepresli": list(nepresli.values()), "ok": not nepresli}
+
+
 def prehlad(cfg: dict) -> dict:
     """Pre panel: pravidlá, posledné zamietnutia, kontrola textov a ník."""
     pr = pravidla()

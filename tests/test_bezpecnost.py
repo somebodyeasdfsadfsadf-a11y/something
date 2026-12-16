@@ -146,3 +146,28 @@ class DuplicityTest(unittest.TestCase):
         cfg = {}
         a = {bezpecnost.oprav_popis(cfg, {"video_id": f"v{i}", "title": "X"}, "sme 4 z Bratislavy", 0) for i in range(12)}
         self.assertGreater(len(a), 3)
+
+
+class KontrolaPravidielTest(unittest.TestCase):
+    def test_anglictina_a_dlzka(self):
+        self.assertTrue(bezpecnost._je_anglicky("you and the night"))
+        self.assertFalse(bezpecnost._je_anglicky("poznáš to? Špaky"))
+
+    def test_vsetky_pravidla_su_vypisane(self):
+        import lavide
+        r = bezpecnost.kontrola_pravidiel(lavide.load_config(Path(bezpecnost.ROOT / "config.yaml")))
+        self.assertEqual([p["id"] for p in r["pravidla"]], ["slova", "duplicity", "dlzka", "jazyk", "spodok"])
+        self.assertEqual(r["ok"], not r["nepresli"])
+        self.assertTrue(all(x["dovody"] for x in r["nepresli"]))
+
+    def test_gui_audit_pocita_texty_do_odznaku(self):
+        import gui
+        from unittest import mock
+        ok = {"pravidla": [], "nepresli": [], "ok": True}
+        zle = {"pravidla": [], "nepresli": [{"kde": "x", "id": "1", "text": "t", "dovody": ["d"]}], "ok": False}
+        with mock.patch.object(gui.bezpecnost, "kontrola_pravidiel", return_value=ok):
+            a = gui.audit_stav({})
+        with mock.patch.object(gui.bezpecnost, "kontrola_pravidiel", return_value=zle):
+            b = gui.audit_stav({})
+        self.assertEqual(b["odznak"], a["odznak"] + 1)
+        self.assertFalse(b["stav_ok"])

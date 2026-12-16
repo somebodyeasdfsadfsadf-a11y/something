@@ -1201,7 +1201,7 @@ def make_server(port: int = PORT):
                 elif u.path == "/api/dotazy":
                     self._json({"dotazy": all_asks(cfg)})
                 elif u.path == "/api/audit":
-                    self._json(audit.stav() | {"ciel": ciel_stav()})
+                    self._json(audit_stav(cfg))
                 elif u.path == "/api/automat":
                     self._json(auto_prehlad(cfg))
                 elif u.path == "/api/vm":
@@ -1506,6 +1506,19 @@ def make_server(port: int = PORT):
     return Server(("127.0.0.1", port), H)
 
 
+def audit_stav(cfg: dict) -> dict:
+    """Stav auditu vrátane kontroly textov: texty, ktoré neprešli, zvyšujú odznak (aj keď nie je nový audit)."""
+    r = audit.stav() | {"ciel": ciel_stav()}
+    try:
+        r["texty"] = bezpecnost.kontrola_pravidiel(cfg)
+    except Exception as e:  # noqa: BLE001
+        r["texty"] = {"pravidla": [], "nepresli": [{"kde": "kontrola textov", "id": "", "text": str(e)[:200], "dovody": ["kontrola zlyhala"]}], "ok": False}
+    r["stav_ok"] = r["texty"]["ok"] and not r["caka"]
+    if not r["texty"]["ok"]:
+        r["odznak"] += 1
+    return r
+
+
 def ciel_stav() -> list[dict]:
     """strategy/ciel.csv + aktuálna hodnota z master_denne.csv (posledný deň), ak má metrika stĺpec."""
     rows = read_csv(S / "ciel.csv")
@@ -1748,6 +1761,7 @@ Ak je TikTok pripojený (Model → Nastavenia), čísla sa stiahnu samy a nemus�
 <div class="row"><input type="text" id="ttk" placeholder="Client key"><input type="password" id="tts" placeholder="Client secret"><label class="mut"><input type="checkbox" id="ttu"> aj posielanie videí do TikTok schránky</label><button class="btn" onclick="setTT()">Pripojiť TikTok</button></div></div></section>
 <section id="audit"><h2>Audit projektu</h2>
 <p class="mut">Raz týždenne (pondelok) Claude prejde celý projekt. Návrhy potvrdíš jedným klikom: Použiť zmenu hneď zapne, Zamietnuť ju zahodí. Úlohy, ktoré vieš urobiť len ty, sú v okne „Čo potrebujem od teba“.</p>
+<div class="card"><b>Kontrola textov <span id="atxst"></span></b><div class="mut">Počíta sa do stavu auditu. Overuje:</div><table><tbody id="atxpr"></tbody></table><b>Texty, ktoré neprešli</b><table><tbody id="atxkon"></tbody></table></div>
 <div class="card"><b>Cieľ na 6 mesiacov</b><table><tbody id="aciel"></tbody></table></div>
 <div id="anav"></div>
 <div class="card"><div class="row"><b id="adat">Najnovší audit</b><span style="flex:1"></span><button class="btn" onclick="run('git')">Stiahnuť novinky</button></div><div id="atext" class="pop" style="max-height:none;font-size:14px"></div></div>
@@ -1763,7 +1777,6 @@ Ak je TikTok pripojený (Model → Nastavenia), čísla sa stiahnu samy a nemus�
 <section id="bezpecnost"><h2>Bezpečnosť obsahu</h2>
 <p class="mut">Tvrdý filter: text na obrazovke, popis, hashtagy aj nika musia prejsť týmito pravidlami, inak sa nezverejnia. Popis sa nahradí bezpečným, video s nevhodným textom sa stiahne aj z Buffera a vyrobí sa náhrada. Model sa ho nemá ako naučiť obísť, lebo nevhodné texty sa do výberu vôbec nedostanú. Pravidlá sú v súbore bezpecnost.yaml.</p>
 <div class="card"><b>Zakázané témy</b><table><tbody id="bzkat"></tbody></table><div class="mut" id="bznik"></div></div>
-<div class="card"><b>Texty v projekte, ktoré neprejdú</b><table><tbody id="bzkon"></tbody></table></div>
 <div class="card"><b>Čo filter zamietol</b><table><tbody id="bzlog"></tbody></table></div></section>
 <section id="dennik"><h2>Denník a postup</h2><p class="mut">Len na kontrolu. Čo systém robil a zlepšil, nič od teba nečaká.</p>
 <div class="card"><b>Zdravie</b><div id="dzdr"></div></div>
@@ -1924,6 +1937,9 @@ async function saveM(){const rows=MROWS.map(r=>({platforma:r.platforma,video_id:
  const j=await post('/api/metriky',{riadky:rows,spracuj:true});$('msaved').textContent=j.spustene?'Uložené, model sa učí (vpravo dole).':'Uložené. Model sa naučí, keď dobehne aktuálna úloha.';poll()}
 async function audBadge(){const j=await get('/api/audit');const b=$('na');b.hidden=!j.odznak;b.textContent=j.odznak;return j}
 async function loadAud(){const j=await audBadge();
+ const t=j.texty;$('atxst').textContent=t.ok?'✅ všetko prešlo':'⚠ neprešlo '+t.nepresli.length;
+ $('atxpr').innerHTML=t.pravidla.map(p=>`<tr><td>${p.pocet?'❌':'✅'}</td><td>${esc(p.popis)}</td><td class="mut">${p.pocet?p.pocet+'×':'v poriadku'}</td></tr>`).join('');
+ $('atxkon').innerHTML=t.nepresli.map(x=>`<tr><td>${esc(x.kde)} <span class="mut">${esc(x.id)}</span></td><td>${esc(x.text)}</td><td>${x.dovody.map(esc).join('; ')}</td></tr>`).join('')||'<tr><td>✅ Všetky texty prešli.</td></tr>';
  $('aciel').innerHTML='<tr><th>metrika</th><th>teraz</th><th>cieľ</th><th>do</th><th></th></tr>'+j.ciel.map(c=>`<tr><td>${esc(c.metrika)}</td><td>${esc(c.teraz||'–')}</td><td><b>${esc(c.ciel)}</b></td><td>${esc(c.termin)}</td><td class="mut">${esc(c.poznamka)}</td></tr>`).join('');
  const nv=j.navrhy.filter(n=>n.stav==='navrh');
  $('anav').innerHTML=nv.length?nv.map(n=>`<div class="card ask"><b>${esc(n.nazov)}</b><p>${esc(n.preco)}</p><p class="mut">Čo sa stane: ${esc(n.dosledok)}</p>
@@ -1951,7 +1967,6 @@ async function loadZm(){const j=await get('/api/zabery-model');const st=j.stahov
 async function loadBz(){const j=await get('/api/bezpecnost');const kat=Object.fromEntries(j.kategorie.map(k=>[k.id,k.popis]));
  $('bzkat').innerHTML=j.kategorie.map(k=>`<tr><td>🚫</td><td>${esc(k.popis)}</td><td class="mut">${k.vzorov} pravidiel</td></tr>`).join('');
  $('bznik').textContent='Zakázané niky: '+j.zakazane_niky.join(', ')+(j.pravdive_fakty?` · overené pravdivé tvrdenia: ${j.pravdive_fakty}`:'');
- $('bzkon').innerHTML=j.kontrola.map(x=>`<tr><td>${esc(x.kde)} <span class="mut">${esc(x.id)}</span></td><td>${esc(x.text)}</td><td>${x.porusenia.map(p=>esc(kat[p.kategoria]||p.kategoria)).join(', ')}</td></tr>`).join('')||'<tr><td>✅ Všetky texty prejdú.</td></tr>';
  $('bzlog').innerHTML=j.log.map(r=>`<tr><td class="mut">${esc(r.cas.replace('T',' '))}</td><td>${esc(r.kde)}</td><td>${esc(r.text)}</td><td>${esc(kat[r.kategoria]||r.kategoria)}</td><td class="mut">${esc(r.akcia)}</td></tr>`).join('')||'<tr><td class="mut">Zatiaľ nič.</td></tr>'}
 async function vypniVm(sila){if(!sila&&!confirm('Vypnúť VM? Kým je vypnutá, nebežia úlohy LaVide.'))return;
  const r=await fetch('/api/vypni-vm',{method:'POST',headers:{'Content-Type':'application/json','X-LaVide':'1'},body:JSON.stringify({sila:!!sila})});const j=await r.json();
