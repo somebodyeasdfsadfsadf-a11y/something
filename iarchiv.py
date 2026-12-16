@@ -138,7 +138,7 @@ def judge(ident: str, md: dict) -> tuple[str, dict]:
 
 def search(http, kw: str, tier: str, rows: int, page: int) -> list[str]:
     base = "mediatype:movies AND "
-    q = (f"{base}collection:prelinger AND ({kw})" if tier == "kolekcia" else
+    q = (f"{base}collection:prelinger AND color:Color AND ({kw})" if tier == "kolekcia" else
          f"{base}licenseurl:*publicdomain* AND date:[1900-01-01 TO {MAX_YEAR}-12-31] AND ({kw})")
     r = http.get(IA_SEARCH, params={"q": q, "fl[]": ["identifier"], "rows": rows, "page": page,
                                     "sort[]": "downloads desc", "output": "json"}).json()

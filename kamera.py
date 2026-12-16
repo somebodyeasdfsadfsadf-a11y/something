@@ -18,6 +18,8 @@ DEFAULTS = {
     "min_height": 480,     # výška zdroja v px (vodorovný zdroj: kratšia strana)
     "min_bright": 35.0,    # priemerný jas 0-255 (príliš tmavé klipy preskočiť)
     "max_flat": 0.5,       # podiel snímok, kde 2 jasové úrovne tvoria > 80 % obrazu (titulná karta, logo, text, čierna)
+    "peciatka": ["handycam"],  # filtre kamery, ktoré dostanú dátumovú pečiatku (predvolene len účet s handycam = tt-vnutro); [] = nikde
+    "min_sat": 0.12,       # priemerná sýtosť farieb 0-1; pod tým je klip čiernobiely alebo sépiový a vyradí sa
     "max_holes": 0.14,     # okraj obrazu (7 % šírky vľavo alebo vpravo) výrazne svetlejší ako stred = dierky filmovej pásky
     "max_strips": 0.5,     # podiel snímok s >= 3 ostrými vodorovnými skokmi jasu (pásik filmovej pásky, mriežka)
     "min_sharp": 1.2,      # priemer |Laplace| (testovací ostrý obraz 4.0, rozmazaný 0.9)
@@ -76,6 +78,19 @@ def zoom(sw: int, sh: int, W: int, H: int) -> float:
     return min(W / sw, H / sh) if sw and sh else 99.0
 
 
+def sytost(f: Path) -> float:
+    """Priemerná sýtosť farieb 0-1 zo snímok za prvých 8 s (max-min kanálov / 255). Čiernobiele ~0, sépia ~0,05-0,10, farebný film 0,15+."""
+    import numpy as np
+    w, h = 270, 152
+    r = subprocess.run(["ffmpeg", "-v", "error", "-t", "8", "-i", str(f), "-vf", f"fps=1,scale={w}:{h},format=rgb24",
+                        "-f", "rawvideo", "-"], capture_output=True)
+    n = len(r.stdout) // (w * h * 3)
+    if n == 0:
+        return 0.0
+    a = np.frombuffer(r.stdout[:n * w * h * 3], dtype=np.uint8).reshape(n, h, w, 3).astype(np.float32)
+    return float(((a.max(axis=3) - a.min(axis=3)) / 255.0).mean())
+
+
 def merania(f: Path) -> tuple[float, float, float, float, float]:
     """(priemerný jas, ostrosť) z ~3 snímok za prvé 3 s, počítané v numpy (nezávisle od verzie ffmpeg).
     Ostrosť = priemer |Laplace| na šedej snímke 540x304."""
@@ -107,19 +122,21 @@ def kvalita_ok(f: Path, nast: dict, W: int = 1080, H: int = 1920, cache: dict | 
     if cache is not None:
         st = f.stat()
         key = f"{f}|{st.st_size}|{int(st.st_mtime)}"
-        if key in cache and "dierky" in cache[key]:  # staršie záznamy bez dierok sa premerajú
+        if key in cache and "dierky" in cache[key] and "sytost" in cache[key]:  # staršie záznamy sa premerajú
             m = cache[key]
-            return _posudok(m["w"], m["h"], m["jas"], m["ostrost"], nast, W, H, m.get("plochost", 0.0), m.get("pasiky", 0.0), m.get("dierky", 0.0))
+            return _posudok(m["w"], m["h"], m["jas"], m["ostrost"], nast, W, H, m.get("plochost", 0.0), m.get("pasiky", 0.0), m.get("dierky", 0.0), m["sytost"])
     sw, sh = rozmer(f)
     if min(sw, sh) < nast["min_height"] or zoom(sw, sh, W, H) > nast["max_zoom"]:
         return _posudok(sw, sh, 255.0, 99.0, nast, W, H)
     jas, ostr, plochost, pasiky, dierky = merania(f)
+    sat = sytost(f)
     if cache is not None:
-        cache[key] = {"w": sw, "h": sh, "jas": jas, "ostrost": ostr, "plochost": plochost, "pasiky": pasiky, "dierky": dierky}
-    return _posudok(sw, sh, jas, ostr, nast, W, H, plochost, pasiky, dierky)
+        cache[key] = {"w": sw, "h": sh, "jas": jas, "ostrost": ostr, "plochost": plochost, "pasiky": pasiky,
+                      "dierky": dierky, "sytost": sat}
+    return _posudok(sw, sh, jas, ostr, nast, W, H, plochost, pasiky, dierky, sat)
 
 
-def _posudok(sw, sh, jas, ostr, nast, W, H, plochost=0.0, pasiky=0.0, dierky=0.0) -> tuple[bool, str]:
+def _posudok(sw, sh, jas, ostr, nast, W, H, plochost=0.0, pasiky=0.0, dierky=0.0, sat=1.0) -> tuple[bool, str]:
     if min(sw, sh) < nast["min_height"]:
         return False, f"malé rozlíšenie {sw}x{sh}"
     z = zoom(sw, sh, W, H)
@@ -131,6 +148,8 @@ def _posudok(sw, sh, jas, ostr, nast, W, H, plochost=0.0, pasiky=0.0, dierky=0.0
         return False, f"nízka ostrosť ({ostr:.2f})"
     if plochost >= nast["max_flat"]:
         return False, f"titulná karta, logo alebo text v zábere ({plochost:.0%} plochých snímok)"
+    if sat < nast["min_sat"]:
+        return False, f"čiernobiely alebo sépiový záber (sýtosť {sat:.2f})"
     if dierky >= nast["max_holes"]:
         return False, f"dierky filmovej pásky na okraji ({dierky:.2f})"
     if pasiky >= nast["max_strips"]:
@@ -167,7 +186,10 @@ def retazec(sw: int, sh: int, W: int, H: int, nast: dict, kamera: str, video_id:
 
 
 def peciatka(kamera: str, video_id: str, W: int, H: int, nast: dict, obraz_dole: int, font: str) -> str:
-    """drawtext s vymysleným dátumom (nie reálnym), mimo spodných bottom_safe px."""
+    """drawtext s vymysleným dátumom (nie reálnym), mimo spodných bottom_safe px.
+    Pečiatku dostane len filter z nast["peciatka"] (predvolene handycam, teda len účet tt-vnutro); inak prázdny reťazec."""
+    if kamera not in (nast.get("peciatka") or []):
+        return ""
     r = random.Random(hashlib.sha1(video_id.encode()).hexdigest())
     rok, mes, den = r.randint(2003, 2007), r.randint(0, 11), r.randint(1, 28)
     cas = f"{r.randint(8, 23):02d}\\:{r.randint(0, 59):02d}"

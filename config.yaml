@@ -61,6 +61,8 @@ render:
     max_zoom: 2.0
     min_height: 480
     min_bright: 35
+    min_sat: 0.12          # pod touto sýtosťou farieb (čiernobiele, sépia) sa klip vyradí
+    peciatka: [handycam]   # dátumová pečiatka len pre tieto filtre (handycam = účet tt-vnutro), [] = nikde
     min_sharp: 1.2
     default: handycam
     ucty: {tt-vnutro: handycam, tt-noc: vhs, tt-hudba: kompakt}
