@@ -841,7 +841,7 @@ def vypni_vm(sila: bool = False) -> tuple[bool, str]:
     """Korektne vypne Linux VM (len v paneli vo VM). Vyžaduje sudoers pravidlo na `systemctl poweroff`, nič iné."""
     if not sys.platform.startswith("linux"):
         return False, "Vypnutie VM je len v paneli, ktorý beží vo VM."
-    if (JOB["bezi"] or QUEUE) and not sila:
+    if (JOB["bezi"] or JOB_B["bezi"] or QUEUE) and not sila:
         return False, f"Práve beží úloha ({JOB['nazov'] or 'bez názvu'}). Počkaj, kým dobehne, alebo vypni aj tak."
     if subprocess.run(["sudo", "-n", "-l", "/usr/bin/systemctl", "poweroff"], capture_output=True).returncode != 0:
         return False, "Vo VM chýba povolenie na vypnutie (sudoers). Napíš to Claude."
@@ -851,7 +851,8 @@ def vypni_vm(sila: bool = False) -> tuple[bool, str]:
 
 
 JOB_LOCK = threading.Lock()
-JOB: dict = {"id": 0, "nazov": "", "bezi": False, "krok": "", "pokrok": None, "riadky": [], "vysledok": "", "sprava": "", "fronta": []}
+JOB: dict = {"id": 0, "nazov": "", "bezi": False, "krok": "", "pokrok": None, "riadky": [], "vysledok": "", "sprava": "", "fronta": [], "lane": "a"}
+JOB_B: dict = {"id": 0, "nazov": "", "bezi": False, "krok": "", "pokrok": None, "riadky": [], "vysledok": "", "sprava": "", "lane": "b"}   # vedľajšia dráha: ľahká úloha popri sťahovaní
 QUEUE: list[dict] = []   # čakajúce úlohy (spoločná fronta panela); pristupuje sa k nim len pod JOB_LOCK
 _QSEQ = itertools.count(1)
 # Skupiny úloh a ich poradie (prvá = najdôležitejšia). Poradie si používateľ mení v karte Stav, ukladá sa do fronta-nastavenie.json.
@@ -868,7 +869,10 @@ PAUZOVATELNE = {"stahovanie"}   # tieto úlohy sa dajú pozastaviť a dôležite
 LIMIT_MIN = {"nahrad": 15, "zamietni": 20, "buffer": 15, "zabery": 60, "tyzden": 90, "git": 5, "tiktok": 15}
 LIMIT_PREDVOLENY_MIN = 45
 FRONTA_NASTAVENIE = ROOT / "fronta-nastavenie.json"
-_PROC: dict = {"pr": None}
+_PROC: dict = {"a": None, "b": None}
+# Dvojice skupín, ktoré smú bežať SÚBEŽNE (ľahké úlohy: sieť a málo zápisov, popri dlhom sťahovaní). Všetko ostatné sa neprekrýva:
+# render, náhrady (ffmpeg) a sťahovanie (obsahuje CLIP a rezanie) nikdy naraz, lebo by si brali ten istý procesor.
+SUBEZNE = [("buffer", "stahovanie"), ("planovanie", "stahovanie")]
 
 
 def fronta_nastavenie() -> dict:
@@ -880,7 +884,13 @@ def fronta_nastavenie() -> dict:
     por = [x for x in (d.get("poradie") or []) if x in SKUPINY]
     por += [x for x in PREDVOLENE_PORADIE if x not in por]
     lim = {k: int(v) for k, v in (d.get("limity_min") or {}).items() if isinstance(v, (int, float)) and v > 0}
-    return {"poradie": list(dict.fromkeys(por)), "limity_min": lim}
+    sub = [tuple(x) for x in (d.get("subezne") or SUBEZNE) if isinstance(x, (list, tuple)) and len(x) == 2 and all(i in SKUPINY for i in x)]
+    return {"poradie": list(dict.fromkeys(por)), "limity_min": lim, "subezne": sub}
+
+
+def smu_spolu(a: str, b: str) -> bool:
+    """Smú úlohy skupín a a b bežať naraz?"""
+    return any({a, b} == set(p) for p in fronta_nastavenie()["subezne"])
 
 
 def uloz_fronta_nastavenie(poradie: list[str] | None = None, limity_min: dict | None = None) -> dict:
@@ -1062,17 +1072,20 @@ def _zabi_strom(pr) -> None:
             pass
 
 
-def _koniec(dovod: str, pr=None) -> None:
+def _koniec(dovod: str, pr=None, st: dict | None = None) -> None:
     """Dôvod, prečo sa bežiaca úloha ukončuje (cas | zrusene | prerusene | pozastavene); platí prvý."""
-    JOB.setdefault("dovod_konca", dovod)
-    _zabi_strom(pr or _PROC["pr"])
+    st = st if st is not None else JOB
+    st.setdefault("dovod_konca", dovod)
+    _zabi_strom(pr or _PROC[st.get("lane", "a")])
 
 
 KONIEC_SPRAVA = {"zrusene": "Úloha bola zrušená.", "prerusene": "Sťahovanie sa prerušilo kvôli dôležitejšej úlohe a po nej sa obnoví.",
                  "pozastavene": "Sťahovanie je pozastavené. Obnovíš ho v karte Stav."}
 
 
-def _run(nazov: str, steps: list[tuple], akcia: str = "") -> None:
+def _run(nazov: str, steps: list[tuple], akcia: str = "", st: dict | None = None) -> None:
+    st = st if st is not None else JOB
+    lane = st.get("lane", "a")
     env = {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUNBUFFERED": "1", "LAVIDE_GUI": "1"}
     if sys.platform.startswith("win") and "pythonw" in Path(sys.executable).name.lower():
         # bez konzoly (panel ako appka, Plánovač úloh): podprocesy podprocesov (ffmpeg, git) nesmú otvárať cmd okná
@@ -1082,78 +1095,80 @@ def _run(nazov: str, steps: list[tuple], akcia: str = "") -> None:
     limit = job_limit_s(akcia)
     koniec = time.time() + limit
     for label, cmd, optional in steps:
-        if JOB.get("dovod_konca"):
+        if st.get("dovod_konca"):
             ok = False
             break
-        JOB.update(krok=label, pokrok=None)
-        JOB["riadky"].append(f"── {label}")
+        st.update(krok=label, pokrok=None)
+        st["riadky"].append(f"── {label}")
         try:
             pr = subprocess.Popen(cmd, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env,
-                                  text=True, encoding="utf-8", errors="replace", **popen_extra(JOB.get("skupina")))
+                                  text=True, encoding="utf-8", errors="replace", **popen_extra(st.get("skupina")))
         except OSError as e:
-            JOB["riadky"].append(f"! {e}")
+            st["riadky"].append(f"! {e}")
             if optional:
                 continue
             ok = False
             break
-        _PROC["pr"] = pr
-        if JOB.get("dovod_konca"):   # zrušenie prišlo, kým sa proces spúšťal
+        _PROC[lane] = pr
+        if st.get("dovod_konca"):   # zrušenie prišlo, kým sa proces spúšťal
             _zabi_strom(pr)
-        hlidac = threading.Timer(max(1.0, koniec - time.time()), _koniec, ("cas", pr))
+        hlidac = threading.Timer(max(1.0, koniec - time.time()), _koniec, ("cas", pr, st))
         hlidac.daemon = True
         hlidac.start()
         for line in pr.stdout:  # type: ignore[union-attr]
             line = line.rstrip()
-            JOB["riadky"].append(line)
-            del JOB["riadky"][:-400]
+            st["riadky"].append(line)
+            del st["riadky"][:-400]
             m = re.match(r"\s*(\d+)/(\d+) (.+)", line)
             if m and not line.lstrip().startswith("["):
-                JOB["krok"] = f"{label}: {m.group(3)}"
+                st["krok"] = f"{label}: {m.group(3)}"
             m = re.search(r"\[(\d+)/(\d+)\]", line)
             if m:
-                JOB["pokrok"] = [int(m.group(1)), int(m.group(2))]
+                st["pokrok"] = [int(m.group(1)), int(m.group(2))]
         pr.wait()
         hlidac.cancel()
-        _PROC["pr"] = None
-        if JOB.get("dovod_konca"):
+        _PROC[lane] = None
+        if st.get("dovod_konca"):
             ok = False
             break
         if pr.returncode and not optional:
             ok = False
             break
-    dovod = JOB.pop("dovod_konca", "")
+    dovod = st.pop("dovod_konca", "")
     if dovod == "cas":
         sprava = f"Prekročený čas ({limit // 60} min), úloha sa ukončila a ide ďalšia. Limit zmeníš v karte Stav."
-        JOB["riadky"].append(f"! {sprava}")
+        st["riadky"].append(f"! {sprava}")
     elif dovod:
         sprava = KONIEC_SPRAVA.get(dovod, "Úloha sa ukončila.")
     else:
-        sprava = "Hotovo." if ok else friendly(JOB["riadky"])
+        sprava = "Hotovo." if ok else friendly(st["riadky"])
     if dovod in ("prerusene", "pozastavene"):
-        JOB["znova"] = {"pozastavena": dovod == "pozastavene"}
+        st["znova"] = {"pozastavena": dovod == "pozastavene"}
     if akcia == "skuska":
         CHECKS["skuska"] = {"ok": ok, "text": "Všetko pripravené." if ok else
-                            " · ".join(ln.strip()[2:] for ln in JOB["riadky"] if ln.strip().startswith("! "))[:600]}
-    JOB.update(bezi=False, vysledok="ok" if ok else ("prerusene" if dovod in ("prerusene", "pozastavene", "zrusene") else "chyba"),
+                            " · ".join(ln.strip()[2:] for ln in st["riadky"] if ln.strip().startswith("! "))[:600]}
+    st.update(bezi=False, vysledok="ok" if ok else ("prerusene" if dovod in ("prerusene", "pozastavene", "zrusene") else "chyba"),
                pokrok=None, sprava=sprava)
     try:
-        detail = key_lines(JOB["riadky"])
+        detail = key_lines(st["riadky"])
         if not ok:
-            detail = f"{JOB['sprava']} {detail}"
+            detail = f"{st['sprava']} {detail}"
         info = dovod in ("prerusene", "pozastavene", "zrusene")
         dennik.zapis(JOB_TYP.get(akcia.removeprefix("auto_"), "projekt"), nazov, detail, "ok" if ok else ("info" if info else "chyba"))
     except OSError:
         pass
     if akcia.startswith("auto_"):
-        automat.zaznamenaj(akcia[5:], "ok" if ok else "chyba", "" if ok else JOB["sprava"])
+        automat.zaznamenaj(akcia[5:], "ok" if ok else "chyba", "" if ok else st["sprava"])
 
 
-def _run_locked(nazov: str, steps: list[tuple], akcia: str, q: dict | None = None) -> None:
+def _run_locked(nazov: str, steps: list[tuple], akcia: str, q: dict | None = None, st: dict | None = None) -> None:
+    st = st if st is not None else JOB
     try:
-        _run(nazov, steps, akcia)
+        _run(nazov, steps, akcia, st)
     finally:
-        znova = JOB.pop("znova", None)
-        automat.odomkni()
+        znova = st.pop("znova", None)
+        if st is JOB:   # zámok na automatiku drží len hlavná dráha
+            automat.odomkni()
         with JOB_LOCK:
             if znova and q is not None:   # prerušené/pozastavené sťahovanie sa vráti do fronty (na svoje miesto)
                 QUEUE.append({**q, "pozastavena": znova["pozastavena"]})
@@ -1161,26 +1176,36 @@ def _run_locked(nazov: str, steps: list[tuple], akcia: str, q: dict | None = Non
             _pump_locked()   # hneď spusti ďalšiu úlohu z fronty
 
 
-def _pump_locked() -> None:
-    """Spustí najdôležitejšiu čakajúcu úlohu (podľa poradia skupín, potom podľa príchodu). Volať pod JOB_LOCK."""
-    if JOB["bezi"]:
-        return
-    kandidati = [q for q in _zoradena() if not q.get("pozastavena")]
-    if not kandidati:
-        return
-    q = kandidati[0]
-    if not automat.zamkni(q["nazov"]):
-        i = automat.zamok_info()   # zámok drží mŕtvy/náš vlastný zabudnutý záznam: uvoľni ho, inak úloha počká
-        if i and (i.get("mrtvy") or i.get("pid") == os.getpid()):
-            automat.odomkni()
-        if not automat.zamkni(q["nazov"]):
-            return
+def _bezia_locked() -> list[dict]:
+    return [d for d in (JOB, JOB_B) if d["bezi"]]
+
+
+def _spusti_locked(q: dict, st: dict) -> None:
     QUEUE.remove(q)
-    JOB.update(id=JOB["id"] + 1, nazov=q["nazov"], akcia=q["akcia"], piesen=q["piesen"], skupina=q["skupina"], bezi=True,
-               pauzovatelna=q["skupina"] in PAUZOVATELNE, krok="Spúšťam …", pokrok=None, riadky=[], vysledok="", sprava="",
-               fronta=_fronta_snimka())
-    JOB.pop("dovod_konca", None)
-    threading.Thread(target=_run_locked, args=(q["nazov"], q["steps"], q["akcia"], q), daemon=True).start()
+    st.update(id=st["id"] + 1, nazov=q["nazov"], akcia=q["akcia"], piesen=q["piesen"], skupina=q["skupina"], bezi=True,
+              pauzovatelna=q["skupina"] in PAUZOVATELNE, krok="Spúšťam …", pokrok=None, riadky=[], vysledok="", sprava="")
+    st.pop("dovod_konca", None)
+    JOB["fronta"] = _fronta_snimka()
+    threading.Thread(target=_run_locked, args=(q["nazov"], q["steps"], q["akcia"], q, st), daemon=True).start()
+
+
+def _pump_locked() -> None:
+    """Spustí čakajúce úlohy podľa poradia skupín (potom podľa príchodu). Hlavná dráha berie zámok automatiky; vedľajšia dráha
+    spustí popri bežiacej úlohe len takú, ktorá s ňou smie bežať súbežne (SUBEZNE). Volať pod JOB_LOCK."""
+    for q in [x for x in _zoradena() if not x.get("pozastavena")]:
+        bezia = _bezia_locked()
+        if all(smu_spolu(q["skupina"], d["skupina"]) for d in bezia if d.get("skupina")) and len(bezia) < 2:
+            if not JOB["bezi"]:
+                if not automat.zamkni(q["nazov"]):
+                    i = automat.zamok_info()   # zámok drží mŕtvy/náš vlastný zabudnutý záznam: uvoľni ho, inak úloha počká
+                    if i and (i.get("mrtvy") or i.get("pid") == os.getpid()):
+                        automat.odomkni()
+                    if not automat.zamkni(q["nazov"]):
+                        continue
+                _spusti_locked(q, JOB)
+                continue
+            if not JOB_B["bezi"] and not JOB.get("dovod_konca"):
+                _spusti_locked(q, JOB_B)
 
 
 def pump() -> None:
@@ -1188,15 +1213,18 @@ def pump() -> None:
         _pump_locked()
 
 
-def _vytlac_locked() -> bool:
-    """Ak čaká dôležitejšia úloha než bežiace (pozastaviteľné) sťahovanie, sťahovanie sa preruší. Volať pod JOB_LOCK."""
-    if not JOB["bezi"] or JOB.get("dovod_konca") or JOB.get("skupina") not in PAUZOVATELNE:
-        return False
-    mine = prio_skupiny(JOB["skupina"])
-    if any(prio_skupiny(q["skupina"]) < mine and not q.get("pozastavena") for q in QUEUE):
-        JOB["dovod_konca"] = "prerusene"
-        return True
-    return False
+def _vytlac_locked() -> list[dict]:
+    """Ak čaká dôležitejšia úloha, ktorá s bežiacou pozastaviteľnou (sťahovanie) nesmie bežať súbežne, sťahovanie sa preruší
+    (po dôležitejšej úlohe sa obnoví). Vráti dráhy, ktoré treba ukončiť. Volať pod JOB_LOCK."""
+    out = []
+    for d in _bezia_locked():
+        if d.get("dovod_konca") or d.get("skupina") not in PAUZOVATELNE:
+            continue
+        mine = prio_skupiny(d["skupina"])
+        if any(prio_skupiny(q["skupina"]) < mine and not q.get("pozastavena") and not smu_spolu(q["skupina"], d["skupina"]) for q in QUEUE):
+            d["dovod_konca"] = "prerusene"
+            out.append(d)
+    return out
 
 
 def fronta_tick(every_s: float = 15) -> None:
@@ -1211,7 +1239,7 @@ def fronta_tick(every_s: float = 15) -> None:
 
 def start_job(akcia: str, piesen: str = "") -> tuple[bool, str]:
     """Spustí úlohu, alebo ju zaradí do spoločnej fronty (už nič neodmieta). Správa „Zaradené …“ = čaká."""
-    zabit = False
+    zabit: list[dict] = []
     with JOB_LOCK:
         nazov, steps = job_steps(akcia, piesen)
         q = next((x for x in QUEUE if x["akcia"] == akcia and x["piesen"] == piesen), None)   # rovnaká úloha už čaká
@@ -1226,8 +1254,8 @@ def start_job(akcia: str, piesen: str = "") -> tuple[bool, str]:
             res = (True, f"Zaradené do fronty ({poradie}.): {nazov}.")
         else:
             res = (True, nazov)
-    if zabit:
-        _koniec("prerusene")
+    for d in zabit:
+        _koniec("prerusene", st=d)
     return res
 
 
@@ -1237,34 +1265,32 @@ def priority_stav() -> dict:
     with JOB_LOCK:
         for q in QUEUE:
             cakaju[q["skupina"]] = cakaju.get(q["skupina"], 0) + 1
+        draha_b = {k: JOB_B.get(k) for k in ("bezi", "nazov", "krok", "pokrok", "skupina", "vysledok", "sprava")}
     return {"poradie": [{"id": k, "nazov": SKUPINY[k][0], "cakaju": cakaju.get(k, 0), "pauzovatelna": k in PAUZOVATELNE} for k in n["poradie"]],
             "limity_min": {a: int(job_limit_s(a) // 60) for a in sorted({*LIMIT_MIN, *n["limity_min"]})},
-            "predvolene": n["poradie"] == PREDVOLENE_PORADIE, "bezi_pauzovatelna": bool(JOB.get("bezi") and JOB.get("pauzovatelna"))}
+            "predvolene": n["poradie"] == PREDVOLENE_PORADIE, "bezi_pauzovatelna": bool(JOB.get("bezi") and JOB.get("pauzovatelna")),
+            "subezne": [[SKUPINY[a][0], SKUPINY[b][0]] for a, b in n["subezne"]], "draha_b": draha_b}
 
 
 def fronta_akcia(body: dict) -> dict:
     """Ovládanie fronty z karty Stav: poradie skupín, zrušiť/pozastaviť/obnoviť, uvoľniť zámok, limity."""
-    akcia, zabit = body.get("akcia", ""), None
-    if akcia == "poradie":
-        uloz_fronta_nastavenie(poradie=[str(x) for x in body.get("poradie") or []])
+    akcia, zabit = body.get("akcia", ""), []
+    draha = JOB_B if body.get("draha") == "b" else JOB
+    if akcia in ("poradie", "predvolene"):
+        uloz_fronta_nastavenie(poradie=PREDVOLENE_PORADIE if akcia == "predvolene" else [str(x) for x in body.get("poradie") or []])
         with JOB_LOCK:   # zmena platí aj pre už čakajúce úlohy; pozastaviteľné sťahovanie ustúpi dôležitejšej
-            zabit = _vytlac_locked()
-            JOB["fronta"] = _fronta_snimka()
-    elif akcia == "predvolene":
-        uloz_fronta_nastavenie(poradie=PREDVOLENE_PORADIE)
-        with JOB_LOCK:
             zabit = _vytlac_locked()
             JOB["fronta"] = _fronta_snimka()
     elif akcia == "limity":
         uloz_fronta_nastavenie(limity_min=body.get("limity_min") or {})
     elif akcia in ("zrus_beziacu", "pozastav_beziacu"):
         with JOB_LOCK:
-            if not JOB["bezi"] or JOB.get("dovod_konca"):
+            if not draha["bezi"] or draha.get("dovod_konca"):
                 return {"ok": False, "sprava": "Nič nebeží."}
-            if akcia == "pozastav_beziacu" and not JOB.get("pauzovatelna"):
+            if akcia == "pozastav_beziacu" and not draha.get("pauzovatelna"):
                 return {"ok": False, "sprava": "Túto úlohu sa nedá pozastaviť, len zrušiť."}
-            JOB["dovod_konca"] = "zrusene" if akcia == "zrus_beziacu" else "pozastavene"
-            zabit = True
+            draha["dovod_konca"] = "zrusene" if akcia == "zrus_beziacu" else "pozastavene"
+            zabit = [draha]
     elif akcia in ("zrus", "pozastav", "obnov"):
         with JOB_LOCK:
             q = next((x for x in QUEUE if x["seq"] == body.get("id")), None)
@@ -1274,8 +1300,8 @@ def fronta_akcia(body: dict) -> dict:
                 QUEUE.remove(q)
             else:
                 q["pozastavena"] = akcia == "pozastav"
+            zabit = _vytlac_locked() if akcia == "obnov" else []
             JOB["fronta"] = _fronta_snimka()
-            zabit = _vytlac_locked() if akcia == "obnov" else None
             _pump_locked()
     elif akcia == "uvolni_zamok":
         i = automat.zamok_info()
@@ -1288,8 +1314,8 @@ def fronta_akcia(body: dict) -> dict:
             _pump_locked()
     else:
         return {"ok": False, "sprava": "neznáma akcia"}
-    if zabit:
-        _koniec(JOB.get("dovod_konca") or "prerusene")
+    for d in zabit:
+        _koniec(d.get("dovod_konca") or "prerusene", st=d)
     return {"ok": True, "sprava": "Hotovo."}
 
 
@@ -2201,6 +2227,10 @@ async function loadStav(){const j=await get('/api/stav');if(j.chyba){$('st-cas')
  if(j.behy.length>1)h+='<div class="mut">'+j.behy.map(x=>`${FAZ_IC[x.faza]||'⚙️'} ${esc(x.nazov)}${x.celkom?` ${x.hotovo||0}/${x.celkom}`:''}`).join(' · ')+'</div>';
  const pz=b.zdroj==='panel'&&b.bezi;
  if(pz)h+=`<div class="row"><button class="btn" onclick="fr({akcia:'zrus_beziacu'})">Zrušiť bežiacu úlohu</button>${j.priority.bezi_pauzovatelna?`<button class="btn" onclick="fr({akcia:'pozastav_beziacu'})">Pozastaviť sťahovanie</button>`:''}</div>`;
+ const db=j.priority.draha_b;
+ if(db&&db.bezi)h+=`<div class="mut">Súbežne beží (ľahká úloha popri sťahovaní): <b>${esc(db.nazov)}</b> · ${esc(db.krok||'')} <button class="btn" onclick="fr({akcia:'zrus_beziacu',draha:'b'})">Zrušiť</button></div>`;
+ else if(db&&db.vysledok&&db.nazov)h+=`<div class="mut">Súbežná úloha „${esc(db.nazov)}“: ${db.vysledok==='ok'?'✅ hotovo':esc(db.sprava)}</div>`;
+ if(j.priority.subezne.length)h+=`<div class="mut">Súbežne smú bežať: ${j.priority.subezne.map(x=>esc(x[0])+' + '+esc(x[1])).join(' · ')}. Ostatné idú po jednej (render, náhrady a sťahovanie s CLIP sa neprekrývajú).</div>`;
  const zk=b.zamok;
  if(zk&&zk.nazov)h+=`<div class="mut">Zámok drží: <b>${esc(zk.nazov)}</b>${zk.pid?' (proces '+zk.pid+(zk.zije===false?', už nežije':'')+')':''}${zk.od_s!=null?', už '+Math.round(zk.od_s/60)+' min':''}, posledný tep pred ${zk.tep_s} s${zk.mrtvy?' · <b style="color:#e67e22">mŕtvy zámok, uvoľní sa sám</b>':''}${!b.bezi?` <button class="btn" onclick="fr({akcia:'uvolni_zamok'})">Uvoľniť zámok</button>`:''}</div>`;
  if((j.fronta||[]).length)h+='<div><b>Vo fronte (čaká na dokončenie bežiacej úlohy)</b><ol>'+j.fronta.map(f=>`<li>${esc(f.nazov)}${f.pozastavena?' <span class="mut">(pozastavená)</span>':''} <button class="btn" onclick="fr({akcia:'${f.pozastavena?'obnov':'pozastav'}',id:${f.id}})">${f.pozastavena?'▶ Obnoviť':'⏸ Pozastaviť'}</button> <button class="btn" onclick="fr({akcia:'zrus',id:${f.id}})">✖ Zrušiť</button></li>`).join('')+'</ol></div>';

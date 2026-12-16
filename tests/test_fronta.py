@@ -45,6 +45,7 @@ class FrontaZaklad(unittest.TestCase):
         for k in ("dovod_konca", "znova", "skupina"):
             gui.JOB.pop(k, None)
         gui.JOB.update(bezi=False, fronta=[])
+        gui.JOB_B.update(bezi=False)
         self.tmp = tempfile.TemporaryDirectory()
         self.spustene = []
         self.p = [mock.patch.object(gui, "job_steps", lambda a, p="": (f"Úloha {a}", [("krok", ["x"], False)])),
@@ -61,6 +62,7 @@ class FrontaZaklad(unittest.TestCase):
         gui.QUEUE.clear()
         gui.JOB.pop("dovod_konca", None)
         gui.JOB.update(bezi=False, fronta=[])
+        gui.JOB_B.update(bezi=False)
 
 
 class TestFronta(FrontaZaklad):
@@ -120,9 +122,27 @@ class TestFronta(FrontaZaklad):
         gui.start_job("zabery")
         self.assertTrue(gui.JOB["pauzovatelna"])
         with mock.patch.object(gui, "_koniec") as k:
-            gui.start_job("buffer")
+            gui.start_job("nahrad", "s")
         self.assertEqual(gui.JOB["dovod_konca"], "prerusene")
         k.assert_called_once()
+
+    def test_lahka_uloha_bezi_suzbezne_so_stahovanim(self):
+        gui.start_job("zabery")
+        with mock.patch.object(gui, "_koniec") as k:
+            ok, msg = gui.start_job("buffer")
+        k.assert_not_called()
+        self.assertTrue(gui.JOB_B["bezi"])
+        self.assertEqual(msg, "Úloha buffer")
+        self.assertEqual(self.spustene, ["zabery", "buffer"])
+        ok, msg = gui.start_job("nahrad", "s")       # náhrada (ffmpeg) sa so sťahovaním (CLIP) neprekrýva
+        self.assertTrue(msg.startswith("Zaradené"))
+        self.assertEqual(gui.JOB["dovod_konca"], "prerusene")
+
+    def test_tazke_ulohy_nebezia_naraz(self):
+        gui.start_job("tyzden")
+        gui.start_job("nahrad", "s")
+        self.assertFalse(gui.JOB_B["bezi"])
+        self.assertEqual(len(gui.QUEUE), 1)
 
     def test_nizsia_uloha_nepreruší(self):
         gui.fronta_akcia({"akcia": "poradie", "poradie": ["stahovanie"]})   # používateľ dal sťahovaniu prednosť
@@ -208,6 +228,28 @@ class TestBehPodprocesu(FrontaZaklad):
         self.assertFalse(gui.QUEUE[0]["pozastavena"])
 
 
+class TestDatabaza(unittest.TestCase):
+    def test_wal_a_opakovanie_zapisu(self):
+        import sqlite3
+        import zabery
+        with tempfile.TemporaryDirectory() as d:
+            con = zabery.connect(Path(d) / "k.sqlite")
+            self.assertEqual(con.execute("PRAGMA journal_mode").fetchone()[0], "wal")
+            volania = []
+
+            def zapis():
+                volania.append(1)
+                if len(volania) < 3:
+                    raise sqlite3.OperationalError("database is locked")
+                return "ok"
+            with mock.patch.object(fronta.time, "sleep", lambda s: None):
+                self.assertEqual(fronta.s_opakovanim(zapis, con), "ok")
+            self.assertEqual(len(volania), 3)
+            with self.assertRaises(sqlite3.OperationalError):   # iná chyba sa neopakuje
+                fronta.s_opakovanim(lambda: (_ for _ in ()).throw(sqlite3.OperationalError("no such table: x")), con)
+            con.close()
+
+
 class TestZasekntyZamok(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -252,7 +294,8 @@ class TestZasekntyZamok(unittest.TestCase):
         with mock.patch.object(automat, "ZAMOK", self.f), mock.patch.object(gui, "JOB_LOCK", threading.Lock()), \
                 mock.patch.object(gui.threading, "Thread", lambda target, args, daemon: mock.Mock(start=lambda: None)), \
                 mock.patch.object(gui, "job_steps", lambda a, p="": ("Buffer", [])):
-            gui.JOB["bezi"] = False
+            gui.JOB.update(bezi=False, skupina="")
+            gui.JOB_B.update(bezi=False)
             gui.start_job("buffer")           # zámok drží náš vlastný zabudnutý záznam, nesmie sa zaseknúť
             self.assertTrue(gui.JOB["bezi"])
         gui.JOB["bezi"] = False
