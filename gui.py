@@ -1569,6 +1569,7 @@ td,th{padding:6px;border-bottom:1px solid var(--line);text-align:left;vertical-a
 <section id="stav"><h2>Stav <span class="mut" id="st-cas" style="font-size:13px"></span></h2>
 <div class="card" id="st-ver"></div><div class="card" id="st-beh"></div>
 <div class="card" id="st-blok" hidden></div>
+<div class="card" id="st-odh"></div>
 <div class="grid" style="margin-bottom:12px"><div class="card" id="st-kat"></div><div class="card" id="st-dav"></div></div>
 <div class="card" id="st-cis"></div>
 <div class="card" id="st-err"></div></section>
@@ -1917,6 +1918,9 @@ async function loadStav(){const j=await get('/api/stav');if(j.chyba){$('st-cas')
  if(j.procesy.length)h+=`<div class="mut">Živé procesy: ${j.procesy.map(p=>`${esc(p.druh)} #${p.pid}`).join(', ')}</div>`;
  h+='<div class="row mut">'+j.fazy.map(f=>{const on=b.bezi&&b.faza===f.k,pb=j.posledne_behy[f.k];return `<span style="padding:3px 9px;border-radius:12px;background:${on?'var(--ac)':'#333'};color:${on?'#fff':'inherit'}">${FAZ_IC[f.k]} ${esc(f.n)}${pb?` <small>(posledne ${esc(pb.cas.slice(5))}${pb.vysledok==='chyba'?' ❌':''})</small>`:''}</span>`}).join('')+'</div>';
  $('st-beh').innerHTML=h;
+const OR=x=>`<p><b>${esc(x.nazov)}</b><br><span class="mut">${esc(x.text)}</span></p>`,od=j.odhad;
+ $('st-odh').innerHTML='<b>Kedy čo dobehne (orientačne)</b>'+(od.behy.length?'<div><b>Beží</b>'+od.behy.map(x=>OR({nazov:(FAZ_IC[x.faza]||'⚙️')+' '+x.nazov,text:x.text})).join('')+'</div>':'<p class="mut">Teraz nič nebeží.</p>')+
+  (od.ty.length?'<div><b>Čaká na teba</b>'+od.ty.map(OR).join('')+'</div>':'')+(od.plan.length?'<div><b>Plánované</b>'+od.plan.map(OR).join('')+'</div>':'')+`<div class="mut">${esc(od.poznamka)}</div>`;
  $('st-blok').hidden=!j.blokatory.length;$('st-blok').innerHTML='<b>⛔ Blokuje</b>'+j.blokatory.map(x=>`<p>${esc(x.text)} <a href="#" onclick="tab('${x.kam}');return false">otvoriť</a></p>`).join('');
  const k=j.katalog,pc=k.spolu?Math.round(100*k.otagovane/k.spolu):0;
  $('st-kat').innerHTML=`<b>Katalóg záberov</b>${k.stav!=='ok'?`<p class="mut">${esc(k.stav)}</p>`:''}<p>Klipov: <b>${k.spolu}</b> · ÁNO ${k.ano} · čaká na hlas ${k.caka_na_hlas}</p>

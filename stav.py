@@ -16,6 +16,7 @@ import time
 from pathlib import Path
 
 import beh
+import odhad
 
 ROOT = Path(__file__).resolve().parent
 try:  # čas kódu v okamihu, keď sa panel spustil (ak je súbor novší, panel beží starší kód)
@@ -293,6 +294,39 @@ def blokatory(cfg: dict) -> list[dict]:
     return out
 
 
+def odhady(cfg: dict, job: dict, beh_panel: bool, fz: str, zive: list[dict], k: dict, d: dict, root: Path, now: dt.datetime,
+           bd: Path | None = None) -> dict:
+    """Orientačné odhady dokončenia: bežiace úlohy, kroky na používateľovi, plánované termíny. Iba výpočet, nič nemení."""
+    t = time.time()
+    rows = beh.posledne(bd)
+    behy = []
+    try:
+        pk = job.get("pokrok")
+        if beh_panel:
+            kk = (job.get("krok") or "").split(":")[0]
+            behy.append(odhad.odhad_ulohy(job.get("nazov") or "Úloha panela", fz, pk[0] if pk else None, pk[1] if pk else None,
+                                          ("panel", job.get("id"), kk, pk[1] if pk else None), t, now, rows))
+        for r in zive:
+            behy.append(odhad.odhad_ulohy(r.get("nazov") or "Beh", r.get("faza", ""), r.get("hotovo"), r.get("celkom"),
+                                          (r.get("pid"), r.get("krok"), r.get("celkom")), t, now, rows, r.get("start", "")))
+    except Exception:  # noqa: BLE001
+        pass
+    ty = []
+    try:
+        pc = odhad.pocty_hlasov()
+        ty += odhad.odhad_hlasov(k.get("caka_na_hlas", 0), pc["hlasov"], pc["tempo"])
+        try:
+            import gui
+            rezim, okno = gui.schvalovanie(cfg)
+        except Exception:  # noqa: BLE001
+            rezim, okno = "", None
+        ty.append(odhad.odhad_videi(d.get("caka_na_schvalenie", 0), rezim, okno))
+    except Exception:  # noqa: BLE001
+        pass
+    return {"behy": behy, "ty": ty, "plan": odhad.odhad_planu(cfg, root, now),
+            "poznamka": "Odhady sú orientačné: rátajú sa z reálneho tempa doterajšieho postupu a z predošlých behov, nie sú sľub."}
+
+
 def prehlad(cfg: dict, job: dict, root: Path = ROOT, now: dt.datetime | None = None, bd: Path | None = None) -> dict:
     import automat
     import dennik
@@ -342,12 +376,14 @@ def prehlad(cfg: dict, job: dict, root: Path = ROOT, now: dt.datetime | None = N
         log_dt, log_cas = None, ""
     log_r = posledne_chyby(log)
     log_stary = bool(log_dt and log_dt < lim)
+    kat, dav = katalog(), davky(cfg, root)
     return {"teraz": now.isoformat(timespec="seconds").replace("T", " "), "beh": beh_, "fazy": [{"k": k, "n": n} for k, n, _ in FAZY],
             "behy": [{"pid": r["pid"], "faza": r.get("faza", ""), "nazov": r.get("nazov", ""), "krok": r.get("krok", ""),
                       "hotovo": r.get("hotovo"), "celkom": r.get("celkom"), "od": r.get("bezi_od", ""), "zdroj": r.get("zdroj", "")}
                      for r in zive],
             "procesy": procesy, "posledne_behy": posledne_behy(cfg, root, now, bd),
-            "katalog": katalog(), "cistenie": cistenie(root), "davky": davky(cfg, root), "buffer": fronta_buffer(cfg),
+            "katalog": kat, "cistenie": cistenie(root), "davky": dav, "buffer": fronta_buffer(cfg),
+            "odhad": odhady(cfg, job, beh_panel, fz, zive, kat, dav, root, now, bd),
             "chyby": {"denník": nove, "stare": stare, "log": [] if log_stary else log_r, "log_stary": log_r if log_stary else [],
                       "log_cas": log_cas, "hranica_h": CHYBA_STARA_H},
             "blokatory": blokatory(cfg), "verzia": verzia(root)}
