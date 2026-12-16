@@ -18,6 +18,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 LOG = ROOT / "app.log"
+EXE = sys.executable   # pythonw.exe (quiet_console ho neskôr pre podprocesy zmení na python.exe); reštart ide cez tento
 
 
 def quiet_console() -> None:
@@ -140,6 +141,13 @@ def main() -> None:
     for k, v in gui.read_env().items():
         os.environ.setdefault(k, v)
     url = f"http://127.0.0.1:{gui.PORT}/"
+    gui.SPUSTAC[:] = [EXE, str(ROOT / "app.pyw")]
+    if "--restart" in sys.argv:   # reštart po samoaktualizácii: okno je otvorené, len sa znova pripojí
+        for _ in range(30):
+            if not panel_running(url):
+                break
+            time.sleep(1)
+        return main_start(gui, url, okno=False)
     if panel_running(url):  # druhý klik na ikonu alebo ešte beží starý panel v čiernom okne
         stary, ulohu = stary_panel_bezi(url)
         if stary and not ulohu:     # kód na disku je novší než ten v bežiacom paneli: starý sa vypne a spustí sa nový
@@ -152,10 +160,17 @@ def main() -> None:
     main_start(gui, url)
 
 
-def main_start(gui, url: str) -> None:
-    try:
-        srv = gui.make_server(gui.PORT)
-    except OSError as e:
+def main_start(gui, url: str, okno: bool = True) -> None:
+    srv = None
+    for pokus in range(1 if okno else 30):   # po reštarte môže port ešte chvíľu držať starý panel
+        try:
+            srv = gui.make_server(gui.PORT)
+            break
+        except OSError as e:
+            chyba = e
+            time.sleep(1)
+    if srv is None:
+        e = chyba
         if panel_running(url):  # aplikácia (alebo starý panel) už beží: len otvor okno
             print("panel už beží, otváram okno")
             open_window(url)
@@ -163,12 +178,20 @@ def main_start(gui, url: str) -> None:
             message(f"Panel sa nedá spustiť: port {gui.PORT} používa iný program.\n\n{e}\n\n"
                     f"Reštartuj počítač a skús znova. Podrobnosti sú v {LOG}.")
         return
+    gui.SERVER = srv
     th = threading.Thread(target=srv.serve_forever, daemon=True)
     th.start()
-    threading.Thread(target=gui.buffer_auto, daemon=True).start()
-    print(f"panel beží na {url}")
-    open_window(url)
+    gui.spusti_na_pozadi()   # synchronizácia, samoaktualizácia, fronta, strážca, čistenie, Buffer
+    print(f"panel beží na {url}" + ("" if okno else " (po aktualizácii)"))
     t0 = time.time()
+    if not okno:   # otvorené okno sa ozve samo (minimalizované zriedkavejšie); keď sa neozve, otvorí sa nové
+        while not gui.LAST_SEEN and time.time() - t0 < 150:
+            time.sleep(1)
+        if not gui.LAST_SEEN:
+            print("okno sa po reštarte neozvalo, otváram nové")
+            okno, t0 = True, time.time()
+    if okno:
+        open_window(url)
     while not gui.LAST_SEEN and time.time() - t0 < 40:  # čakám, kým sa okno ozve
         time.sleep(0.5)
     if not gui.LAST_SEEN:

@@ -40,6 +40,7 @@ ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tools"))
 
+import aktualizacia  # noqa: E402
 import audit  # noqa: E402
 import automat  # noqa: E402
 import bezpecnost  # noqa: E402
@@ -1857,6 +1858,90 @@ def git_auto(every_h: float = 1 / 3) -> None:
         time.sleep(every_h * 3600)
 
 
+SERVER = None        # bežiaci server panela (kvôli reštartu po aktualizácii)
+SPUSTAC: list[str] = []   # príkaz, ktorým sa panel spustí znova (nastaví app.pyw alebo main())
+
+
+def panel_zaneprazdneny() -> str:
+    """Čo práve beží (úloha panela, fronta, automatika so zámkom) – vtedy sa kód nemení ani panel nereštartuje."""
+    if JOB.get("bezi"):
+        return JOB.get("nazov") or "úloha"
+    if JOB_B.get("bezi"):
+        return JOB_B.get("nazov") or "úloha"
+    if QUEUE:
+        return "úlohy vo fronte"
+    try:
+        return automat.zamok_drzi()
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def nova_verzia_ide() -> str:
+    """Skúška pred reštartom: nová verzia sa musí dať načítať (inak by sa panel po reštarte nespustil). '' = v poriadku."""
+    if aktualizacia.zmenene_od_startu(ROOT, "requirements.txt") and sys.prefix != getattr(sys, "base_prefix", sys.prefix):
+        subprocess.run([sys.executable, "-m", "pip", "install", "-q", "-r", "requirements.txt"], cwd=ROOT,
+                       capture_output=True, timeout=1800)
+    try:
+        r = subprocess.run([sys.executable, "-c", "import gui, stav, automat"], cwd=ROOT, capture_output=True, text=True,
+                           encoding="utf-8", errors="replace", timeout=180)
+    except (OSError, subprocess.SubprocessError) as e:
+        return str(e)
+    return "" if r.returncode == 0 else (r.stderr or r.stdout).strip()[-300:]
+
+
+def restartuj_panel() -> None:
+    """Spustí panel znova s novým kódom. Okno ostane otvorené (pýta sa toho istého portu) a samo sa obnoví."""
+    print(f"{dt.datetime.now():%H:%M:%S} reštart panela po aktualizácii")
+    srv = SERVER
+    if srv is not None:
+        srv.shutdown()
+        srv.server_close()
+    if os.environ.get("INVOCATION_ID"):   # systemd služba (VM): Restart=always ho spustí znova sám
+        os._exit(0)
+    cmd = (SPUSTAC or [sys.executable, str(ROOT / "gui.py"), "--bez-prehliadaca"]) + ["--restart"]
+    kw: dict = {"cwd": ROOT, "close_fds": True}
+    if os.name == "nt":
+        kw["creationflags"] = 0x00000008 | 0x00000200   # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
+    else:
+        kw["start_new_session"] = True
+    subprocess.Popen(cmd, **kw)
+    os._exit(0)
+
+
+def aktualizacia_krok() -> dict:
+    """Jedna kontrola: stiahne main (len dopredu), a keď sa zmenil kód a nič nebeží, reštartuje panel."""
+    if (co := panel_zaneprazdneny()):
+        return aktualizacia._zapis_stav(ROOT, odlozene=f"{aktualizacia.teraz()} · beží {co}")
+    r = aktualizacia.aktualizuj(ROOT)
+    aktualizacia._zapis_stav(ROOT, odlozene="")
+    zmeny = aktualizacia.treba_restart(ROOT)
+    if zmeny and not panel_zaneprazdneny():
+        if (chyba := nova_verzia_ide()):
+            return aktualizacia._zapis_stav(ROOT, vysledok="chyba", sprava="Nová verzia sa nedá spustiť, panel ostáva na starej: " + chyba)
+        aktualizacia._zapis_stav(ROOT, restart=aktualizacia.teraz())
+        restartuj_panel()
+    return r
+
+
+def aktualizacia_auto(every_min: float = 10) -> None:
+    """Kým panel beží: pri štarte a potom každých 10 minút aktualizácia z main (keď niečo beží, skúša každú minútu)."""
+    aktualizacia.zapamataj(ROOT)
+    time.sleep(15)
+    while True:
+        r = {}
+        try:
+            r = aktualizacia_krok()
+        except Exception as e:  # noqa: BLE001
+            print("aktualizácia zlyhala:", e)
+        time.sleep(60 if panel_zaneprazdneny() else every_min * 60)
+
+
+def spusti_na_pozadi() -> None:
+    """Vlákna, ktoré bežia, kým beží panel (rovnako z app.pyw aj z gui.py)."""
+    for f in (buffer_auto, cistenie_auto, git_auto, straz_auto, fronta_tick, aktualizacia_auto):
+        threading.Thread(target=f, daemon=True).start()
+
+
 def auto_prehlad(cfg: dict) -> dict:
     """Prehľad automatiky pre kartu + stav fronty Buffera a čas posledného doplnenia."""
     return automat.prehlad() | {"buffer": buffer_status(cfg)}
@@ -1918,21 +2003,26 @@ def main() -> None:
     os.chdir(ROOT)
     for k, v in read_env().items():
         os.environ.setdefault(k, v)
+    global SERVER
     url = f"http://127.0.0.1:{PORT}/"
-    try:
-        srv = make_server(PORT)
-    except OSError:  # panel už beží (druhý dvojklik): len otvor prehliadač
-        import webbrowser
-        webbrowser.open(url)
-        return
-    threading.Thread(target=buffer_auto, daemon=True).start()
-    threading.Thread(target=cistenie_auto, daemon=True).start()
-    threading.Thread(target=git_auto, daemon=True).start()
-    threading.Thread(target=straz_auto, daemon=True).start()
-    threading.Thread(target=fronta_tick, daemon=True).start()
+    restart = "--restart" in sys.argv
+    SPUSTAC[:] = [sys.executable, str(ROOT / "gui.py"), *[a for a in sys.argv[1:] if a != "--restart"]]
+    for pokus in range(30 if restart else 1):   # po reštarte môže starý panel ešte chvíľu držať port
+        try:
+            srv = make_server(PORT)
+            break
+        except OSError:
+            if pokus < (29 if restart else 0):
+                time.sleep(1)
+                continue
+            import webbrowser   # panel už beží (druhý dvojklik): len otvor prehliadač
+            webbrowser.open(url)
+            return
+    SERVER = srv
+    spusti_na_pozadi()
     print(f"LaVide ovládací panel beží na {url}")
     print("Toto okno nechaj otvorené (môžeš ho minimalizovať). Zavrieš ho tlačidlom Vypnúť v paneli.")
-    if "--bez-prehliadaca" not in sys.argv:
+    if "--bez-prehliadaca" not in sys.argv and not restart:
         import webbrowser
         threading.Timer(0.8, lambda: webbrowser.open(url)).start()
     try:
@@ -2353,7 +2443,7 @@ async function loadDen(){const j=await get('/api/dennik');const ic={ok:'✅',poz
 const FAZ_IC={stahovanie:'⬇️',tagovanie:'🏷️',rezanie:'✂️',render:'🎬',planovanie:'🗓️'};
 async function loadStav(){const j=await get('/api/stav');if(j.chyba){$('st-cas').textContent=j.chyba;return}
  $('st-cas').textContent='· aktualizované '+j.teraz.slice(11)+' (obnovuje sa každé 3 s)';const v=j.verzia,b=j.beh;
- $('st-ver').innerHTML=`<b>Verzia panela:</b> ${esc(v.commit||'bez git')} · kód z ${esc(v.cas_commitu||v.cas_suboru||'?')} <span class="mut">(súbory zmenené ${esc(v.cas_suboru||'?')})</span>`+(v.bezi_stary?' <b style="color:#e67e22">⚠ panel beží starší kód, zavri a otvor ho znova</b>':'');
+ $('st-ver').innerHTML=`<b>Verzia panela:</b> ${esc(v.commit||'bez git')} · kód z ${esc(v.cas_commitu||v.cas_suboru||'?')} <span class="mut">(súbory zmenené ${esc(v.cas_suboru||'?')})</span>`+(v.bezi_stary?' <b style="color:#e67e22">⚠ panel beží starší kód, reštartuje sa sám, keď nič nebeží</b>':'')+akHtml(v);
  let h='<b>Čo práve beží</b>';
  h+=b.bezi?`<p style="font-size:17px">${FAZ_IC[b.faza]||'⚙️'} ${esc(b.nazov)}<br><span class="mut">${esc(b.krok)}${b.od?' · od '+esc(b.od):''}${b.zdroj==='tep'?' · spustené z príkazového riadka/automatiky':b.zdroj==='proces'?' · zistené podľa procesu':''}</span></p>`+(b.percent!=null?`<div class="bar"><i style="width:${b.percent}%"></i></div><div class="mut">${b.hotovo}/${b.celkom} (${b.percent} %)</div>`:'<div class="bar"><i style="width:15%"></i></div>'):
   `<p class="mut">Nič nebeží.${b.na_pozadi?` Na pozadí (automatika): <b>${esc(b.na_pozadi)}</b>.`:''}${b.posledny_vysledok?` Posledná úloha: ${b.posledny_vysledok==='ok'?'✅ hotovo':'❌ '+esc(b.sprava)}.`:''}</p>`;
@@ -2392,8 +2482,11 @@ const OR=x=>`<p><b>${esc(x.nazov)}</b><br><span class="mut">${esc(x.text)}</span
   (e.log.length?`<details><summary class="mut">app.log (zmenený ${esc(e.log_cas)})</summary><pre>${esc(e.log.join('\n'))}</pre></details>`:'')+
   ((e.stare.length||e.log_stary.length)?`<details><summary class="mut">Staré chyby (staršie než ${e.hranica_h} h, už neplatia)</summary>${e.stare.slice().reverse().map(ch).join('')}${e.log_stary.length?`<pre>${esc(e.log_stary.join('\n'))}</pre>`:''}</details>`:'')}
 async function cistiTeraz(ukaz){const j=await post('/api/cistenie',{ukaz:ukaz});$('cis-msg').textContent=j.sprava||''}
-async function loadVer(){const v=await get('/api/verzia');$('ver').innerHTML=`verzia <b>${esc(v.commit||'?')}</b> · kód ${esc(v.cas_commitu||v.cas_suboru||'?')}`+(v.bezi_stary?' <b style="color:#e67e22">⚠ starší kód v pamäti</b>':'')}
-setInterval(()=>{if(curTab==='stav'&&!document.hidden)loadStav()},3000);loadVer();setInterval(loadVer,30000);
+function akHtml(v){const a=v.aktualizacia||{},ok={aktualne:'✅ aktuálne',aktualizovane:'✅ aktualizované',zablokovane:'⚠️ zastavené',chyba:'❌ chyba',bez_git:'vypnutá'};
+ return `<div class="mut">Vetva: <b>${esc(v.vetva||'?')}</b>${v.vetva&&v.vetva!=='main'?' <b style="color:#e67e22">(nie main)</b>':''} · Posledná kontrola aktualizácie: <b>${esc((a.posledna_kontrola||'ešte nebola').replace('T',' '))}</b>${a.vysledok?' · '+(ok[a.vysledok]||esc(a.vysledok)):''}${a.sprava?' · '+esc(a.sprava):''}${a.posledna_aktualizacia?` · naposledy aktualizované ${esc(a.posledna_aktualizacia.replace('T',' '))} (${esc(a.z||'')} → ${esc(a.na||'')})`:''}${a.odlozene?` · odložené ${esc(a.odlozene.replace('T',' '))}`:''} <span>(kontroluje sa sám pri štarte a každých 10 min)</span></div>`}
+let VER0='';async function loadVer(){const v=await get('/api/verzia');if(v.nacitany){if(VER0&&VER0!==v.nacitany){location.reload();return}VER0=v.nacitany}
+ const a=v.aktualizacia||{};$('ver').innerHTML=`verzia <b>${esc(v.commit||'?')}</b> · kód ${esc(v.cas_commitu||v.cas_suboru||'?')}`+(a.posledna_kontrola?` · kontrola ${esc(a.posledna_kontrola.slice(11,16))}`:'')+(v.bezi_stary?' <b style="color:#e67e22">⚠ starší kód v pamäti</b>':'')}
+setInterval(()=>{if(curTab==='stav'&&!document.hidden)loadStav()},3000);loadVer();setInterval(loadVer,15000);
 get('/api/nastavenie').then(j=>tab(j.zostava.length?'nastavenie':'dotazy'));loadOv();poll();audBadge();setInterval(audBadge,600000);auBadge();setInterval(()=>auBadge(),300000);
 const zije=()=>fetch('/api/zije').catch(()=>{});zije();setInterval(zije,4000);
 addEventListener('pagehide',()=>navigator.sendBeacon('/api/zatvorene'));addEventListener('pageshow',zije);
