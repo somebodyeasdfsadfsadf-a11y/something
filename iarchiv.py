@@ -179,8 +179,12 @@ def bad_content(meta: dict) -> bool:
     return bool(BAD.search(txt))
 
 
-def best_file(files: list[dict], min_h: int = MIN_H, max_mb: int = MAX_MB) -> dict | None:
-    """Najlepšie rozlíšenie z mp4 (h.264/MPEG4); súbory bez rozmerov a príliš veľké sa preskočia."""
+PREF_H = 720   # cieľové rozlíšenie zdroja: z dostatočne ostrých súborov sa berie najmenší (rýchlejšie sťahovanie)
+
+
+def best_file(files: list[dict], min_h: int = MIN_H, max_mb: int = MAX_MB, pref_h: int = PREF_H) -> dict | None:
+    """Mp4 (h.264/MPEG4) s výškou >= pref_h a najmenšou veľkosťou; ak taký nie je, najvyššie rozlíšenie nad min_h.
+    Súbory bez rozmerov a príliš veľké sa preskočia."""
     ok = []
     for f in files:
         n = str(f.get("name", "")).lower()
@@ -190,6 +194,9 @@ def best_file(files: list[dict], min_h: int = MIN_H, max_mb: int = MAX_MB) -> di
             continue
         if n.endswith(".mp4") and "/" not in n and h >= min_h and w >= h * 1.0 - 1 and 0 < size <= max_mb * 1e6:
             ok.append((h, size, f))
+    dost = [t for t in ok if t[0] >= pref_h]
+    if dost:
+        return min(dost, key=lambda t: (t[1], -t[0]))[2]
     return max(ok, key=lambda t: (t[0], t[1]))[2] if ok else None
 
 
@@ -270,9 +277,10 @@ def zhoda_tem(meta: dict, tema: str, kw: str = "") -> tuple[float, str]:
 
 
 def zapis_zhodu(con, ident: str, zhoda: float, tagy: str) -> None:
-    _stlpce(con)
-    con.execute("UPDATE ia_filmy SET zhoda=?, tagy=? WHERE id=?", (zhoda, tagy, ident))
-    con.commit()
+    with fronta.db_zamok("Zápis filmu (Internet Archive)"):
+        _stlpce(con)
+        con.execute("UPDATE ia_filmy SET zhoda=?, tagy=? WHERE id=?", (zhoda, tagy, ident))
+        con.commit()
 
 
 def thumb_bytes(http, ident: str) -> bytes | None:
@@ -421,7 +429,7 @@ def _stlpce(con) -> None:
 
 
 def mark(con, ident: str, stav: str, dovod: str = "", klipov: int = 0, tema: str = "", kolekcia: str = "") -> None:
-    with fronta.db_zamok("Zápis filmu do katalógu"):
+    with fronta.db_zamok("Zápis filmu (Internet Archive)"):
         _stlpce(con)
         con.execute("INSERT OR REPLACE INTO ia_filmy(id, stav, dovod, klipov, tema, cas, kolekcia) VALUES(?,?,?,?,?,?,?)",
                     (ident, stav, dovod, klipov, tema, dt.datetime.now().isoformat(timespec="seconds"), kolekcia))
@@ -449,31 +457,42 @@ def process_film(con, http, ident: str, md: dict, info: dict, tema: str, kw: str
         segs = pick_segments(Z.segments(fr, clip_s), per_film)
         meta, (lic_tier, lic_txt, lic_url) = info["meta"], info["licence"]
         text = f"{tema} {kw} {meta.get('title', '')} {' '.join(as_list(meta.get('subject')))}"
-        added = 0
+        strihy = []
         for i, (a, b) in enumerate(segs, 1):
             cid = re.sub(r"[^A-Za-z0-9_-]", "", f"ia-{ident}")[:48] + f"-{i:02d}"
             start, dur = a / Z.AFPS, min(clip_s, (b - a) / Z.AFPS)
             out = Z.KAT / "archive" / f"{cid}.mp4"
             if not out.exists() and not cut_clip(src, out, start, dur, rng.choice([0.2, 0.5, 0.8])):
                 continue
-            with fronta.db_zamok("Zápis klipu do katalógu"):
+            strihy.append((cid, out, start))
+        added = 0
+        with fronta.db_zamok("Zápis klipov (Internet Archive)"):   # zámok len na krátky zápis, nie počas sťahovania a strihu
+            for cid, out, start in strihy:
                 ok = Z.register(con, cid, out, "archive", text, poskytovatel="internet-archive",
                                 url=f"https://archive.org/details/{ident}", autor=", ".join(as_list(meta.get("creator")))[:120],
                                 licencia=lic_txt, licencia_url=lic_url, kredit=0, rodic=f"ia:{ident}", od_s=round(start, 2),
                                 hladanie=f"{tema}: {kw}")
-            added += int(ok)
-        con.commit()
+                added += int(ok)
+            con.commit()
         return added
     finally:
         src.unlink(missing_ok=True)
 
 
-def prefetch(http, lim: Limiter, ident: str) -> dict:
-    """Beží vo vlákne: metadáta filmu + miniatúra (obe sieťové požiadavky, bez dotyku databázy)."""
+def prefetch(http, lim: Limiter, ident: str, kol: dict | None = None, pn: dict | None = None, tema: str = "", kw: str = "") -> dict:
+    """Beží vo vlákne: metadáta filmu a (až keď film prejde lacnými kontrolami z metadát) miniatúra. Bez dotyku databázy.
+    Film, ktorý by sa aj tak zamietol, tak nespotrebuje druhú požiadavku na miniatúru."""
     out = {"id": ident, "md": None, "thumb": None, "chyba": ""}
     try:
         lim.wait()
         out["md"] = http.get(IA_META + ident).json()
+        if pn is not None:
+            stav_, info = judge(ident, out["md"], kol)
+            if stav_ != "ok" or not predfilter(info["meta"], pn)[0] or zhoda_tem(info["meta"], tema, kw)[0] < pn["min_zhoda"]:
+                return out
+            y = meta_year(info["meta"])
+            if y is not None and y < MIN_YEAR:
+                return out
         lim.wait()
         out["thumb"] = thumb_bytes(http, ident)
     except Exception as e:  # noqa: BLE001
@@ -529,7 +548,7 @@ def cmd_ia(con, pridaj: int = 24, pauza: float = 1.5, seed=None, http=None, per_
                 kandidati.append(ident)
                 if len(kandidati) >= 12:
                     break
-            for dat in pool.map(lambda i: prefetch(http, lim, i), kandidati):
+            for dat in pool.map(lambda i: prefetch(http, lim, i, kol, pn, tema, kw), kandidati):
                 if added >= pridaj or looked >= max_filmov:
                     break
                 ident, md = dat["id"], dat["md"]
@@ -648,7 +667,8 @@ def _main() -> None:
     if a.cmd == "run":
         cmd_ia(con, a.n, a.pauza, dry=a.len_meta, max_filmov=a.max_filmov)
         if not a.len_meta:
-            Z.zmeraj_nove(con)   # nové klipy sa nesmú dostať do hlasovania bez zmeranej kvality
+            with fronta.db_zamok("Meranie nových klipov"):
+                Z.zmeraj_nove(con)   # nové klipy sa nesmú dostať do hlasovania bez zmeranej kvality
     elif a.cmd == "spatne":
         f, k = spatne_oznac(con, pauza=a.pauza, dry=a.len_meta)
         print(f"  -> preskúmaných {f} filmov, označených {k} klipov ako nevhodné (nič sa nemaže)")

@@ -148,6 +148,41 @@ class TestRun(Temp):
         self.assertFalse((zabery.KAT / "ia_raw" / "film_a.mp4").exists(), "surový film sa maže")
 
 
+@unittest.skipUnless(HAVE_FF, "ffmpeg")
+class TestZapisFilmu(Temp):
+    """Regresia (po PR 83 hľadanie ticho padalo): zápis filmu do ia_filmy musí fungovať na novej aj na starej schéme tabuľky."""
+
+    def video(self):
+        f = self.tmp / "src.mp4"
+        subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=640x480:rate=10:duration=60",
+                        "-pix_fmt", "yuv420p", str(f)], check=True)
+        return f
+
+    def test_stara_schema_sa_doplni_a_zapis_prejde(self):
+        self.con.execute("DROP TABLE IF EXISTS ia_filmy")
+        self.con.execute(iarchiv.SCHEMA)   # stará tabuľka bez stĺpcov zhoda, tagy, kolekcia
+        self.con.commit()
+        n = iarchiv.cmd_ia(self.con, pridaj=2, pauza=0, seed=1, http=FakeHttp(self.video()), per_film=2, max_filmov=5)
+        self.assertGreaterEqual(n, 1)
+        r = self.con.execute("SELECT stav, kolekcia, zhoda, tagy, klipov FROM ia_filmy WHERE id='film_a'").fetchone()
+        self.assertEqual(r[0], "ok")
+        self.assertTrue(r[1] and r[2] is not None and r[3] and r[4] == n)
+
+    def test_db_zamok_sa_pocas_stahovania_nedrzi(self):
+        import fronta
+        video, drzane = self.video(), []
+
+        class Http(FakeHttp):
+            def get(self, url, **kw):
+                if url.endswith(".mp4"):
+                    drzane.append(fronta.drzi())   # zámok nesmie držať hľadanie počas sťahovania
+                return super().get(url, **kw)
+
+        iarchiv.cmd_ia(self.con, pridaj=2, pauza=0, seed=1, http=Http(video), per_film=2, max_filmov=5)
+        self.assertTrue(drzane)
+        self.assertEqual([d for d in drzane if d], [])
+
+
 class TestPickerUcet(Temp):
     def add(self, cid, zdroj="archive"):
         f = self.tmp / f"{cid}.mp4"

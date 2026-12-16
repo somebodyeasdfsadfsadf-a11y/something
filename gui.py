@@ -1840,6 +1840,26 @@ def cistenie_auto(every_h: float = 6) -> None:
         time.sleep(every_h * 3600)
 
 
+def straz_auto(every_min: float = 10) -> None:
+    """Strážca (straz.py): zaseknutý beh ukončí, známe chyby opraví a sťahovanie spustí znova; upozorní len keď sa nedá samo."""
+    time.sleep(120)
+    while True:
+        try:
+            import straz
+            import zabery
+            con = zabery.connect() if zabery.DB_PATH.exists() else None
+            try:
+                r = straz.kontrola(con=con)
+            finally:
+                if con is not None:
+                    con.close()
+            if "stahovanie" in r.get("restart", []) and not JOB["bezi"]:
+                start_job("zabery")
+        except Exception:  # noqa: BLE001
+            pass
+        time.sleep(every_min * 60)
+
+
 def buffer_auto(every_h: float = 6) -> None:
     """Kým panel beží, dopĺňa frontu Buffera pri štarte a potom každých 6 h (Free drží len 10 na kanál)."""
     time.sleep(20)
@@ -1871,6 +1891,7 @@ def main() -> None:
     threading.Thread(target=buffer_auto, daemon=True).start()
     threading.Thread(target=cistenie_auto, daemon=True).start()
     threading.Thread(target=git_auto, daemon=True).start()
+    threading.Thread(target=straz_auto, daemon=True).start()
     threading.Thread(target=fronta_tick, daemon=True).start()
     print(f"LaVide ovládací panel beží na {url}")
     print("Toto okno nechaj otvorené (môžeš ho minimalizovať). Zavrieš ho tlačidlom Vypnúť v paneli.")

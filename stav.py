@@ -394,4 +394,5 @@ def prehlad(cfg: dict, job: dict, root: Path = ROOT, now: dt.datetime | None = N
             "odhad": odhady(cfg, job, beh_panel, fz, zive, kat, dav, root, now, bd),
             "chyby": {"denník": nove, "stare": stare, "log": [] if log_stary else log_r, "log_stary": log_r if log_stary else [],
                       "log_cas": log_cas, "hranica_h": CHYBA_STARA_H},
-            "blokatory": blokatory(cfg), "verzia": verzia(root)}
+            "blokatory": blokatory(cfg), "verzia": verzia(root),
+            "straz": __import__("straz").citaj_stav(bd)}
