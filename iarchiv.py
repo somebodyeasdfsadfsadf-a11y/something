@@ -57,9 +57,8 @@ ZAKAZANE_KOLEKCIE = {"vlogs", "vlog", "vlogging"}
 TRUSTED = {k for k, v in KOLEKCIE.items() if v["licencia"] == "kolekcia"}
 PD_URL = re.compile(r"creativecommons\.org/(licenses/publicdomain|publicdomain/(zero|mark))", re.I)
 MAX_YEAR = 1930                              # používateľom zadaná PD licencia platí len pre staré filmy (v USA PD od 2026 do roku 1930)
-MIN_H, MIN_DUR, MAX_MB, MIN_KBPS = 480, 40.0, 220, 250
+MIN_H, MIN_DUR, MAX_MB, MIN_KBPS = 300, 40.0, 220, 250   # MIN_H: klip je v renderi v páse 1080 px, o zväčšení rozhodne kamera.max_zoom
 MIN_YEAR = 1950          # farebný 16 mm film je až odvtedy; staršie (vetva pd-url do 1930) je čiernobiele
-MIN_THUMB_SAT = 0.12     # náhľad (miniatúra Archive) pod touto sýtosťou = čiernobiely film, nesťahuje sa
 
 # Slovenská téma -> anglické dopyty (archívne filmy ich majú v názve, popise a predmetoch)
 THEMES = {
@@ -94,15 +93,21 @@ PRED_POVOLENE = ["documentary", "travelogue", "travel", "scenic", "nature", "lan
 PRED_ZAKAZANE = ["comedy", "comedies", "feature film", "drama", "serial", "episode", "newsreel", "news", "cartoon", "animation",
                  "trailer", "commercial", "advertisement", "western", "musical", "romance", "starring", "directed by", "cast",
                  "war", "political", "campaign", "propaganda", "military", "sales", "training", "interview", "speech", "ceremony",
-                 "astronaut", "astronauts", "crew", "student", "students", "nasa connect", "destination tomorrow", "classroom", "briefing", "press conference", "mission control", "animation", "simulation"]
+                 "nasa connect", "destination tomorrow", "briefing", "press conference", "mission control", "animation", "simulation"]
+# 2026-12-16: ľudia sú povolení (astronaut, crew, student už nie sú zakázané slová); deti vyraďuje CLIP na každom klipe
 PRED_MIN_SKORE = 1
 MIN_ZHODA = 0.35
 
-BAD = re.compile(
-    r"advert|commercial|trailer|logo|brand|promo|sales|war\b|military|army|navy|soldier|nazi|bomb|atomic|propaganda|"
-    r"nude|sex|venereal|alcohol|drunk|drinking|cigar|smoking|smoker|beer|wine|liquor|child|kids?\b|baby|infant|school|church|"
-    r"funeral|wedding|president|election|politic|police|crime|murder|accident|death|hospital|surg|disease|dental|"
-    r"patient|medical|religio|zoo\b|animal|safety|first aid|vlog|porn|xxx|erotic|adult|striptease|fetish", re.I)
+# Slová v metadátach (2026-12-16): vyraďujú LEN zjavne nevhodné filmy. Obsah záberu (deti, alkohol, fajčenie, text) posudzuje CLIP
+# na náhľade filmu a potom na každom klipe. Staré široké slová (child, school, war, police, logo, animal ...) zamietli 44 %
+# filmov s platnou licenciou, väčšinou falošne (napr. „school“ v popise prírodného filmu, „war“ v „software“, „sex“ v „Essex“).
+ZJAVNE = re.compile(   # kdekoľvek v názve, predmetoch, popise aj autorovi
+    r"\b(porn\w*|xxx|erotic\w*|nude|nudity|naked|striptease|fetish\w*|sex|sexy|sexual\w*|vlogs?|vlogging|nazis?|nazism|hitler|swastika)\b",
+    re.I)
+REKLAMA = re.compile(  # len v názve a predmetoch (v popise býva „commercial aviation“ a pod.)
+    r"\b(advertis\w*|commercials?|tv spots?|trailers?|promos?|promotional|infomercials?|propaganda)\b", re.I)
+REKLAMA_POPIS = re.compile(r"\b(advertising film|advertisement|(television|tv) commercials?|commercials? for|sponsored film)\b", re.I)
+
 
 SCHEMA = "CREATE TABLE IF NOT EXISTS ia_filmy(id TEXT PRIMARY KEY, stav TEXT, dovod TEXT, klipov INTEGER, tema TEXT, cas TEXT)"
 
@@ -173,10 +178,16 @@ def licence_check(meta: dict, kol: dict | None = None) -> tuple[str, str, str] |
     return None
 
 
-def bad_content(meta: dict) -> bool:
-    txt = " ".join(as_list(meta.get("title")) + as_list(meta.get("subject")) + as_list(meta.get("description"))[:1]
-                   + as_list(meta.get("creator")))
-    return bool(BAD.search(txt))
+def bad_content(meta: dict) -> str:
+    """Zjavne nevhodný film podľa metadát: vráti nájdené slovo (dôvod), inak prázdny reťazec."""
+    silne = " ".join(as_list(meta.get("title")) + as_list(meta.get("subject")))
+    txt = " ".join([silne] + as_list(meta.get("description"))[:1] + as_list(meta.get("creator")))
+    m = ZJAVNE.search(txt) or REKLAMA.search(silne) or REKLAMA_POPIS.search(" ".join(as_list(meta.get("description"))[:1]))
+    return m.group(0).lower() if m else ""
+
+
+def dovod_obsahu(slovo: str) -> str:
+    return f"zjavne nevhodný film (slovo „{slovo}“ v názve alebo popise)"
 
 
 PREF_H = 720   # cieľové rozlíšenie zdroja: z dostatočne ostrých súborov sa berie najmenší (rýchlejšie sťahovanie)
@@ -219,8 +230,9 @@ def judge(ident: str, md: dict, kol: dict | None = None) -> tuple[str, dict]:
     lic = licence_check(meta, kol)
     if not lic:
         return "skip", {"dovod": f"licencia: {meta.get('licenseurl') or 'žiadna'}"[:80]}
-    if bad_content(meta):
-        return "skip", {"dovod": "nevhodný obsah (reklama, ľudia v ťažkej téme, alkohol ...)"}
+    zl = bad_content(meta)
+    if zl:
+        return "skip", {"dovod": dovod_obsahu(zl)}
     f = best_file(md.get("files") or [])
     if not f:
         return "skip", {"dovod": f"žiadne mp4 s výškou >= {MIN_H}"}
@@ -308,8 +320,12 @@ def nahlad(http, ident: str):
     return nahlad_z_bytes(thumb_bytes(http, ident))
 
 
+ALKOHOL_MAX = 0.30   # CLIP príznak alkohol (fajčenie, pivo, alkohol) na náhľade filmu
+
+
 def nahlad_ok(img, enc, bank) -> tuple[bool, str]:
-    """CLIP na jednej snímke miniatúry: bez ľudí/tváre a bez grafiky (mapa, titulná karta, text)."""
+    """CLIP na náhľade filmu: rozhoduje o OBSAHU filmu (deti, alkohol a fajčenie). Ľudia sú povolení a grafiku (titulnú kartu)
+    náhľad často ukazuje aj pri dobrom filme, preto sa grafika posudzuje až na každom klipe."""
     if img is None or enc is None:
         return True, ""
     try:
@@ -317,32 +333,10 @@ def nahlad_ok(img, enc, bank) -> tuple[bool, str]:
     except Exception:  # noqa: BLE001  bez modelu sa film posudzuje až po stiahnutí
         return True, ""
     if float(feats.get("deti", 0)) >= Z.DETI_MAX:
-        return False, "náhľad: deti"
-    if Z.LUDIA_MAX > 0 and float(feats.get("ludia", 0)) + float(feats.get("tvar", 0)) >= Z.LUDIA_MAX:
-        return False, "náhľad: ľudia alebo tvár"
-    if float(feats.get("grafika", 0)) >= Z.GRAFIKA_MAX:
-        return False, "náhľad: grafika, karta alebo text"
+        return False, f"náhľad: deti (CLIP {float(feats['deti']):.2f})"
+    if float(feats.get("alkohol", 0)) >= ALKOHOL_MAX:
+        return False, f"náhľad: alkohol alebo fajčenie (CLIP {float(feats['alkohol']):.2f})"
     return True, ""
-
-
-def sytost_z_bytes(b: bytes | None) -> float | None:
-    """Sýtosť farieb 0-1 z miniatúry, alebo None, ak sa náhľad nedá zmerať."""
-    if not b:
-        return None
-    try:
-        import numpy as np
-        p = subprocess.run(["ffmpeg", "-v", "error", "-i", "pipe:0", "-vf", "scale=160:120,format=rgb24", "-frames:v", "1",
-                            "-f", "rawvideo", "-"], input=b, capture_output=True)
-        if len(p.stdout) < 160 * 120 * 3:
-            return None
-        a = np.frombuffer(p.stdout[:160 * 120 * 3], dtype=np.uint8).reshape(120, 160, 3).astype(np.float32)
-        return float(((a.max(axis=2) - a.min(axis=2)) / 255.0).mean())
-    except Exception:  # noqa: BLE001  bez náhľadu sa film ďalej posudzuje až po stiahnutí
-        return None
-
-
-def thumb_sytost(http, ident: str) -> float | None:
-    return sytost_z_bytes(thumb_bytes(http, ident))
 
 
 DOC_POLIA = ["identifier", "title", "subject", "description", "year", "date", "licenseurl", "collection", "creator", "color", "genre"]
@@ -371,8 +365,9 @@ def odmietni_z_docu(doc: dict, kol: dict, pn: dict, tema: str, kw: str) -> str |
         return f"licencia: {doc.get('licenseurl') or 'žiadna'}"[:80]
     if "title" not in doc:   # holé hľadanie bez metadát: posúdi sa až po načítaní filmu
         return None
-    if bad_content(doc):
-        return "nevhodný obsah (reklama, ľudia v ťažkej téme, alkohol ...)"
+    zl = bad_content(doc)
+    if zl:
+        return dovod_obsahu(zl)
     ok, _, dov = predfilter(doc, pn)
     if not ok:
         return "obsah: " + dov
@@ -547,12 +542,69 @@ def cmd_ia(con, pridaj: int = 24, pauza: float = 1.5, seed=None, http=None, per_
         except Exception as e:  # noqa: BLE001
             print(f"  (náhľad bez CLIP: {e})")
     pool = ThreadPoolExecutor(max_workers=max(1, vlakna))
+
+    def _davka(kandidati: list[str], tema: str, kw: str, kolekcia: str) -> None:
+        nonlocal added, looked
+        for dat in pool.map(lambda i: prefetch(http, lim, i, kol, pn, tema, kw), kandidati):
+            if added >= pridaj or looked >= max_filmov:
+                break
+            ident, md = dat["id"], dat["md"]
+            looked += 1
+            try:
+                if md is None:
+                    raise RuntimeError(dat["chyba"] or "bez metadát")
+                stav, info = judge(ident, md, kol)
+                if stav == "skip":
+                    mark(con, ident, "preskoceny", info["dovod"], 0, tema, kolekcia)
+                    continue
+                ok_o, skore, dov = predfilter(info["meta"], pn)
+                zh, zh_tagy = zhoda_tem(info["meta"], tema, kw)
+                if not ok_o:
+                    mark(con, ident, "preskoceny", "obsah: " + dov, 0, tema, kolekcia)
+                    continue
+                if zh < pn["min_zhoda"]:
+                    mark(con, ident, "preskoceny", f"zhoda s témou {tema} {zh} < {pn['min_zhoda']} (tagy: {zh_tagy or '-'})", 0, tema, kolekcia)
+                    continue
+                y = meta_year(info["meta"])
+                if y is not None and y < MIN_YEAR:
+                    mark(con, ident, "preskoceny", f"rok {y} < {MIN_YEAR}", 0, tema, kolekcia)
+                    continue
+                # čiernobiele sa posudzuje až po klipoch (kamera.farba): náhľad býva titulná karta alebo čiernobiely úvod
+                ok_n, dov_n = nahlad_ok(nahlad_z_bytes(dat["thumb"]), enc, bank)
+                if not ok_n:
+                    mark(con, ident, "preskoceny", dov_n, 0, tema, kolekcia)
+                    continue
+                if dry:   # len metadáta: koľko filmov by prešlo (bez sťahovania)
+                    print(f"  ✓ {kolekcia[:8]:8s} {tema:6s} {ident[:36]:36s} {info['dur']:5.0f}s {info['file'].get('height')}p {info['licence'][1]} | {str(info['meta'].get('title'))[:40]}")
+                    added += per_film
+                    continue
+                n = process_film(con, http, ident, md, info, tema, kw, rng, per_film, clip_s, Z.KAT / "ia_raw")
+            except Exception as e:  # noqa: BLE001
+                print(f"  ! {ident}: {e}")
+                mark(con, ident, "chyba", str(e)[:80], 0, tema, kolekcia)
+                continue
+            mark(con, ident, "ok" if n else "bez-klipov", f"zhoda {zh} ({zh_tagy}); obsah {dov}" if n else "žiadny použiteľný úsek", n, tema, kolekcia)
+            zapis_zhodu(con, ident, zh, zh_tagy)
+            added += n
+            beh.pokrok(min(added, pridaj), pridaj, f"Internet Archive: {added}/{pridaj} klipov, preskúmaných filmov {looked}")
+            print(f"  ↓ {kolekcia[:8]:8s} {tema:6s} {ident[:40]:40s} +{n} klipov ({info['licence'][1]})")
+
     try:
         if not dry:
             added += spracuj_povolene(con, http, rng, per_film, clip_s, kol, lim)
-        for _ in range(max_filmov * 2):   # poistka proti nekonečnému hľadaniu
+            oznac_na_preposudenie(con)
+        znova: dict[tuple[str, str], list[str]] = {}
+        if not dry:
+            for i, t, k in con.execute("SELECT id, COALESCE(tema,''), COALESCE(kolekcia,'') FROM ia_filmy WHERE stav='znova' "
+                                       "ORDER BY cas LIMIT ?", (ZNOVA_NA_BEH,)).fetchall():
+                znova.setdefault((t or "mesto", k), []).append(i)
+        for _ in range(max_filmov * 2 + ZNOVA_NA_BEH):   # poistka proti nekonečnému hľadaniu
             if added >= pridaj or looked >= max_filmov:
                 break
+            if znova:   # najprv filmy zamietnuté starými filtrami (slová, náhľad), znova posúdené novými pravidlami
+                (tema, kolekcia), kandidati = znova.popitem()
+                _davka(kandidati, tema, "", kolekcia)
+                continue
             kolekcia = skore_kolekcii(con, rng, list(kol))[0]
             tema = rng.choice(kol[kolekcia].get("temy") or list(THEMES))
             kw = rng.choice(THEMES.get(tema) or [tema])
@@ -576,56 +628,36 @@ def cmd_ia(con, pridaj: int = 24, pauza: float = 1.5, seed=None, http=None, per_
                 kandidati.append(ident)
                 if len(kandidati) >= 12:
                     break
-            for dat in pool.map(lambda i: prefetch(http, lim, i, kol, pn, tema, kw), kandidati):
-                if added >= pridaj or looked >= max_filmov:
-                    break
-                ident, md = dat["id"], dat["md"]
-                looked += 1
-                try:
-                    if md is None:
-                        raise RuntimeError(dat["chyba"] or "bez metadát")
-                    stav, info = judge(ident, md, kol)
-                    if stav == "skip":
-                        mark(con, ident, "preskoceny", info["dovod"], 0, tema, kolekcia)
-                        continue
-                    ok_o, skore, dov = predfilter(info["meta"], pn)
-                    zh, zh_tagy = zhoda_tem(info["meta"], tema, kw)
-                    if not ok_o:
-                        mark(con, ident, "preskoceny", "obsah: " + dov, 0, tema, kolekcia)
-                        continue
-                    if zh < pn["min_zhoda"]:
-                        mark(con, ident, "preskoceny", f"zhoda s témou {tema} {zh} < {pn['min_zhoda']} (tagy: {zh_tagy or '-'})", 0, tema, kolekcia)
-                        continue
-                    y = meta_year(info["meta"])
-                    if y is not None and y < MIN_YEAR:
-                        mark(con, ident, "preskoceny", f"rok {y} < {MIN_YEAR}", 0, tema, kolekcia)
-                        continue
-                    ts = sytost_z_bytes(dat["thumb"])
-                    if ts is not None and ts < MIN_THUMB_SAT:
-                        mark(con, ident, "preskoceny", f"čiernobiely náhľad ({ts:.2f})", 0, tema, kolekcia)
-                        continue
-                    ok_n, dov_n = nahlad_ok(nahlad_z_bytes(dat["thumb"]), enc, bank)
-                    if not ok_n:
-                        mark(con, ident, "preskoceny", dov_n, 0, tema, kolekcia)
-                        continue
-                    if dry:   # len metadáta: koľko filmov by prešlo (bez sťahovania)
-                        print(f"  ✓ {kolekcia[:8]:8s} {tema:6s} {ident[:36]:36s} {info['dur']:5.0f}s {info['file'].get('height')}p {info['licence'][1]} | {str(info['meta'].get('title'))[:40]}")
-                        added += per_film
-                        continue
-                    n = process_film(con, http, ident, md, info, tema, kw, rng, per_film, clip_s, Z.KAT / "ia_raw")
-                except Exception as e:  # noqa: BLE001
-                    print(f"  ! {ident}: {e}")
-                    mark(con, ident, "chyba", str(e)[:80], 0, tema, kolekcia)
-                    continue
-                mark(con, ident, "ok" if n else "bez-klipov", f"zhoda {zh} ({zh_tagy}); obsah {dov}" if n else "žiadny použiteľný úsek", n, tema, kolekcia)
-                zapis_zhodu(con, ident, zh, zh_tagy)
-                added += n
-                beh.pokrok(min(added, pridaj), pridaj, f"Internet Archive: {added}/{pridaj} klipov, preskúmaných filmov {looked}")
-                print(f"  ↓ {kolekcia[:8]:8s} {tema:6s} {ident[:40]:40s} +{n} klipov ({info['licence'][1]})")
+            _davka(kandidati, tema, kw, kolekcia)
     finally:
         pool.shutdown(wait=True)
     print(f"  -> Internet Archive: {added} nových klipov z {looked} preskúmaných filmov")
     return added
+
+
+ZNOVA_NA_BEH = 12   # koľko filmov zamietnutých starými filtrami sa znova posúdi v jednom behu
+# Dôvody starých filtrov (do 2026-12-16), ktoré sa prerobili: široké slová, náhľad s ľuďmi/grafikou, čiernobiely náhľad, výška 480
+STARE_DOVODY = re.compile(r"^nevhodný obsah|^obsah:|^náhľad: ľudia|^náhľad: grafika|^čiernobiely náhľad|výškou >= 480")
+
+
+def oznac_na_preposudenie(con) -> int:
+    """Raz (tabuľka migracie): filmy zamietnuté starými filtrami dostanú stav 'znova' a cmd_ia ich postupne posúdi novými
+    pravidlami (nič sa nemaže). Klipy označené starým slovným filtrom (obsah_vyradene) sa pustia späť: obsah posúdi CLIP
+    na každom klipe. Vracia počet filmov na opätovné posúdenie."""
+    con.execute("CREATE TABLE IF NOT EXISTS migracie(nazov TEXT PRIMARY KEY, cas TEXT)")
+    if con.execute("SELECT 1 FROM migracie WHERE nazov='prefiltre-2026-12-16'").fetchone():
+        return 0
+    with fronta.db_zamok("Opätovné posúdenie zamietnutých filmov"):
+        con.execute(SCHEMA)
+        ids = [r[0] for r in con.execute("SELECT id, dovod FROM ia_filmy WHERE stav='preskoceny'") if STARE_DOVODY.search(r[1] or "")]
+        con.executemany("UPDATE ia_filmy SET stav='znova' WHERE id=?", [(i,) for i in ids])
+        try:   # obsah_vyradene: staré slovné skóre filmu; ostávajú len klipy zo zjavne nevhodných filmov (podľa nového dôvodu)
+            con.execute("DELETE FROM obsah_vyradene WHERE dovod NOT LIKE 'zjavne nevhodný%'")
+        except Exception:  # noqa: BLE001  tabuľka ešte neexistuje
+            pass
+        con.execute("INSERT INTO migracie VALUES('prefiltre-2026-12-16', ?)", (dt.datetime.now().isoformat(timespec="seconds"),))
+        con.commit()
+    return len(ids)
 
 
 def spatne_oznac(con, http=None, pauza: float = 1.0, dry: bool = False) -> tuple[int, int]:

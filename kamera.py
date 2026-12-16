@@ -14,15 +14,15 @@ from pathlib import Path
 
 DEFAULTS = {
     "enabled": False,
-    "max_zoom": 2.0,       # zdroj sa zväčší najviac 2x, inak sa klip preskočí
-    "min_height": 480,     # výška zdroja v px (vodorovný zdroj: kratšia strana)
-    "min_bright": 35.0,    # priemerný jas 0-255 (príliš tmavé klipy preskočiť)
+    "max_zoom": 2.5,       # zdroj sa zväčší najviac 2,5x (render: pás 1080 px na šírku, nie celá obrazovka), inak sa klip preskočí
+    "min_height": 300,     # výška zdroja v px (vodorovný zdroj: kratšia strana); rozhoduje hlavne zväčšenie max_zoom
+    "min_bright": 12.0,    # priemerný jas 0-255; tma a noc sú povolené (2026-12-16), vyradí sa len takmer čierny klip
     "max_flat": 0.5,       # podiel snímok, kde 2 jasové úrovne tvoria > 80 % obrazu (titulná karta, logo, text, čierna)
     "peciatka": ["handycam"],  # filtre kamery, ktoré dostanú dátumovú pečiatku (predvolene len účet s handycam = tt-vnutro); [] = nikde
-    "min_sat": 0.12,       # priemerná sýtosť farieb 0-1; pod tým je klip čiernobiely alebo sépiový a vyradí sa
+    "min_sat": 0.09,       # relatívna sýtosť snímky (bez tmavých pixelov) pod týmto = čiernobiela; viac v farba_snimky
     "max_holes": 0.14,     # okraj obrazu (7 % šírky vľavo alebo vpravo) výrazne svetlejší ako stred = dierky filmovej pásky
     "max_strips": 0.5,     # podiel snímok s >= 3 ostrými vodorovnými skokmi jasu (pásik filmovej pásky, mriežka)
-    "min_sharp": 1.2,      # priemer |Laplace| (testovací ostrý obraz 4.0, rozmazaný 0.9)
+    "min_sharp": 0.95,     # priemer |Laplace| (testovací ostrý obraz 4.0, rozmazaný 0.9); klip je v renderi menší, stačí menej
     "y_center": 0.46,      # stred obrazu ako podiel výšky (mierne nad stredom)
     "bottom_safe": 300,    # spodných 300 px nechať bez textu a pečiatky
     "default": "handycam",
@@ -78,17 +78,66 @@ def zoom(sw: int, sh: int, W: int, H: int) -> float:
     return min(W / sw, H / sh) if sw and sh else 99.0
 
 
-def sytost(f: Path) -> float:
-    """Priemerná sýtosť farieb 0-1 zo snímok za prvých 8 s (max-min kanálov / 255). Čiernobiele ~0, sépia ~0,05-0,10, farebný film 0,15+."""
+# Čiernobiele / sépia (2026-12-16): staré meranie bralo priemer (max-min)/255 cez celý obraz vrátane čiernych pruhov a tmavých
+# pixelov, takže nočné a tmavé farebné zábery mali „sýtosť“ 0,00-0,08 a vyradili sa ako čiernobiele (28 z 41 farebných náhľadov).
+# Teraz: relatívna sýtosť (max-min)/max len cez pixely s jasom >= JAS_MIN (bez pruhov a tmy) a sépia = úzky rozsah odtieňa
+# okolo oranžovo-hnedej. Rozhoduje sa po snímkach (6 naprieč klipom) a klip je čiernobiely, len keď je tak väčšina snímok.
+JAS_MIN = 30          # pixely tmavšie ako toto (0-255) sa do farby nepočítajú (pruhy, tma, noc)
+SEPIA_ROZPTYL = 0.02  # podiel farebných pixelov s odtieňom > 30° od priemeru; sépia má takmer nulový
+SEPIA_ODTIEN = (20.0, 50.0)   # priemerný odtieň sépie v stupňoch (oranžovo-hnedá)
+SEPIA_MAX_SAT = 0.45  # sýtejšie snímky nie sú sépia, ale farebný záber s teplým svetlom
+
+
+def farba_snimky(a) -> tuple[float, float, float] | None:
+    """(relatívna sýtosť 0-1, rozptyl odtieňa 0-1, priemerný odtieň °) jednej RGB snímky (numpy HxWx3), alebo None,
+    keď je snímka takmer celá tmavá (nedá sa posúdiť)."""
     import numpy as np
-    w, h = 270, 152
-    r = subprocess.run(["ffmpeg", "-v", "error", "-t", "8", "-i", str(f), "-vf", f"fps=1,scale={w}:{h},format=rgb24",
-                        "-f", "rawvideo", "-"], capture_output=True)
+    a = a.astype(np.float32)
+    mx, mn = a.max(axis=2), a.min(axis=2)
+    v = mx >= JAS_MIN
+    if v.mean() < 0.03:
+        return None
+    s = np.where(v, (mx - mn) / np.maximum(mx, 1.0), 0.0)
+    r, g, b = a[..., 0], a[..., 1], a[..., 2]
+    d = np.maximum(mx - mn, 1e-3)
+    h = np.where(mx == r, ((g - b) / d) % 6, np.where(mx == g, (b - r) / d + 2, (r - g) / d + 4)) * 60
+    c = v & (s >= 0.12) & (mx < 250)
+    sat = float(s[v].mean())
+    if c.sum() < 20:
+        return sat, 0.0, 0.0
+    hh = np.radians(h[c])
+    mh = float(np.degrees(np.arctan2(np.sin(hh).mean(), np.cos(hh).mean())) % 360)
+    rozptyl = float((np.abs((h[c] - mh + 180) % 360 - 180) > 30).mean())
+    return sat, rozptyl, mh
+
+
+def cb_snimka(x: tuple[float, float, float], min_sat: float) -> bool:
+    """Snímka je čiernobiela (nízka sýtosť) alebo sépiová (jeden teplý odtieň, stredná sýtosť)."""
+    sat, rozptyl, odt = x
+    return sat < min_sat or (rozptyl < SEPIA_ROZPTYL and SEPIA_ODTIEN[0] <= odt <= SEPIA_ODTIEN[1] and sat < SEPIA_MAX_SAT)
+
+
+def farba(f: Path, min_sat: float = 0.09, snimok: int = 6) -> tuple[float, float]:
+    """(medián relatívnej sýtosti, podiel čiernobielych/sépiových snímok) zo `snimok` snímok rovnomerne cez celý klip."""
+    import numpy as np
+    w, h = 160, 90
+    dur = 6.0
+    try:
+        p = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(f)],
+                           capture_output=True, text=True)
+        dur = float(p.stdout.strip() or 6.0)
+    except (ValueError, OSError):
+        pass
+    r = subprocess.run(["ffmpeg", "-v", "error", "-i", str(f), "-vf", f"fps={snimok / max(dur, 0.5):.4f},scale={w}:{h},format=rgb24",
+                        "-frames:v", str(snimok), "-f", "rawvideo", "-"], capture_output=True)
     n = len(r.stdout) // (w * h * 3)
     if n == 0:
-        return 0.0
-    a = np.frombuffer(r.stdout[:n * w * h * 3], dtype=np.uint8).reshape(n, h, w, 3).astype(np.float32)
-    return float(((a.max(axis=3) - a.min(axis=3)) / 255.0).mean())
+        return 0.0, 1.0
+    a = np.frombuffer(r.stdout[:n * w * h * 3], dtype=np.uint8).reshape(n, h, w, 3)
+    xs = [x for x in (farba_snimky(a[i]) for i in range(n)) if x is not None]
+    if not xs:
+        return 0.0, 0.0   # celý tmavý klip: farbu nevieme posúdiť, nevyradí sa ako čiernobiely (tma a noc sú povolené)
+    return float(np.median([x[0] for x in xs])), sum(cb_snimka(x, min_sat) for x in xs) / len(xs)
 
 
 def merania(f: Path) -> tuple[float, float, float, float, float]:
@@ -116,27 +165,41 @@ def merania(f: Path) -> tuple[float, float, float, float, float]:
     return float(fr.mean()), float(np.abs(lap).mean()), float(plochost), pasiky, max(0.0, dierky)
 
 
+def posudok_z_cache(f: Path, nast: dict, cache: dict, W: int = 1080, H: int = 1920) -> tuple[bool, str] | None:
+    """Posudok len z už zmeraných hodnôt (bez ffmpeg), alebo None, keď klip ešte nie je zmeraný novým meraním."""
+    try:
+        st = f.stat()
+    except OSError:
+        return None
+    m = cache.get(f"{f}|{st.st_size}|{int(st.st_mtime)}")
+    if not m or "farba" not in m or "dierky" not in m:
+        return None
+    return _posudok(m["w"], m["h"], m["jas"], m["ostrost"], nast, W, H, m.get("plochost", 0.0), m.get("pasiky", 0.0), m.get("dierky", 0.0), m["farba"])
+
+
 def kvalita_ok(f: Path, nast: dict, W: int = 1080, H: int = 1920, cache: dict | None = None) -> tuple[bool, str]:
     """Klip vyhovuje, ak má dosť výšky, zväčšenie <= max_zoom, nie je príliš tmavý a je dosť ostrý."""
     key = None
     if cache is not None:
         st = f.stat()
         key = f"{f}|{st.st_size}|{int(st.st_mtime)}"
-        if key in cache and "dierky" in cache[key] and "sytost" in cache[key]:  # staršie záznamy sa premerajú
+        if key in cache and "dierky" in cache[key] and "farba" in cache[key]:  # staršie záznamy (stará sýtosť) sa premerajú
             m = cache[key]
-            return _posudok(m["w"], m["h"], m["jas"], m["ostrost"], nast, W, H, m.get("plochost", 0.0), m.get("pasiky", 0.0), m.get("dierky", 0.0), m["sytost"])
+            return _posudok(m["w"], m["h"], m["jas"], m["ostrost"], nast, W, H, m.get("plochost", 0.0), m.get("pasiky", 0.0), m.get("dierky", 0.0), m["farba"])
     sw, sh = rozmer(f)
     if min(sw, sh) < nast["min_height"] or zoom(sw, sh, W, H) > nast["max_zoom"]:
         return _posudok(sw, sh, 255.0, 99.0, nast, W, H)
     jas, ostr, plochost, pasiky, dierky = merania(f)
-    sat = sytost(f)
+    sat = list(farba(f, float(nast["min_sat"])))
     if cache is not None:
         cache[key] = {"w": sw, "h": sh, "jas": jas, "ostrost": ostr, "plochost": plochost, "pasiky": pasiky,
-                      "dierky": dierky, "sytost": sat}
+                      "dierky": dierky, "farba": sat}
     return _posudok(sw, sh, jas, ostr, nast, W, H, plochost, pasiky, dierky, sat)
 
 
-def _posudok(sw, sh, jas, ostr, nast, W, H, plochost=0.0, pasiky=0.0, dierky=0.0, sat=1.0) -> tuple[bool, str]:
+def _posudok(sw, sh, jas, ostr, nast, W, H, plochost=0.0, pasiky=0.0, dierky=0.0, sat=(1.0, 0.0)) -> tuple[bool, str]:
+    if not isinstance(sat, (list, tuple)):
+        sat = (float(sat), 1.0 if float(sat) < float(nast["min_sat"]) else 0.0)
     if min(sw, sh) < nast["min_height"]:
         return False, f"malé rozlíšenie {sw}x{sh}"
     z = zoom(sw, sh, W, H)
@@ -148,8 +211,8 @@ def _posudok(sw, sh, jas, ostr, nast, W, H, plochost=0.0, pasiky=0.0, dierky=0.0
         return False, f"nízka ostrosť ({ostr:.2f})"
     if plochost >= nast["max_flat"]:
         return False, f"titulná karta, logo alebo text v zábere ({plochost:.0%} plochých snímok)"
-    if sat < nast["min_sat"]:
-        return False, f"čiernobiely alebo sépiový záber (sýtosť {sat:.2f})"
+    if sat[1] > 0.5:   # väčšina snímok klipu je čiernobiela alebo sépiová
+        return False, f"čiernobiely alebo sépiový záber ({sat[1]:.0%} snímok, sýtosť {sat[0]:.2f})"
     if dierky >= nast["max_holes"]:
         return False, f"dierky filmovej pásky na okraji ({dierky:.2f})"
     if pasiky >= nast["max_strips"]:

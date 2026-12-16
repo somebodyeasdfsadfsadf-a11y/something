@@ -1489,6 +1489,12 @@ def make_server(port: int = PORT):
                         self._json(zamietnute.prehlad(con, cfg))
                     finally:
                         con.close()
+                elif u.path == "/api/schvalene":
+                    con = zabery.connect()
+                    try:
+                        self._json(zabery.schvalene(con, q.get("zdroj", ""), q.get("nika", "")))
+                    finally:
+                        con.close()
                 elif u.path == "/api/zamietnute/nahlad":
                     import zamietnute
                     con = zabery.connect()
@@ -1961,7 +1967,7 @@ td,th{padding:6px;border-bottom:1px solid var(--line);text-align:left;vertical-a
 <button data-t="dotazy">Čo potrebujem od teba<span id="nd" class="badge" hidden></span></button>
 <button data-t="stav">Stav</button><button data-t="zabery">Zábery</button><button data-t="tyzden">Týždenná dávka</button>
 <button data-t="videa">Videá</button><button data-t="mobil">Na mobil</button><button data-t="buffer">Buffer</button>
-<button data-t="metriky">Metriky</button><button data-t="model">Model</button><button data-t="audit">Audit<span id="na" class="badge" hidden></span></button><button data-t="automat">Automatika<span id="nau" class="badge" hidden></span></button><button data-t="zamietnute">Zamietnuté</button><button data-t="bezpecnost">Bezpečnosť</button><button data-t="dennik">Denník a postup</button>
+<button data-t="metriky">Metriky</button><button data-t="model">Model</button><button data-t="audit">Audit<span id="na" class="badge" hidden></span></button><button data-t="automat">Automatika<span id="nau" class="badge" hidden></span></button><button data-t="zamietnute">Zamietnuté</button><button data-t="bezpecnost">Bezpečnosť</button><button data-t="dennik">Denník a postup</button><button onclick="stlmVsetko()" title="Zastaví a stlmí všetky prehrávače v paneli">🔇 Stlmiť</button>
 <span style="flex:1"></span><span id="ver" class="mut" style="margin-right:10px;text-align:right"></span><button class="btn" id="off">Vypnúť panel</button></nav>
 <main>
 <section id="stav"><h2>Stav <span class="mut" id="st-cas" style="font-size:13px"></span></h2>
@@ -2028,6 +2034,10 @@ td,th{padding:6px;border-bottom:1px solid var(--line);text-align:left;vertical-a
 <details class="card" id="zmodel" ontoggle="if(this.open)loadZm()"><summary><b>Model záberov: čo sa oplatí sťahovať</b> <span class="mut" id="zmsum"></span></summary>
 <p class="mut">Každý klip má skóre z tvojich ÁNO/NIE a z výkonu videí na TikToku, ktoré podobné zábery použili ((zdieľania + uloženia) na 1000 zhliadnutí). Na začiatku rozhodujú tvoje hlasy, s pribúdajúcimi metrikami rastie váha TikToku (najviac 70 %). Hľadania, ktoré dávajú schválené a úspešné zábery, idú dopredu; opakovane zamietané sa zrežú a kandidáti so slabým odhadom sa vôbec nestiahnu.</p>
 <div id="zmstah" class="mut"></div><table><tbody id="zmzdr"></tbody></table><table><tbody id="zmdot"></tbody></table></details>
+<details class="card" id="zschv" ontoggle="if(this.open)loadSchv()"><summary><b>Schválené zábery (ÁNO)</b> <span class="mut" id="schsum"></span></summary>
+<div class="row" style="margin:6px 0"><select id="schz" onchange="loadSchv()"><option value="">všetky zdroje</option><option value="archive">archív</option><option value="stock">stock (Commons, Pixabay ...)</option><option value="vlastne">vlastné</option></select>
+<select id="schn" onchange="loadSchv()"><option value="">všetky niky</option></select></div>
+<div class="mut" id="schpocty" style="font-size:12px"></div><div id="schlist" style="display:flex;flex-wrap:wrap;gap:10px;margin-top:8px"></div></details>
 <iframe id="zf" src="about:blank"></iframe></section>
 
 <section id="tyzden"><h2>Týždenná dávka</h2><div class="card">
@@ -2102,7 +2112,7 @@ Ak je TikTok pripojený (Model → Nastavenia), čísla sa stiahnu samy a nemus�
 <div class="card" id="vmcard" hidden><div class="row"><b>Virtuálny stroj</b><span style="flex:1"></span><button class="btn no" onclick="vypniVm()">Vypnúť VM</button></div><div class="mut" id="vmsprava">Korektne vypne VM, v ktorej tento panel beží. Kým je vypnutá, nebežia úlohy LaVide. Zapneš ju ikonou LaVide panel na PC.</div></div>
 <div class="card" id="aubuf" hidden></div><div id="aulist"></div></section>
 <section id="zamietnute"><h2>Zamietnuté zábery a filmy</h2>
-<p class="mut">Len prehľad, nič sa nemení samo. Pri každom dôvode vidíš vzorku. „Toto bolo dobré“ pustí klip do hlasovania (film sa pri ďalšom sťahovaní spracuje bez filtra obsahu). Keď vrátiš viac ako 30 % z aspoň 5 posúdených, ukážem návrh uvoľniť prah.</p>
+<p class="mut">Len prehľad, nič sa nemení samo. Pri každom dôvode vidíš vzorku; klip sa prehrá, keď naň prejdeš myšou (alebo ▶). „Toto bolo dobré“ pustí klip do hlasovania (film sa pri ďalšom sťahovaní spracuje bez filtra obsahu). Keď vrátiš viac ako 30 % z aspoň 5 posúdených, ukážem návrh uvoľniť prah.</p>
 <div id="zam"></div></section>
 <section id="bezpecnost"><h2>Bezpečnosť obsahu</h2>
 <p class="mut">Tvrdý filter: text na obrazovke, popis, hashtagy aj nika musia prejsť týmito pravidlami, inak sa nezverejnia. Popis sa nahradí bezpečným, video s nevhodným textom sa stiahne aj z Buffera a vyrobí sa náhrada. Model sa ho nemá ako naučiť obísť, lebo nevhodné texty sa do výberu vôbec nedostanú. Pravidlá sú v súbore bezpecnost.yaml.</p>
@@ -2125,7 +2135,7 @@ async function get(u){const r=await fetch(u);return r.json()}
 async function post(u,b){const r=await fetch(u,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b||{})});return r.json()}
 function esc(s){return (s??'').toString().replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
 document.querySelectorAll('nav button[data-t]').forEach(b=>b.onclick=()=>tab(b.dataset.t));
-function tab(t){curTab=t;document.querySelectorAll('nav button[data-t]').forEach(b=>b.classList.toggle('on',b.dataset.t===t));
+function tab(t){curTab=t;document.querySelectorAll('section:not(#'+t+') video').forEach(v=>v.pause());document.querySelectorAll('nav button[data-t]').forEach(b=>b.classList.toggle('on',b.dataset.t===t));
  document.querySelectorAll('section').forEach(s=>s.classList.toggle('on',s.id===t));
  if(t==='zabery'){if($('zf').src.endsWith('blank'))$('zf').src='/zabery';else{const w=$('zf').contentWindow;const d=w&&w.document.getElementById('done');if(d&&d.style.display==='block'&&w.load)w.load()}}if(t==='zabery')$('zf').contentWindow.focus();
  ({stav:loadStav,nastavenie:loadSet,dotazy:loadAsks,videa:loadVids,mobil:loadMob,buffer:loadBuf,metriky:loadMet,model:loadOv,tyzden:loadOv,dennik:loadDen,audit:loadAud,automat:loadAuto,bezpecnost:loadBz,zamietnute:loadZam})[t]?.()}
@@ -2215,7 +2225,7 @@ function rvUndo(){const d=RV.done.pop();if(!d)return;RV.i--;if(d.h!==undefined)R
  else if(RV.pend&&RV.pend.id===d.id){clearTimeout(RV.pend.t);RV.pend=null}
  else rvSend(d.id,null);
  rvMsg('Vrátené');rvShow()}
-function rvClose(){rvFlush();RV.open=false;clearInterval(RV.iv);$('rv').style.display='none';$('rvv').removeAttribute('src');loadVids()}
+function rvClose(){rvFlush();RV.open=false;clearInterval(RV.iv);$('rv').style.display='none';const rv=$('rvv');rv.pause();rv.removeAttribute('src');rv.load();loadVids()}
 addEventListener('keydown',e=>{if(!RV.open)return;const t=e.target&&e.target.tagName;
  if(/INPUT|TEXTAREA|SELECT/.test(t)||e.ctrlKey||e.metaKey||e.altKey)return;
  if(RV.div&&e.key!=='Escape'&&(e.key.length===1||/^(Arrow|Enter)/.test(e.key))){e.preventDefault();if(e.repeat)return;RV.div=false;$('rvdiv').style.display='none';if(e.key.toLowerCase()==='w'){rvUndo();return}$('rvv').play().catch(()=>{});return}
@@ -2297,9 +2307,20 @@ async function loadAuto(j){j=await auBadge(j);const z=j.ulohy.filter(u=>u.zapnut
 async function loadZam(){const j=await get('/api/zamietnute');$('zam').innerHTML=!j.dovody.length?'<p class="mut">Zatiaľ nič zamietnuté.</p>':
  `<p class="mut">Spolu zamietnuté: ${j.spolu}, ručne vrátených: ${j.povolenych}</p>`+j.dovody.map((g,gi)=>`<div class="card"><b>${esc(g.kategoria)}</b> <span class="mut">${g.pocet}× (dobré ${g.dobre}, správne ${g.spravne})</span>
  ${g.navrh?`<p style="color:#f1c40f">⚠ ${esc(g.navrh)}</p>`:''}
- <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:8px">${g.vzorka.map(v=>`<div style="width:180px" id="zv-${gi}-${esc(v.id)}"><img loading="lazy" src="${esc(v.nahlad)}" style="width:180px;height:110px;object-fit:cover;background:#222" onerror="this.alt='bez náhľadu'">
- <div class="mut" style="font-size:11px">${v.odkaz?`<a href="${esc(v.odkaz)}" target="_blank">${esc(v.id.slice(0,24))}</a>`:esc(v.id.slice(0,28))}<br>${esc(v.dovod.slice(0,90))}</div>
+ <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:8px">${g.vzorka.map(v=>`<div style="width:320px" id="zv-${gi}-${esc(v.id)}">${v.video?`<video src="${esc(v.video)}" poster="${esc(v.nahlad)}" muted loop playsinline controls preload="none" onmouseenter="this.play().catch(()=>{})" onmouseleave="this.pause()" style="width:320px;height:180px;object-fit:contain;background:#000;border-radius:6px"></video>`:`<img loading="lazy" src="${esc(v.nahlad)}" style="width:320px;height:180px;object-fit:contain;background:#222;border-radius:6px" onerror="this.alt='bez náhľadu'">`}
+ <div style="font-size:12px"><span class="mut">${v.odkaz?`<a href="${esc(v.odkaz)}" target="_blank">${esc(v.id.slice(0,40))}</a>`:esc(v.id.slice(0,40))}</span><br><b>Dôvod:</b> ${esc(v.dovod.slice(0,160))}</div>
  <button class="btn yes" onclick="zamPosud(this,'${v.typ}','${esc(v.id)}',true,'${esc(v.dovod.replace(/'/g,''))}')">Toto bolo dobré</button> <button class="btn" onclick="zamPosud(this,'${v.typ}','${esc(v.id)}',false,'${esc(v.dovod.replace(/'/g,''))}')">Správne zamietnuté</button></div>`).join('')}</div></div>`).join('')}
+async function loadSchv(){const z=$('schz').value,n=$('schn').value;const j=await get('/api/schvalene?zdroj='+encodeURIComponent(z)+'&nika='+encodeURIComponent(n));
+ $('schsum').textContent='· '+j.spolu+' klipov';const sel=$('schn'),cur=sel.value;sel.innerHTML='<option value="">všetky niky</option>'+j.niky.map(x=>`<option${x===cur?' selected':''}>${esc(x)}</option>`).join('');
+ $('schpocty').innerHTML='Podľa zdroja (ÁNO / NIE / čaká): '+Object.entries(j.pocty).map(([k,v])=>esc(k)+' '+v.ano+'/'+v.nie+'/'+v.caka).join(' · ');
+ const farba={vlastne:'#2e7d32',archive:'#1565c0',stock:'#c62828'},meno={vlastne:'vlastný',archive:'archív',stock:'stock'};
+ $('schlist').innerHTML=j.klipy.map(x=>`<div style="width:300px"><video src="/video/${encodeURIComponent(x.id)}" poster="/api/zamietnute/nahlad?id=${encodeURIComponent(x.id)}" muted loop playsinline controls preload="none" onmouseenter="this.play().catch(()=>{})" onmouseleave="this.pause()" style="width:300px;height:170px;object-fit:contain;background:#000;border-radius:6px"></video>
+ <div style="font-size:12px"><span style="background:${farba[x.druh]};padding:1px 8px;border-radius:8px;font-weight:700">${meno[x.druh]}${x.druh==='stock'?': '+esc(x.poskytovatel||x.zdroj):''}</span> <span class="mut">${esc(x.id.slice(0,36))} · ${esc(x.rozmer)}</span><br><span class="mut">${esc(x.niky.join(', '))}</span></div>
+ <button class="btn" onclick="schHlas(this,'${esc(x.id)}',null)">Vrátiť do hlasovania</button> <button class="btn no" onclick="schHlas(this,'${esc(x.id)}',0)">Zamietnuť</button></div>`).join('')||'<p class="mut">Nič.</p>'}
+async function schHlas(b,id,h){b.parentElement.style.opacity=.3;await post('/api/hlas',{id,hlas:h});b.parentElement.remove()}
+function stlmVsetko(){document.querySelectorAll('video,audio').forEach(v=>{v.pause();v.muted=true});try{const w=$('zf').contentWindow;w.document.querySelectorAll('video').forEach(v=>v.muted=true)}catch(e){}}
+// naraz hrá najviac jedno video; prehrávač rýchleho hlasovania sa pri zatvorení naozaj zastaví (predtým hral ďalej bez obrazu)
+document.addEventListener('play',e=>{document.querySelectorAll('video,audio').forEach(v=>{if(v!==e.target)v.pause()})},true);
 async function zamPosud(b,typ,id,dobre,dovod){b.parentElement.style.opacity=.3;await post('/api/zamietnute',{typ,id,dobre,dovod});b.parentElement.remove()}
 async function loadZm(){const j=await get('/api/zabery-model');const st=j.stahovanie;const pc=x=>x==null?'–':Math.round(x*100)+' %';
  $('zmsum').textContent=`· ${j.hlasov} hlasov, ${j.zmeranych_klipov} klipov zmeraných na TikToku, váha TikToku ${pc(j.vaha_tiktok)}`;

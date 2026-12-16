@@ -50,6 +50,22 @@ class TestZamietnute(unittest.TestCase):
         self.assertEqual(d["Text, titulky, karta, logo"]["pocet"], 1)
         self.assertEqual(d["Film nevhodný obsahom (predfilter)"]["pocet"], 1)
 
+    def test_stary_dovod_filtra_slov_nie_je_ludia(self):
+        self.assertEqual(zamietnute.kategoria("nevhodný obsah (reklama, ľudia v ťažkej téme, alkohol ...)")[0], "Film nevhodný obsahom (predfilter)")
+        self.assertNotIn("Ľudia alebo tvár", [k[1] for k in zamietnute.KATEGORIE])
+
+    def test_naslepo_posudene_klipy_idu_do_hlasovania(self):
+        self.klip("a2", {"deti": 0.0, "grafika": 0.9})
+        self.klip("a3", {"deti": 0.0, "grafika": 0.9})
+        self.con.execute("CREATE TABLE zamietnute_verdikt(id TEXT PRIMARY KEY, typ TEXT, kategoria TEXT, dobre INTEGER, cas TEXT)")
+        self.con.execute("INSERT INTO zamietnute_verdikt VALUES('a3','klip','Text, titulky, karta, logo',0,'x')")
+        self.con.commit()
+        zamietnute.prehlad(self.con, {})
+        ids = {c["id"] for c in zabery.all_clips(self.con, aj_nezmerane=True)}
+        self.assertIn("a3", ids)
+        self.assertNotIn("a2", ids)
+        self.assertEqual(self.con.execute("SELECT COUNT(*) FROM zamietnute_verdikt").fetchone()[0], 0)
+
     def test_klip_dobry_ide_do_hlasovania(self):
         self.klip("a2", {"deti": 0.0, "grafika": 0.9})
         self.assertNotIn("a2", {c["id"] for c in zabery.all_clips(self.con, aj_nezmerane=True)})
@@ -77,3 +93,15 @@ class TestZamietnute(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestSchvalene(TestZamietnute):  # noqa: D101
+    def test_schvalene_a_pocty(self):
+        self.klip("s1", {"deti": 0.0, "grafika": 0.0})
+        self.klip("s2", {"deti": 0.0, "grafika": 0.0})
+        zabery.vote(self.con, "s1", 1)
+        r = zabery.schvalene(self.con)
+        self.assertEqual([k["id"] for k in r["klipy"]], ["s1"])
+        self.assertEqual(r["klipy"][0]["druh"], "archive")
+        self.assertEqual(sum(v["ano"] for v in r["pocty"].values()), 1)
+        self.assertEqual(zabery.schvalene(self.con, zdroj="stock")["spolu"], 0)

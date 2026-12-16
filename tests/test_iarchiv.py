@@ -3,6 +3,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import sqlite3
 import unittest
 from pathlib import Path
 
@@ -52,7 +53,7 @@ class TestJudge(unittest.TestCase):
 
     def test_skips(self):
         for md, why in [(self.md(meta={"title": "Beer commercial 1950"}), "nevhodný"),
-                        (self.md(files=files(h=360)), "mp4"),
+                        (self.md(files=files(h=240)), "mp4"),
                         (self.md(files=files(length="10")), "krátky"),
                         (self.md(files=files(size=3_000_000)), "tok"),
                         (self.md(meta={"collection": "x", "licenseurl": PD, "year": 1999}), "licencia")]:
@@ -238,10 +239,31 @@ class TestMarkPoDoplneniStlpcov(Temp):
 
 class TestBadSlova(unittest.TestCase):
     def test_bez_falosnych_zhod(self):
-        for ok in ("zoom lens over the city", "factory smoke at dusk", "zoology lecture on rivers"):
+        # 2026-12-16: slová vyradia len zjavne nevhodné; deti, fajčenie, vojnu a pod. posudzuje CLIP na zábere
+        for ok in ("zoom lens over the city", "factory smoke at dusk", "zoology lecture on rivers", "Software in Essex",
+                   "a man smoking", "child playing", "F-22 fighter jet flight", "school of fish in the ocean"):
             self.assertFalse(iarchiv.bad_content({"title": ok}), ok)
-        for bad in ("a man smoking", "visit the zoo", "child playing"):
+        self.assertFalse(iarchiv.bad_content({"title": "Air travel", "description": "commercial aviation over the city"}))
+        for bad in ("Beer commercial 1950", "xxx video", "Nazi rally", "Movie trailer"):
             self.assertTrue(iarchiv.bad_content({"title": bad}), bad)
+
+    def test_nasa_scifiles_nie_je_zamietnuty_slovami(self):
+        m = {"title": "NASA Sci Files - The Case of the Galactic Vacation", "description": "Tree house detectives, kids and students learn about space, school"}
+        self.assertFalse(iarchiv.bad_content(m))
+
+    def test_oznac_na_preposudenie_raz(self):
+        con = sqlite3.connect(":memory:")
+        con.execute(iarchiv.SCHEMA)
+        iarchiv._stlpce(con)
+        for i, d in (("a", "nevhodný obsah (reklama, ľudia v ťažkej téme, alkohol ...)"), ("b", "čiernobiely náhľad (0.05)"),
+                     ("c", "licencia: žiadna"), ("d", "žiadne mp4 s výškou >= 480")):
+            con.execute("INSERT INTO ia_filmy(id, stav, dovod) VALUES(?,?,?)", (i, "preskoceny", d))
+        con.execute("CREATE TABLE obsah_vyradene(id TEXT PRIMARY KEY, film TEXT, dovod TEXT)")
+        con.execute("INSERT INTO obsah_vyradene VALUES('k1','a','obsah: skóre -2')")
+        self.assertEqual(iarchiv.oznac_na_preposudenie(con), 3)
+        self.assertEqual(iarchiv.oznac_na_preposudenie(con), 0)
+        self.assertEqual({r[0] for r in con.execute("SELECT id FROM ia_filmy WHERE stav='znova'")}, {"a", "b", "d"})
+        self.assertEqual(con.execute("SELECT COUNT(*) FROM obsah_vyradene").fetchone()[0], 0)
 
 
 if __name__ == "__main__":
@@ -322,3 +344,15 @@ class TestZakazVlogs(Temp):
         h = H()
         iarchiv.search_docs(h, "city", "prelinger", 10, 1)
         self.assertIn("-collection:vlogs", h.q)
+
+
+@unittest.skipUnless(HAVE_FF, "ffmpeg")
+class TestZnovaPosudene(Temp):
+    def test_film_zamietnuty_starym_filtrom_sa_spracuje(self):
+        f = self.tmp / "src.mp4"
+        subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=640x480:rate=10:duration=60",
+                        "-pix_fmt", "yuv420p", str(f)], check=True)
+        self.con.execute(iarchiv.SCHEMA)
+        iarchiv.mark(self.con, "film_a", "preskoceny", "nevhodný obsah (reklama, ľudia v ťažkej téme, alkohol ...)", 0, "voda", "nasa")
+        iarchiv.cmd_ia(self.con, pridaj=2, pauza=0, seed=1, http=FakeHttp(f), per_film=2, max_filmov=1)
+        self.assertEqual(self.con.execute("SELECT stav FROM ia_filmy WHERE id='film_a'").fetchone()[0], "ok")

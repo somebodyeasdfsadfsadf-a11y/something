@@ -1,4 +1,5 @@
 """LaVide – prehľad zamietnutých záberov a filmov (karta „Zamietnuté“ v paneli).
+Klip sa dá prehrať priamo v karte (/video/<id>), pri každom je dôvod zamietnutia.
 
 Len PREHĽAD: nemení žiadny filter. Ukáže počty podľa dôvodu, vzorku s náhľadmi a dve tlačidlá:
   „Toto bolo dobré“ – klip sa pustí do hlasovania (tabuľka rucne_povolene), film sa pri ďalšom sťahovaní spracuje bez filtra obsahu;
@@ -22,20 +23,22 @@ PODIEL_NAVRH = 0.30
 CACHE_DIR = Z.ROOT / "output" / ".nahlady-zamietnute"
 
 # (regulárny výraz na dôvod) -> (kategória, kam v nastavení sa dá uvoľniť)
-KATEGORIE = [
+KATEGORIE = [   # poradie: od najkonkrétnejšieho (dôvod filtra slov kedysi obsahoval aj slovo „ľudia“)
+    (r"zjavne nevhodný|nevhodný obsah|obsah:|predfilter", "Film nevhodný obsahom (predfilter)", "archiv.predfilter (min_skore nižšie = povolí viac)"),
+    (r"zvislý", "Zvislý záber (len vlastné smú byť zvislé)", ""),
     (r"čiernobiel|sépiov", "Čiernobiele alebo sépiové", "render.letterbox.min_sat (nižšie = povolí menej sýte)"),
-    (r"tmav", "Príliš tmavé", "render.letterbox.min_bright (nižšie = povolí tmavšie)"),
+    (r"takmer čierne|tmav", "Príliš tmavé", "render.letterbox.min_bright (nižšie = povolí tmavšie)"),
     (r"titulná karta|text|grafik|karta", "Text, titulky, karta, logo", "archiv/zabery: GRAFIKA_MAX (vyššie = povolí viac) alebo render.letterbox.max_flat"),
     (r"dierky|pásky|artefakty", "Perforácia a artefakty pásky", "render.letterbox.max_holes a max_strips (vyššie = povolí viac)"),
     (r"malé rozlíšenie|zväčšenie|ostrosť|rozmazan|dátový tok|mp4", "Nízka kvalita (rozlíšenie, ostrosť, tok)", "render.letterbox.min_height, max_zoom, min_sharp"),
-    (r"deti|dieťa", "Deti", "DETI_MAX (deti ostávajú zakázané vždy, uvoľnenie neodporúčam)"),
-    (r"ľudia|tvár", "Ľudia alebo tvár", "zabery.ludia_max"),
-    (r"nevhodný obsah|obsah:|predfilter", "Film nevhodný obsahom (predfilter)", "archiv.predfilter (min_skore nižšie = povolí viac)"),
+    (r"deti|dieťa", "Deti", ""),   # deti ostávajú zakázané vždy, uvoľnenie sa nenavrhuje
+    (r"alkohol|fajčen", "Alkohol alebo fajčenie", "iarchiv.ALKOHOL_MAX (vyššie = povolí viac)"),
     (r"zhoda s témou", "Film nesedí k téme", "archiv.predfilter.min_zhoda (nižšie = povolí viac)"),
     (r"rok \d+", "Film starší ako 1950", "MIN_YEAR v iarchiv.py"),
-    (r"licencia|obmedzený", "Licencia alebo prístup", "licenciu neuvoľňovať"),
+    (r"licencia|obmedzený", "Licencia alebo prístup", ""),
     (r"príliš krátky|žiadny použiteľný", "Film príliš krátky alebo bez použiteľného úseku", "MIN_DUR v iarchiv.py"),
 ]
+# Ľudia a tvár NIE SÚ filter (rozhodnutie používateľa 2026-12-16); staré dôvody „ľudia alebo tvár“ spadnú do „Iný dôvod“.
 
 
 def kategoria(dovod: str) -> tuple[str, str]:
@@ -49,6 +52,22 @@ def kategoria(dovod: str) -> tuple[str, str]:
 def _tabulky(con) -> None:
     con.execute("CREATE TABLE IF NOT EXISTS rucne_povolene(id TEXT PRIMARY KEY, cas TEXT)")
     con.execute("CREATE TABLE IF NOT EXISTS zamietnute_verdikt(id TEXT PRIMARY KEY, typ TEXT, kategoria TEXT, dobre INTEGER, cas TEXT)")
+    vrat_naslepo_posudene(con)
+
+
+def vrat_naslepo_posudene(con) -> int:
+    """Raz (2026-12-16): klipy posúdené v karte so starým malým náhľadom (obe tlačidlá) idú do bežného hlasovania
+    s plným prehrávačom: pridajú sa do rucne_povolene a ich posúdenie sa zmaže. Hlasy ÁNO/NIE z hlasovania ostávajú."""
+    con.execute("CREATE TABLE IF NOT EXISTS migracie(nazov TEXT PRIMARY KEY, cas TEXT)")
+    if con.execute("SELECT 1 FROM migracie WHERE nazov='zamietnute-naslepo-2026-12-16'").fetchone():
+        return 0
+    now = dt.datetime.now().isoformat(timespec="seconds")
+    ids = [r[0] for r in con.execute("SELECT id FROM zamietnute_verdikt WHERE typ='klip'")]
+    con.executemany("INSERT OR IGNORE INTO rucne_povolene VALUES(?,?)", [(i, now) for i in ids])
+    con.execute("DELETE FROM zamietnute_verdikt WHERE typ='klip'")
+    con.execute("INSERT INTO migracie VALUES('zamietnute-naslepo-2026-12-16', ?)", (now,))
+    con.commit()
+    return len(ids)
 
 
 def povolene_rucne(con) -> set[str]:
@@ -61,7 +80,7 @@ def povolene_rucne(con) -> set[str]:
 def _klipy_zamietnute(con, cfg: dict) -> list[dict]:
     """Klipy mimo hlasovania s dôvodom: kvalita, obsah filmu, deti, grafika (a ľudia, ak je zapnutý prah)."""
     out: dict[str, dict] = {}
-    rows = {r["id"].lower(): r for r in con.execute("SELECT id, subor, zdroj, rodic, ext_json FROM klipy WHERE zdroj != 'vlastne'")}
+    rows = {r["id"].lower(): r for r in con.execute("SELECT id, subor, zdroj, rodic, ext_json, sirka, vyska FROM klipy WHERE zdroj != 'vlastne'")}
     try:
         import kamera
         nast = kamera.nastavenie(cfg)
@@ -76,12 +95,14 @@ def _klipy_zamietnute(con, cfg: dict) -> list[dict]:
         r = rows.get(i.lower())
         if not r:
             continue
-        dov = "vyradené kontrolou kvality"
-        if kamera:
-            try:
-                f = Z.absf(r["subor"])
-                if f.exists():
-                    ok, dov = kamera.kvalita_ok(f, nast, cache=cache)
+        dov = "vyradené kontrolou kvality (čaká na premeranie novým meraním)"
+        if Z.zvisly(r):
+            dov = f"zvislý záber {r['sirka']}x{r['vyska']}"
+        elif kamera:
+            try:   # len z uloženého merania; karta nespúšťa ffmpeg na stovkách klipov
+                p = kamera.posudok_z_cache(Z.absf(r["subor"]), nast, cache)
+                if p:
+                    dov = p[1]
             except Exception:  # noqa: BLE001
                 pass
         out[i.lower()] = {"id": r["id"], "dovod": dov, "film": r["rodic"] or ""}
@@ -104,8 +125,6 @@ def _klipy_zamietnute(con, cfg: dict) -> list[dict]:
             dov = f"deti (CLIP {float(f['deti']):.2f})"
         elif float(f.get("grafika", 0)) >= Z.GRAFIKA_MAX:
             dov = f"text, karta alebo grafika (CLIP {float(f['grafika']):.2f})"
-        elif Z.LUDIA_MAX and float(f.get("ludia", 0)) + float(f.get("tvar", 0)) >= Z.LUDIA_MAX:
-            dov = "ľudia alebo tvár"
         if dov:
             out[r["id"].lower()] = {"id": r["id"], "dovod": dov, "film": r["rodic"] or ""}
     return list(out.values())
@@ -130,7 +149,7 @@ def prehlad(con, cfg: dict | None = None, vzorka: int = VZORKA) -> dict:
             pass
         elif len(g["vzorka"]) < vzorka:
             g["vzorka"].append({"typ": "klip", "id": k["id"], "dovod": k["dovod"], "film": k["film"],
-                                "nahlad": "/api/zamietnute/nahlad?id=" + k["id"]})
+                                "nahlad": "/api/zamietnute/nahlad?id=" + k["id"], "video": "/video/" + k["id"]})
     try:
         filmy = con.execute("SELECT id, dovod FROM ia_filmy WHERE stav='preskoceny' ORDER BY cas DESC").fetchall()
     except sqlite3.Error:
@@ -150,7 +169,7 @@ def prehlad(con, cfg: dict | None = None, vzorka: int = VZORKA) -> dict:
     for g in out:
         n = g["dobre"] + g["spravne"]
         g["navrh"] = ""
-        if n >= MIN_POSUDENYCH and g["dobre"] / n > PODIEL_NAVRH:
+        if n >= MIN_POSUDENYCH and g["dobre"] / n > PODIEL_NAVRH and g["kam"]:
             g["navrh"] = (f"Vrátil si {g['dobre']} z {n} posúdených ({100 * g['dobre'] // n} %): filter je tu pravdepodobne príliš prísny. "
                           f"Navrhujem uvoľniť: {g['kam'] or 'príslušný prah'}.")
     return {"dovody": out, "spolu": sum(g["pocet"] for g in out), "povolenych": len(povol)}
