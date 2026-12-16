@@ -84,6 +84,40 @@ def panel_running(url: str) -> bool:
     return False
 
 
+def stary_panel_bezi(url: str) -> tuple[bool, bool]:
+    """(beží panel so starším kódom než na disku, beží v ňom úloha). Neznáme = (False, True), teda nič sa nevypína."""
+    import json
+    import urllib.request
+    try:
+        with urllib.request.urlopen(url + "api/stav", timeout=8) as r:
+            j = json.loads(r.read().decode("utf-8"))
+        return bool((j.get("verzia") or {}).get("bezi_stary")), bool((j.get("beh") or {}).get("bezi"))
+    except Exception:  # noqa: BLE001
+        return False, True
+
+
+def vypni_stary_panel(url: str) -> bool:
+    """Stary panel (bez bežiacej úlohy) sa vypne cez /api/vypni a ak do 20 s nezmizne, ukončí sa proces, ktorý drží port.
+    Vďaka tomu nové spustenie vždy načíta kód z disku. Vráti True, keď je port voľný."""
+    import urllib.request
+    try:
+        urllib.request.urlopen(urllib.request.Request(url + "api/vypni", data=b"{}", method="POST",
+                                                      headers={"Content-Type": "application/json"}), timeout=8).read()
+    except Exception:  # noqa: BLE001
+        pass
+    for _ in range(40):
+        time.sleep(0.5)
+        if not panel_running(url):
+            return True
+    if sys.platform.startswith("win"):   # záloha: proces, ktorý počúva na našom porte (len náš panel, overené vyššie)
+        port = url.rstrip("/").rsplit(":", 1)[1]
+        ps = (f"Get-NetTCPConnection -LocalPort {port} -State Listen -ErrorAction SilentlyContinue | "
+              "ForEach-Object { Stop-Process -Id $_.OwningProcess -Force -ErrorAction SilentlyContinue }")
+        subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, timeout=30)
+        time.sleep(2)
+    return not panel_running(url)
+
+
 def wait_until_closed(gui, th: threading.Thread, grace: float = 150.0) -> None:
     """Okno sa sleduje podľa „žijem“ z panela (každé 4 s) a hlásenia pri zavretí, nie podľa procesu Edge:
     Edge často odovzdá okno už bežiacemu procesu a hneď skončí. Minimalizované okno posiela „žijem“ zriedkavejšie,
@@ -107,9 +141,18 @@ def main() -> None:
         os.environ.setdefault(k, v)
     url = f"http://127.0.0.1:{gui.PORT}/"
     if panel_running(url):  # druhý klik na ikonu alebo ešte beží starý panel v čiernom okne
-        print("panel už beží, otváram okno")
+        stary, ulohu = stary_panel_bezi(url)
+        if stary and not ulohu:     # kód na disku je novší než ten v bežiacom paneli: starý sa vypne a spustí sa nový
+            print("beží panel so starším kódom, vypínam ho a spúšťam nový")
+            if vypni_stary_panel(url):
+                return main_start(gui, url)
+        print("panel už beží, otváram okno" + (" (starší kód, beží v ňom úloha; po jej dokončení ho znova otvor)" if stary else ""))
         open_window(url)
         return
+    main_start(gui, url)
+
+
+def main_start(gui, url: str) -> None:
     try:
         srv = gui.make_server(gui.PORT)
     except OSError as e:
