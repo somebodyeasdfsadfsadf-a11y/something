@@ -1576,8 +1576,8 @@ def _zostrih_variantu(cfg: dict, con: sqlite3.Connection, pk: "Picker", v: dict,
     if len(rows) < zn["min_zaberov"]:
         print(f"  ! {vid}: len {len(rows)} k sebe patriacich záberov (treba {zn['min_zaberov']}), video sa nevyrobí")
         return None
-    if not build:
-        return rows[:len(plan)], plan, absf(rows[0]["subor"])
+    if not build:   # bez zostrihu (výber náhrady): súbor ešte neexistuje, vyrobí sa až pri build=True
+        return rows[:len(plan)], plan, base / "footage" / "katalog" / "montaze" / f"z-caka-{vid}.mp4"
     files = {r["id"]: absf(r["subor"]) for r in rows}
     dl = {r["id"]: ZS.dlzka(files[r["id"]]) for r in rows}
     rows = [r for r in rows if dl[r["id"]] >= 1.0]
@@ -1786,6 +1786,8 @@ def apply_to_variants(cfg: dict, variants: list[dict], record: bool = True, db: 
         if credits:
             v["kredit"] = "; ".join(credits)
         key = f"{v['song']}|{v['hook_id']}|{v['klipy']}|{strih}|{v['overlay']}|{v['style'].get('name')}"
+        if nk > 1:   # zostrih: id podľa plánu videa, nie podľa záberov (výber náhrady bez zostrihu a s ním dá to isté id)
+            key = f"{v['song']}|{v['hook_id']}|zostrih|{v.get('video_id', '')}|{v['overlay']}|{v['style'].get('name')}"
         v["video_id"] = f"{v['song']}-{v['hook_id']}-{hashlib.sha1(key.encode()).hexdigest()[:6]}"
         if v["video_id"] in seen:
             continue
