@@ -38,6 +38,7 @@ import automat  # noqa: E402
 import bezpecnost  # noqa: E402
 import dennik  # noqa: E402
 import dotazy  # noqa: E402
+import stav  # noqa: E402
 
 PORT = 8766
 LAST_SEEN = 0.0  # čas posledného „žijem“ z okna panela (app.pyw podľa toho pozná, že je okno zavreté)
@@ -1116,6 +1117,10 @@ def make_server(port: int = PORT):
                     self._json(overview(cfg))
                 elif u.path == "/api/uloha":
                     self._json({k: (v[-200:] if k == "riadky" else v) for k, v in JOB.items()})
+                elif u.path == "/api/stav":
+                    self._json(stav.prehlad(cfg, JOB))
+                elif u.path == "/api/verzia":
+                    self._json(stav.verzia())
                 elif u.path == "/api/videa":
                     s = q.get("piesen") or cfg.get("weekly_song") or ""
                     rz, ok_h = schvalovanie(cfg)
@@ -1533,11 +1538,16 @@ td,th{padding:6px;border-bottom:1px solid var(--line);text-align:left;vertical-a
 <nav><b>LaVide</b>
 <button data-t="nastavenie">Nastavenie<span id="ns" class="badge" hidden></span></button>
 <button data-t="dotazy">Čo potrebujem od teba<span id="nd" class="badge" hidden></span></button>
-<button data-t="zabery">Zábery</button><button data-t="tyzden">Týždenná dávka</button>
+<button data-t="stav">Stav</button><button data-t="zabery">Zábery</button><button data-t="tyzden">Týždenná dávka</button>
 <button data-t="videa">Videá</button><button data-t="mobil">Na mobil</button><button data-t="buffer">Buffer</button>
 <button data-t="metriky">Metriky</button><button data-t="model">Model</button><button data-t="audit">Audit<span id="na" class="badge" hidden></span></button><button data-t="automat">Automatika<span id="nau" class="badge" hidden></span></button><button data-t="bezpecnost">Bezpečnosť</button><button data-t="dennik">Denník a postup</button>
-<span style="flex:1"></span><button class="btn" id="off">Vypnúť panel</button></nav>
+<span style="flex:1"></span><span id="ver" class="mut" style="margin-right:10px;text-align:right"></span><button class="btn" id="off">Vypnúť panel</button></nav>
 <main>
+<section id="stav"><h2>Stav <span class="mut" id="st-cas" style="font-size:13px"></span></h2>
+<div class="card" id="st-ver"></div><div class="card" id="st-beh"></div>
+<div class="card" id="st-blok" hidden></div>
+<div class="grid" style="margin-bottom:12px"><div class="card" id="st-kat"></div><div class="card" id="st-dav"></div></div>
+<div class="card" id="st-err"></div></section>
 <section id="nastavenie"><h2>Prvé nastavenie</h2>
 <p class="mut">Len účty a kľúče, raz. Každý kľúč sa po vložení hneď overí. Povinné sú kroky 1 a 2. Potom ide všetko samo: týždenná dávka, zverejňovanie cez Buffer aj metriky zo všetkých TikTok účtov.</p>
 <div class="card" id="k-pixabay"><h3>1. Kľúč Pixabay (stock zábery) <span class="st"></span></h3>
@@ -1688,7 +1698,7 @@ document.querySelectorAll('nav button[data-t]').forEach(b=>b.onclick=()=>tab(b.d
 function tab(t){curTab=t;document.querySelectorAll('nav button[data-t]').forEach(b=>b.classList.toggle('on',b.dataset.t===t));
  document.querySelectorAll('section').forEach(s=>s.classList.toggle('on',s.id===t));
  if(t==='zabery'){if($('zf').src.endsWith('blank'))$('zf').src='/zabery';else{const w=$('zf').contentWindow;const d=w&&w.document.getElementById('done');if(d&&d.style.display==='block'&&w.load)w.load()}}if(t==='zabery')$('zf').contentWindow.focus();
- ({nastavenie:loadSet,dotazy:loadAsks,videa:loadVids,mobil:loadMob,buffer:loadBuf,metriky:loadMet,model:loadOv,tyzden:loadOv,dennik:loadDen,audit:loadAud,automat:loadAuto,bezpecnost:loadBz})[t]?.()}
+ ({stav:loadStav,nastavenie:loadSet,dotazy:loadAsks,videa:loadVids,mobil:loadMob,buffer:loadBuf,metriky:loadMet,model:loadOv,tyzden:loadOv,dennik:loadDen,audit:loadAud,automat:loadAuto,bezpecnost:loadBz})[t]?.()}
 $('off').onclick=async()=>{if(!confirm('Vypnúť panel?'))return;await post('/api/vypni');document.body.innerHTML='<p style="padding:40px">Panel je vypnutý. Znova ho spustíš dvojklikom na gui.bat.</p>'};
 async function run(a,extra){const j=await post('/api/spusti',Object.assign({akcia:a},extra||{}));if(!j.ok)alert(j.sprava);poll()}
 async function poll(){const j=await get('/api/uloha');if(!j.id)return;$('job').style.display='block';$('jn').textContent=j.nazov+(j.bezi?' …':'');
@@ -1872,6 +1882,28 @@ async function loadDen(){const j=await get('/api/dennik');const ic={ok:'✅',poz
  const f=$('dfil').value;const rows=j.zaznamy.filter(r=>!f||(f==='chyba'?r.vysledok==='chyba':r.typ===f));
  $('dtab').innerHTML=rows.map(r=>`<tr><td style="white-space:nowrap">${esc(r.cas.replace('T',' '))}</td><td>${ic[r.vysledok]||''}</td><td><b>${esc(r.udalost)}</b><div class="mut">${esc(r.detail)}</div></td></tr>`).join('')||'<tr><td class="mut">Zatiaľ prázdne.</td></tr>';
  $('dgit').innerHTML=j.zmeny.map(c=>`<tr><td style="white-space:nowrap">${esc(c.cas)}</td><td>${esc(c.text)}</td></tr>`).join('')||'<tr><td class="mut">Synchronizácia s projektom nie je zapnutá.</td></tr>'}
+const FAZ_IC={stahovanie:'⬇️',tagovanie:'🏷️',rezanie:'✂️',render:'🎬',planovanie:'🗓️'};
+async function loadStav(){const j=await get('/api/stav');if(j.chyba){$('st-cas').textContent=j.chyba;return}
+ $('st-cas').textContent='· aktualizované '+j.teraz.slice(11)+' (obnovuje sa každé 3 s)';const v=j.verzia,b=j.beh;
+ $('st-ver').innerHTML=`<b>Verzia panela:</b> ${esc(v.commit||'bez git')} · kód z ${esc(v.cas_commitu||v.cas_suboru||'?')} <span class="mut">(súbory zmenené ${esc(v.cas_suboru||'?')})</span>`+(v.bezi_stary?' <b style="color:#e67e22">⚠ panel beží starší kód, zavri a otvor ho znova</b>':'');
+ let h='<b>Čo práve beží</b>';
+ h+=b.bezi?`<p style="font-size:17px">${FAZ_IC[b.faza]||'⚙️'} ${esc(b.nazov)}<br><span class="mut">${esc(b.krok)}</span></p>`+(b.percent!=null?`<div class="bar"><i style="width:${b.percent}%"></i></div><div class="mut">${b.hotovo}/${b.celkom} (${b.percent} %)</div>`:'<div class="bar"><i style="width:15%"></i></div>'):
+  `<p class="mut">Nič nebeží.${b.na_pozadi?` Na pozadí (automatika): <b>${esc(b.na_pozadi)}</b>.`:''}${b.posledny_vysledok?` Posledná úloha: ${b.posledny_vysledok==='ok'?'✅ hotovo':'❌ '+esc(b.sprava)}.`:''}</p>`;
+ h+='<div class="row mut">'+j.fazy.map(f=>`<span style="padding:3px 9px;border-radius:12px;background:${b.bezi&&b.faza===f.k?'var(--ac)':'#333'};color:${b.bezi&&b.faza===f.k?'#fff':'inherit'}">${FAZ_IC[f.k]} ${esc(f.n)}</span>`).join('')+'</div>';
+ $('st-beh').innerHTML=h;
+ $('st-blok').hidden=!j.blokatory.length;$('st-blok').innerHTML='<b>⛔ Blokuje</b>'+j.blokatory.map(x=>`<p>${esc(x.text)} <a href="#" onclick="tab('${x.kam}');return false">otvoriť</a></p>`).join('');
+ const k=j.katalog,pc=k.spolu?Math.round(100*k.otagovane/k.spolu):0;
+ $('st-kat').innerHTML=`<b>Katalóg záberov</b>${k.stav!=='ok'?`<p class="mut">${esc(k.stav)}</p>`:''}<p>Klipov: <b>${k.spolu}</b> · ÁNO ${k.ano} · čaká na hlas ${k.caka_na_hlas}</p>
+  <div class="mut">CLIP otagované: ${k.otagovane}/${k.spolu} (${pc} %)</div><div class="bar"><i style="width:${pc}%"></i></div>
+  <div class="mut">Surové filmy na rezanie: ${k.surove_nespracovane} · posledné sťahovanie: ${esc(k.posledne_stahovanie||'nikdy')}</div>`;
+ const d=j.davky,f=j.buffer;
+ $('st-dav').innerHTML=`<b>Videá</b><p>Čaká na schválenie: <b>${d.caka_na_schvalenie}</b> · schválené: ${d.schvalene} · zamietnuté: ${d.zamietnute}</p>
+  <p>V rade na zverejnenie: <b>${d.v_rade}</b> <span class="mut">(v Bufferi naplánované: ${f.spolu}${f.zapnuty?'':', Buffer vypnutý'}${f.posledne?', posledné odoslanie '+esc(f.posledne):''})</span></p>
+  <div class="mut">${d.piesne.map(p=>`${esc(p.piesen)}: ${p.spolu} videí`).join(' · ')||'Zatiaľ žiadna dávka.'}</div>`;
+ const e=j.chyby;$('st-err').innerHTML='<b>Posledné chyby</b>'+(e['denník'].length?e['denník'].slice().reverse().map(x=>`<p>❌ <span class="mut">${esc(x.cas)}</span> <b>${esc(x.udalost)}</b> ${esc(x.detail)}</p>`).join(''):'<p class="mut">V denníku nie sú žiadne chyby.</p>')+
+  (e.log.length?`<details><summary class="mut">app.log (zmenený ${esc(e.log_cas)})</summary><pre>${esc(e.log.join('\n'))}</pre></details>`:'')}
+async function loadVer(){const v=await get('/api/verzia');$('ver').innerHTML=`verzia <b>${esc(v.commit||'?')}</b> · kód ${esc(v.cas_commitu||v.cas_suboru||'?')}`+(v.bezi_stary?' <b style="color:#e67e22">⚠ starší kód v pamäti</b>':'')}
+setInterval(()=>{if(curTab==='stav'&&!document.hidden)loadStav()},3000);loadVer();setInterval(loadVer,30000);
 get('/api/nastavenie').then(j=>tab(j.zostava.length?'nastavenie':'dotazy'));loadOv();poll();audBadge();setInterval(audBadge,600000);auBadge();setInterval(()=>auBadge(),300000);
 const zije=()=>fetch('/api/zije').catch(()=>{});zije();setInterval(zije,4000);
 addEventListener('pagehide',()=>navigator.sendBeacon('/api/zatvorene'));addEventListener('pageshow',zije);
