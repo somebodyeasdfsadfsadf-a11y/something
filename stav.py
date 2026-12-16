@@ -357,6 +357,7 @@ def prehlad(cfg: dict, job: dict, root: Path = ROOT, now: dt.datetime | None = N
             "percent": round(100 * pokrok[0] / pokrok[1]) if pokrok and pokrok[1] else None,
             "posledny_vysledok": job.get("vysledok") or "", "sprava": job.get("sprava") or "",
             "na_pozadi": "" if bezi else automat.zamok_drzi(),
+            "zamok": automat.zamok_info(),
             "zdroj": "panel" if beh_panel else ("tep" if hb else ("proces" if procesy else "")),
             "od": hb.get("bezi_od", "") if hb else ""}
     try:

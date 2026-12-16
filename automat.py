@@ -19,6 +19,7 @@ import json
 import os
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -89,15 +90,44 @@ def na_rade(uloha: str, stav: dict, now: dt.datetime | None = None, cast: float 
     return now - last >= dt.timedelta(hours=ULOHY[uloha]["interval_h"] * cast)
 
 
-def zamok_drzi(f: Path | None = None) -> str:
-    """Názov behu, ktorý drží zámok, alebo ''."""
+TEP_MAX_S = 180   # držiteľ zámku ho „obnovuje“ každých 20 s; bez obnovy dlhšie než toto je zámok mŕtvy
+TEP_KROK_S = 20
+_tepy: dict[str, threading.Event] = {}
+
+
+def zamok_info(f: Path | None = None) -> dict:
+    """Kto drží zámok: {nazov, pid, od_s (ako dlho), tep_s (pred kým obnovil), zije, mrtvy}. Prázdny dict = nikto."""
     f = f or ZAMOK
     try:
-        if time.time() - f.stat().st_mtime > ZAMOK_MAX_H * 3600:
-            return ""
-        return f.read_text(encoding="utf-8").strip() or "iná úloha"
+        tep_s = time.time() - f.stat().st_mtime
+        txt = f.read_text(encoding="utf-8").strip()
     except OSError:
-        return ""
+        return {}
+    pid, od, nazov = 0, None, txt
+    prv = txt.split("|", 2)
+    if len(prv) == 3 and prv[0].isdigit() and prv[1].isdigit():   # nový formát pid|čas|názov; starý je len názov
+        pid, od, nazov = int(prv[0]), int(prv[1]), prv[2]
+    import beh
+    zije = beh.pid_zije(pid) if pid else None
+    mrtvy = zije is False or tep_s > TEP_MAX_S or tep_s > ZAMOK_MAX_H * 3600
+    return {"nazov": nazov or "iná úloha", "pid": pid, "od_s": int(time.time() - od) if od else None,
+            "tep_s": int(tep_s), "zije": zije, "mrtvy": mrtvy}
+
+
+def zamok_drzi(f: Path | None = None) -> str:
+    """Názov behu, ktorý drží zámok, alebo ''. Zámok mŕtveho procesu alebo bez tepu sa ignoruje."""
+    i = zamok_info(f)
+    return "" if not i or i["mrtvy"] else i["nazov"]
+
+
+def _tep(f: Path, obsah: str, stop: threading.Event) -> None:
+    while not stop.wait(TEP_KROK_S):
+        try:
+            if f.read_text(encoding="utf-8") != obsah:
+                return
+            os.utime(f)
+        except OSError:
+            return
 
 
 def zamkni(nazov: str, f: Path | None = None) -> bool:
@@ -112,14 +142,25 @@ def zamkni(nazov: str, f: Path | None = None) -> bool:
         fd = os.open(f, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
     except FileExistsError:
         return False
+    obsah = f"{os.getpid()}|{int(time.time())}|{nazov}"
     with os.fdopen(fd, "w", encoding="utf-8") as fh:
-        fh.write(nazov)
+        fh.write(obsah)
+    stop = threading.Event()
+    stary = _tepy.pop(str(f), None)
+    if stary:
+        stary.set()
+    _tepy[str(f)] = stop
+    threading.Thread(target=_tep, args=(f, obsah, stop), daemon=True).start()
     return True
 
 
 def odomkni(f: Path | None = None) -> None:
+    f = f or ZAMOK
+    stop = _tepy.pop(str(f), None)
+    if stop:
+        stop.set()
     try:
-        (f or ZAMOK).unlink()
+        f.unlink()
     except OSError:
         pass
 

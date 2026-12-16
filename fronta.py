@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import contextlib
 import os
+import sqlite3
 import threading
 import time
 from pathlib import Path
@@ -107,3 +108,20 @@ def db_zamok(nazov: str = "", timeout: float | None = None, subor: Path | None =
         yield
     finally:
         uvolni(subor)
+
+
+def s_opakovanim(fn, con=None, pokusy: int = 6, pauza: float = 0.5):
+    """Krátky zápis do databázy: pri „database is locked“ chvíľu počká a skúsi znova (po neúspechu vráti transakciu späť)."""
+    for i in range(pokusy):
+        try:
+            return fn()
+        except sqlite3.OperationalError as e:
+            m = str(e).lower()
+            if ("locked" not in m and "busy" not in m) or i == pokusy - 1:
+                raise
+            if con is not None:
+                try:
+                    con.rollback()
+                except sqlite3.Error:
+                    pass
+            time.sleep(pauza * (i + 1))

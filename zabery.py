@@ -313,6 +313,12 @@ def connect(path: Path | None = None) -> sqlite3.Connection:
     path.parent.mkdir(parents=True, exist_ok=True)
     con = sqlite3.connect(str(path), timeout=120)
     con.row_factory = sqlite3.Row
+    try:   # WAL: čítanie (panel, hlasovanie) nečaká na zápis sťahovania a naopak; zápisy sa len zaradia za seba
+        con.execute("PRAGMA journal_mode=WAL")
+        con.execute("PRAGMA busy_timeout=120000")
+        con.execute("PRAGMA synchronous=NORMAL")
+    except sqlite3.Error:
+        pass
     con.executescript(SCHEMA)
     have = {r[1] for r in con.execute("PRAGMA table_info(klipy)")}
     for col, typ in EXTRA_COLS.items():
@@ -1572,7 +1578,13 @@ def _film_hlas(con: sqlite3.Connection, cid: str, stary: int | None, novy: int |
 
 def vote(con: sqlite3.Connection, cid: str, h: int | None, niky: list[str] | None = None, ms: int | None = None,
          p: float | None = None, skip: bool = False) -> None:
-    """Uloží hlas (1 = áno, 0 = nie, None = späť). skip = len záznam v logu (klip ostáva neodhlasovaný, hlas -2)."""
+    """Uloží hlas (1 = áno, 0 = nie, None = späť). skip = len záznam v logu (klip ostáva neodhlasovaný, hlas -2).
+    Krátky zápis: pri zamknutej databáze počká a skúsi znova."""
+    fronta.s_opakovanim(lambda: _vote(con, cid, h, niky, ms, p, skip), con)
+
+
+def _vote(con: sqlite3.Connection, cid: str, h: int | None, niky: list[str] | None, ms: int | None,
+          p: float | None, skip: bool) -> None:
     now = dt.datetime.now().isoformat(timespec="seconds")
     if not skip:
         old = con.execute("SELECT hlas FROM klipy WHERE id=?", (cid,)).fetchone()
