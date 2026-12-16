@@ -1,21 +1,21 @@
 # Denník – report
 
-_Automaticky z `dennik.py`, 2026-12-16 13:24. Zdroj: `strategy/dennik.csv`._
+_Automaticky z `dennik.py`, 2026-12-16 14:35. Zdroj: `strategy/dennik.csv`._
 
 ## Zdravie
 
-- ✅ Posledná dávka: 15.12. 09:49.
+- ✅ Posledná dávka: 16.12. 13:41.
 - ✅ Metriky naposledy: 16.12..
-- ❌ Neopravená chyba: Automatika: Doplnenie Buffera (2026-12-16 12:45): Nespustila sa, 45 min bežalo: Náhrada za NIE. Skúsi sa nabudúce.
+- ❌ Neopravená chyba: Hľadám nové zábery (2026-12-16 14:35): Niečo sa nepodarilo. Podrobnosti sú nižšie, pošli ich Claude v projekte. -> vlastné: 0 nových klipov z 9 videí · ! 0655_America_For_Me: table ia_filmy has 8 col
 
 ## Posledných 7 dní
 
-- Záznamy za posledných 7 dní: 53, chyby: 5.
+- Záznamy za posledných 7 dní: 57, chyby: 6.
 - Projekt: 8×, naposledy 2026-12-15 14:46 – Synchronizácia s projektom
 - Nastavenia: 8×, naposledy 2026-12-16 12:52 – Automatika: vypnutá Doplnenie Buffera
-- Príprava na mobil: 28×, naposledy 2026-12-16 13:19 – Buffer (-> Buffer: 0 nových príspevkov naplánovaných. Vo fronte: tt-noc 0, tt-vnutro 0, tt-hudba 0.)
-- Dávky videí: 2×, naposledy 2026-12-15 09:49 – Automatika: Týždenná dávka (-> dávka R02: 63 videí v C:\Users\matej\Music\Marketing\lavide-video\output\spaky (súbory R02_*.mp4) · -> dávka čaká na )
-- Zábery: 3×, naposledy 2026-12-16 13:24 – Hľadám nové zábery (! 0661_Opportunities_Unlimited: table ia_filmy has 8 columns but 6 values were supplied · ! Internet Archive: table ia_f)
+- Príprava na mobil: 29×, naposledy 2026-12-16 14:05 – Buffer (-> Buffer: 0 nových príspevkov naplánovaných. Vo fronte: tt-noc 0, tt-vnutro 0, tt-hudba 0.)
+- Dávky videí: 3×, naposledy 2026-12-16 13:41 – Skúšobné videá (! klip canvasdownloader_lavide_1797337311517.mp4 preskočený: tmavé (jas 23) · katalóg záberov: 4 videí, 4 s vlastným záb)
+- Zábery: 5×, naposledy 2026-12-16 14:35 – Hľadám nové zábery (Niečo sa nepodarilo. Podrobnosti sú nižšie, pošli ich Claude v projekte. -> vlastné: 0 nových klipov z 9 videí · ! 0655_)
 - Metriky: 3×, naposledy 2026-12-16 06:20 – Automatika: Metriky (-> 65 hodnôt do C:\Users\matej\Music\Marketing\lavide-video\strategy\metriky.csv · -> C:\Users\matej\Music\Marketing\lav)
 - Chyby: 1×, naposledy 2026-12-16 12:45 – Automatika: Doplnenie Buffera (Nespustila sa, 45 min bežalo: Náhrada za NIE. Skúsi sa nabudúce.)
 
@@ -23,6 +23,10 @@ _Automaticky z `dennik.py`, 2026-12-16 13:24. Zdroj: `strategy/dennik.csv`._
 
 | čas | typ | udalosť | výsledok | detail |
 |---|---|---|---|---|
+| 2026-12-16 14:35 | zabery | Hľadám nové zábery | chyba | Niečo sa nepodarilo. Podrobnosti sú nižšie, pošli ich Claude v projekte. -> vlastné: 0 nových klipov z 9 videí · ! 0655_America_For_Me: tabl |
+| 2026-12-16 14:05 | zverejnenie | Buffer | ok | -> Buffer: 0 nových príspevkov naplánovaných. Vo fronte: tt-noc 0, tt-vnutro 0, tt-hudba 0. |
+| 2026-12-16 13:46 | zabery | Hľadám nové zábery | ok | ! 0819_Oklahoma_Heartland_USA_02_30_53_00: table ia_filmy has 8 columns but 6 values were supplied · ! Internet Archive: table ia_filmy has  |
+| 2026-12-16 13:41 | davka | Skúšobné videá | ok | ! klip canvasdownloader_lavide_1797337311517.mp4 preskočený: tmavé (jas 23) · katalóg záberov: 4 videí, 4 s vlastným záberom, strihy {'rytmu |
 | 2026-12-16 13:24 | zabery | Hľadám nové zábery | ok | ! 0661_Opportunities_Unlimited: table ia_filmy has 8 columns but 6 values were supplied · ! Internet Archive: table ia_filmy has 8 columns b |
 | 2026-12-16 13:19 | zverejnenie | Buffer | ok | -> Buffer: 0 nových príspevkov naplánovaných. Vo fronte: tt-noc 0, tt-vnutro 0, tt-hudba 0. |
 | 2026-12-16 13:16 | zverejnenie | Buffer | ok | -> Buffer: 0 nových príspevkov naplánovaných. Vo fronte: tt-noc 0, tt-vnutro 0, tt-hudba 0. |
@@ -49,7 +53,3 @@ _Automaticky z `dennik.py`, 2026-12-16 13:24. Zdroj: `strategy/dennik.csv`._
 | 2026-12-15 09:49 | davka | Automatika: Týždenná dávka | ok | -> dávka R02: 63 videí v C:\Users\matej\Music\Marketing\lavide-video\output\spaky (súbory R02_*.mp4) · -> dávka čaká na schválenie v ovládac |
 | 2026-12-15 09:48 | projekt | Audit: použité | info | Prijať cieľ na 6 mesiacov (do 14. 6. 2027) |
 | 2026-12-15 09:48 | projekt | Audit: použité | info | 20 % videí každej niky dať na iný TikTok účet |
-| 2026-12-15 09:39 | zverejnenie | Automatika: Doplnenie Buffera | ok | ✓ Wed 16.12. 20:15 2026-12-16/2015_spaky-SP-L1-8cfa5d.mp4 -> tt-vnutro · ✓ Thu 17.12. 08:45 2026-12-17/0845_spaky-SP-L3-f20e5d.mp4 -> tt-vnu |
-| 2026-12-15 09:24 | zverejnenie | Automatika: Doplnenie Buffera | ok | ✓ Wed 16.12. 20:15 2026-12-16/2015_spaky-SP-L1-8cfa5d.mp4 -> tt-hudba · ✓ Thu 17.12. 08:45 2026-12-17/0845_spaky-SP-L3-f20e5d.mp4 -> tt-hudb |
-| 2026-12-15 09:18 | zverejnenie | Buffer | ok | -> Buffer: 0 nových príspevkov naplánovaných. Vo fronte: tt-noc 1, tt-vnutro 9, tt-hudba 0. |
-| 2026-12-15 08:41 | metriky | Automatika: Metriky | ok | ! účet tt-vnutro: Zatiaľ len podozrenie (1–2 videá). Nič nemeň, model tieto videá neučí. Ak budú ďalšie 3 po sebe s ~0 zhliadnutiami, odporu |
