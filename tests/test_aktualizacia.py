@@ -81,25 +81,55 @@ class TestAktualizacia(unittest.TestCase):
         self.assertEqual((self.pc / "config.yaml").read_text(), "a: 9\nb: 2\nc: 3\n")
         self.assertEqual(g(self.pc, "stash", "list"), "")
 
-    def test_konflikt_nic_neprepise(self):
-        stary = g(self.pc, "rev-parse", "HEAD")
-        self.novy_main({"config.yaml": "a: 2\nb: 2\n"})
-        zapis(self.pc, "config.yaml", "a: 7\nb: 2\n")
+    def test_konflikt_nastavenia_sa_zluci(self):
+        self.novy_main({"config.yaml": "a: 2\nb: 2\nc: 3\n", "gui.py": "v2\n"})
+        zapis(self.pc, "config.yaml", "a: 7\nb: 2\n")   # ten istý riadok zmenený na oboch stranách
         r = aktualizacia.aktualizuj(self.pc)
-        self.assertEqual(r["vysledok"], "zablokovane")
-        self.assertEqual(g(self.pc, "rev-parse", "HEAD"), stary)
-        self.assertEqual((self.pc / "config.yaml").read_text(), "a: 7\nb: 2\n")
-        self.assertEqual(g(self.pc, "stash", "list"), "")
+        self.assertEqual(r["vysledok"], "aktualizovane", r)
+        self.assertEqual((self.pc / "gui.py").read_text(), "v2\n")
+        self.assertEqual((self.pc / "config.yaml").read_text(), "a: 7\nb: 2\nc: 3\n")   # tvoja hodnota + nový kľúč
+        self.assertEqual((Path(r["zaloha"]) / "config.yaml").read_text(), "a: 7\nb: 2\n")
         self.chranene_ostali()
 
-    def test_nesledovany_subor_sa_neprepise(self):
-        stary = g(self.pc, "rev-parse", "HEAD")
+    def test_dirty_ako_na_pc(self):
+        """Stav z PC: iná vetva, špinavé config.yaml, dáta aj kód zmenené na oboch stranách, nesledovaný súbor v ceste."""
+        g(self.pc, "checkout", "-q", "-b", "claude/vzorka")
+        self.novy_main({"config.yaml": "a: 1\nb: 3\n", "strategy/d.csv": "x\ncloud\n", "gui.py": "v2\n", "novy.py": "z main\n"})
+        zapis(self.pc, "config.yaml", "a: 1\nb: 9\n")
+        zapis(self.pc, "strategy/d.csv", "x\npc\n")
+        zapis(self.pc, "gui.py", "moja uprava\n")
+        zapis(self.pc, "novy.py", "moj\n")
+        r = aktualizacia.aktualizuj(self.pc)
+        self.assertEqual(r["vysledok"], "aktualizovane", r)
+        self.assertEqual(r["vetva"], "main")
+        self.assertEqual(g(self.pc, "rev-parse", "HEAD"), g(self.origin, "rev-parse", "main"))
+        self.assertEqual((self.pc / "config.yaml").read_text(), "a: 1\nb: 9\n")
+        self.assertEqual(sorted((self.pc / "strategy/d.csv").read_text().splitlines()), ["cloud", "pc", "x"])
+        self.assertEqual((self.pc / "gui.py").read_text(), "v2\n")
+        self.assertEqual((self.pc / "novy.py").read_text(), "z main\n")
+        z = Path(r["zaloha"])
+        self.assertEqual((z / "gui.py").read_text(), "moja uprava\n")
+        self.assertEqual((z / "novy.py").read_text(), "moj\n")
+        self.chranene_ostali()
+        self.assertEqual(aktualizacia.aktualizuj(self.pc)["vysledok"], "aktualne")
+
+    def test_crlf_ako_windows(self):
+        g(self.pc, "config", "core.autocrlf", "true")
+        g(self.pc, "checkout", "-q", "-f", "--", ".")
+        self.novy_main({"config.yaml": "a: 2\nb: 2\n", "gui.py": "v2\n"})
+        zapis(self.pc, "config.yaml", "a: 1\r\nb: 5\r\n")   # susedné riadky = spor, vyhrá nastavenie z PC
+        r = aktualizacia.aktualizuj(self.pc)
+        self.assertEqual(r["vysledok"], "aktualizovane", r)
+        self.assertEqual((self.pc / "config.yaml").read_bytes(), b"a: 1\r\nb: 5\r\n")
+        self.assertEqual((self.pc / "gui.py").read_bytes(), b"v2\r\n")
+
+    def test_nesledovany_subor_sa_zalohuje(self):
         self.novy_main({"novy.py": "z main\n"})
         zapis(self.pc, "novy.py", "moj\n")
         r = aktualizacia.aktualizuj(self.pc)
-        self.assertEqual(r["vysledok"], "zablokovane")
-        self.assertEqual((self.pc / "novy.py").read_text(), "moj\n")
-        self.assertEqual(g(self.pc, "rev-parse", "HEAD"), stary)
+        self.assertEqual(r["vysledok"], "aktualizovane")
+        self.assertEqual((self.pc / "novy.py").read_text(), "z main\n")
+        self.assertEqual((Path(r["zaloha"]) / "novy.py").read_text(), "moj\n")
 
     def test_ina_vetva_sa_prepne_na_main(self):
         g(self.pc, "checkout", "-q", "-b", "claude/vzorka")
@@ -115,33 +145,44 @@ class TestAktualizacia(unittest.TestCase):
         self.assertEqual(g(self.pc, "rev-parse", "--abbrev-ref", "main@{upstream}"), "origin/main")
         self.assertEqual(g(self.pc, "rev-parse", "claude/vzorka"), data)   # stará vetva ostala nedotknutá
 
-    def test_data_panela_sa_prelozia_na_main(self):
+    def test_data_panela_z_inej_vetvy(self):
         g(self.pc, "checkout", "-q", "-b", "claude/vzorka")
-        commit(self.pc, {"strategy/d.csv": "x\nnove\n"}, "Ovládací panel: dáta")
+        data = commit(self.pc, {"strategy/d.csv": "x\nnove\n"}, "Ovládací panel: dáta")
         h = self.novy_main({"gui.py": "v3\n"})
         r = aktualizacia.aktualizuj(self.pc)
         self.assertEqual(r["vysledok"], "aktualizovane", r)
         self.assertEqual(r["vetva"], "main")
-        self.assertTrue(aktualizacia._je_predok(self.pc, h, "HEAD"))
-        self.assertEqual((self.pc / "strategy/d.csv").read_text(), "x\nnove\n")
+        self.assertEqual(g(self.pc, "rev-parse", "HEAD"), h)
+        self.assertEqual((self.pc / "strategy/d.csv").read_text(), "x\nnove\n")   # neuložené, pošle synchronizácia
         self.assertEqual((self.pc / "gui.py").read_text(), "v3\n")
-        self.assertEqual(g(self.origin, "rev-parse", "main"), g(self.pc, "rev-parse", "HEAD"))   # dáta odoslané do main
+        self.assertIn(data, g(self.pc, "branch", "--format=%(objectname)", "--list", "zaloha/*"))
 
-    def test_vlastny_kod_na_pc_sa_neprepise(self):
+    def test_vlastny_kod_na_pc_ostane(self):
         moj = commit(self.pc, {"gui.py": "moja oprava\n"}, "oprava na PC")
-        self.novy_main({"stav.py": "nove\n"})
+        h = self.novy_main({"stav.py": "nove\n"})
         r = aktualizacia.aktualizuj(self.pc)
-        self.assertEqual(r["vysledok"], "zablokovane")
-        self.assertEqual(g(self.pc, "rev-parse", "HEAD"), moj)
+        self.assertEqual(r["vysledok"], "aktualizovane", r)
+        self.assertEqual(g(self.pc, "rev-parse", "HEAD"), h)
         self.assertEqual((self.pc / "gui.py").read_text(), "moja oprava\n")
+        self.assertEqual((self.pc / "stav.py").read_text(), "nove\n")
+        self.assertIn(moj, g(self.pc, "branch", "--format=%(objectname)", "--list", "zaloha/*"))
 
-    def test_konflikt_dat_sa_vrati(self):
-        commit(self.pc, {"strategy/d.csv": "pc\n"}, "Ovládací panel: dáta")
-        moj = g(self.pc, "rev-parse", "HEAD")
-        self.novy_main({"strategy/d.csv": "cloud\n"})
+    def test_konflikt_dat_sa_zluci(self):
+        commit(self.pc, {"strategy/d.csv": "x\npc\n"}, "Ovládací panel: dáta")
+        self.novy_main({"strategy/d.csv": "x\ncloud\n"})
         r = aktualizacia.aktualizuj(self.pc)
-        self.assertEqual(r["vysledok"], "zablokovane")
-        self.assertEqual(g(self.pc, "rev-parse", "HEAD"), moj)
+        self.assertEqual(r["vysledok"], "aktualizovane")
+        self.assertEqual(sorted((self.pc / "strategy/d.csv").read_text().splitlines()), ["cloud", "pc", "x"])
+        self.assertEqual(aktualizacia._rozrobene(self.pc), "")
+
+    def test_rozrobeny_rebase_sa_uprace(self):
+        commit(self.pc, {"strategy/d.csv": "pc\n"})
+        self.novy_main({"strategy/d.csv": "cloud\n"})
+        g(self.pc, "fetch", "-q", "origin")
+        subprocess.run(["git", "rebase", "origin/main"], cwd=self.pc, capture_output=True, env=ENV)
+        self.assertEqual(aktualizacia._rozrobene(self.pc), "rebase")
+        r = aktualizacia.aktualizuj(self.pc)
+        self.assertEqual(r["vysledok"], "aktualizovane", r)
         self.assertEqual(aktualizacia._rozrobene(self.pc), "")
 
     def test_treba_restart(self):

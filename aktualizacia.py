@@ -1,16 +1,13 @@
 """LaVide – samoaktualizácia panela z GitHubu (vetva main), bez obsluhy.
 
 Panel (gui.py, app.pyw) volá `aktualizuj()` pri štarte a potom každých 10 minút, keď nič nebeží.
-Pravidlá (bezpečnosť má prednosť pred aktualizáciou):
-  - kód sa posúva LEN dopredu na origin/main (fast-forward); vlastné commity kódu na PC sa nikdy neprepíšu, aktualizácia sa
-    vtedy zastaví a v karte Stav je dôvod,
-  - jediná výnimka: commity panela s dátami (len súbory v strategy/, napr. „Ovládací panel: …“), ktoré ešte nie sú v main,
-    sa preložia na main (rebase) a pošlú do main; pri akomkoľvek konflikte sa všetko vráti, ako bolo,
-  - neuložené zmeny v sledovaných súboroch (config.yaml, strategy/…) sa odložia a po aktualizácii vrátia; keď sa nedajú vrátiť
-    bez konfliktu, celá aktualizácia sa vráti späť a zmeny ostanú presne ako boli,
-  - nesledované a ignorované súbory (footage/, output/, .env, katalóg) git nikdy nemaže ani neprepisuje; keď by ich nová
-    verzia prepísala, git aktualizáciu odmietne,
-  - panel, ktorý beží na inej vetve (napr. claude/…), sa prepne na main, len keď je jej obsah už celý v main.
+Pravidlá (aktualizácia sa nikdy nezablokuje a nič sa nestratí):
+  - panel vždy skončí na origin/main (aj z inej vetvy, napr. claude/…),
+  - predtým sa všetko lokálne zálohuje: commity, ktoré nie sú v main, do vetvy zaloha/<čas>; zmenené súbory (aj neuložené)
+    a nesledované súbory, ktoré by main prepísal, do zaloha-aktualizacie/<čas>/ (mimo gitu),
+  - lokálne zmeny sa potom vrátia: súbor, ktorý main nezmenil, ostane tvoj; zmenený na oboch stranách sa zlúči
+    (dáta v strategy/: oba riadky; nastavenia .yaml: pri spore tvoja hodnota; kód: verzia z main, tvoja je v zálohe),
+  - ignorované súbory (footage/, output/, .env, katalóg) sa nikdy nemažú ani neprepisujú.
 
 Výsledok poslednej kontroly je v aktualizacia-stav.json (karta Stav ukazuje čas kontroly a verziu).
 
@@ -35,6 +32,7 @@ except NameError:   # spustené cez exec (prvé nasadenie: kód zo vzdialeného 
 
 VETVA = "main"
 STAV_NAZOV = "aktualizacia-stav.json"
+ZALOHA = "zaloha-aktualizacie"           # kópie lokálnych súborov pred aktualizáciou (mimo gitu)
 DATA = ("strategy/",)                    # dáta panela: commity len s týmito súbormi smú prejsť cez rebase
 BEZ_RESTARTU = ("strategy/", "docs/")    # zmena len tu (a v .md) nepotrebuje reštart panela
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000) if os.name == "nt" else 0
@@ -58,13 +56,6 @@ def _git(root: Path, *args: str, timeout: float = 120, check: bool = False) -> s
 def _out(root: Path, *args: str, timeout: float = 60) -> str:
     r = _git(root, *args, timeout=timeout)
     return r.stdout.strip() if r.returncode == 0 else ""
-
-
-def _identita(root: Path) -> list[str]:
-    """Stash a rebase vytvárajú commity: bez nastaveného mena v gite by zlyhali."""
-    if _out(root, "config", "user.email") and _out(root, "config", "user.name"):
-        return []
-    return ["-c", "user.name=LaVide panel", "-c", "user.email=lavide-panel@localhost"]
 
 
 def _je_predok(root: Path, a: str, b: str) -> bool:
@@ -162,7 +153,7 @@ def aktualizuj(root: Path = ROOT, vetva: str = VETVA, fetch: bool = True) -> dic
     head = _out(root, "rev-parse", "--short", "HEAD")
     extra = {"posledna_aktualizacia": teraz(), "z": r.get("z", ""), "na": head} if r["vysledok"] == "aktualizovane" else {}
     return _zapis_stav(root, posledna_kontrola=teraz(), commit=head, vetva=_out(root, "symbolic-ref", "--short", "-q", "HEAD"),
-                       zmenene=r.get("zmenene", []), **{k: v for k, v in r.items() if k in ("vysledok", "sprava")}, **extra)
+                       zmenene=r.get("zmenene", []), **{k: v for k, v in r.items() if k in ("vysledok", "sprava", "zaloha")}, **extra)
 
 
 def _aktualizuj(root: Path, vetva: str, fetch: bool) -> dict:
@@ -172,32 +163,15 @@ def _aktualizuj(root: Path, vetva: str, fetch: bool) -> dict:
         if f.returncode != 0:
             return {"vysledok": "chyba", "sprava": "Novinky z GitHubu sa nepodarilo stiahnuť (internet alebo prihlásenie): "
                     + (f.stderr or f.stdout).strip()[-200:]}
-    if (rr := _rozrobene(root)):
-        return {"vysledok": "zablokovane", "sprava": f"V projekte je rozrobený {rr} (git). Aktualizácia čaká, kým sa dokončí."}
     head = _out(root, "rev-parse", "HEAD")
     ciel = _out(root, "rev-parse", ciel_ref)
     if not head or not ciel:
         return {"vysledok": "chyba", "sprava": f"Nenašiel som vetvu {vetva} na GitHube."}
     teraz_vetva = _out(root, "symbolic-ref", "--short", "-q", "HEAD")
-    lok_main = _out(root, "rev-parse", "--verify", "-q", f"refs/heads/{vetva}")
-    if teraz_vetva != vetva and lok_main and not _je_predok(root, lok_main, head) and not _je_predok(root, lok_main, ciel):
-        return {"vysledok": "zablokovane", "sprava": f"Lokálna vetva {vetva} má vlastné commity a panel beží na {teraz_vetva or 'odpojenom commite'}. "
-                "Nič som nemenil, treba to vyriešiť v projekte."}
-
-    if head == ciel or _je_predok(root, ciel, head):
-        rezim = "nic"           # aktuálne (prípadne s neodoslanými dátami panela, tie pošle synchronizácia)
-        if head != ciel and not _len_data(_subory(root, ciel, head)):
-            return {"vysledok": "zablokovane", "sprava": "Na PC sú commity kódu, ktoré nie sú v main. Nič som nemenil."}
-    elif _je_predok(root, head, ciel):
-        rezim = "ff"
-    else:
-        baza = _out(root, "merge-base", head, ciel)
-        if not baza or not _len_data(_subory(root, baza, head)):
-            return {"vysledok": "zablokovane", "sprava": "Na PC sú vlastné zmeny kódu, ktoré nie sú v main (vetva "
-                    f"{teraz_vetva or '?'}). Nič som neprepísal; aktualizácia čaká na vyriešenie v projekte."}
-        rezim = "rebase"
-
-    if rezim == "nic":
+    rozrobene = _rozrobene(root)
+    if not rozrobene and (head == ciel or _je_predok(root, ciel, head)) \
+            and (head == ciel or _len_data(_subory(root, ciel, head))):
+        # aktuálne (prípadne s neodoslanými dátami panela, tie pošle synchronizácia)
         if teraz_vetva != vetva:   # rovnaký obsah, len iná vetva: prepnutie nemení ani jeden súbor
             _git(root, "checkout", "-q", "-B", vetva, timeout=60, check=True)
             _git(root, "branch", "-q", f"--set-upstream-to=origin/{vetva}", vetva)
@@ -205,56 +179,124 @@ def _aktualizuj(root: Path, vetva: str, fetch: bool) -> dict:
         if _out(root, "rev-parse", "--abbrev-ref", "-q", f"{vetva}@{{upstream}}") != f"origin/{vetva}":
             _git(root, "branch", "-q", f"--set-upstream-to=origin/{vetva}", vetva)
         return {"vysledok": "aktualne", "sprava": "Kód je aktuálny."}
+    return _prejdi_na_main(root, vetva, ciel_ref, head, teraz_vetva, rozrobene)
 
-    ident = _identita(root)
-    spinave = bool(_out(root, "status", "--porcelain", "--untracked-files=no"))
-    if spinave:
-        _git(root, *ident, "stash", "push", "-q", "-m", "lavide-aktualizacia", timeout=120, check=True)
 
-    def vrat(dovod: str) -> dict:
-        """Všetko späť: pôvodná vetva, pôvodný commit, lokálna main, neuložené zmeny."""
-        if _rozrobene(root) == "rebase":
-            _git(root, "rebase", "--abort")
-        if teraz_vetva:
-            _git(root, "checkout", "-q", "-f", teraz_vetva)
-            _git(root, "reset", "-q", "--hard", head)
-        else:
-            _git(root, "checkout", "-q", "-f", head)
-        if teraz_vetva != vetva:
-            if lok_main:
-                _git(root, "branch", "-q", "-f", vetva, lok_main)
-            else:
-                _git(root, "branch", "-q", "-D", vetva)
-        if spinave:
-            _git(root, "stash", "pop", "-q")
-        return {"vysledok": "zablokovane", "sprava": dovod}
-
+def _citaj(p: Path) -> bytes | None:
     try:
-        if rezim == "ff":
-            if teraz_vetva == vetva:
-                _git(root, "merge", "-q", "--ff-only", ciel_ref, timeout=180, check=True)
-            else:
-                _git(root, "checkout", "-q", "-B", vetva, ciel_ref, timeout=180, check=True)
-        else:
-            _git(root, *ident, "rebase", "-q", ciel_ref, timeout=300, check=True)
-            if teraz_vetva != vetva:
-                _git(root, "checkout", "-q", "-B", vetva, timeout=60, check=True)
-    except Chyba as e:
-        return vrat("Nová verzia by prepísala súbory na PC, nič som nezmenil. " + str(e)[:200])
+        return p.read_bytes()
+    except OSError:
+        return None
+
+
+def _blob(root: Path, rev: str, cesta: str) -> bytes | None:
+    kw = {"creationflags": NO_WINDOW} if NO_WINDOW else {}
+    r = subprocess.run(["git", "show", f"{rev}:{cesta}"], cwd=root, capture_output=True, timeout=60, **kw)
+    return r.stdout if r.returncode == 0 else None
+
+
+def _lf(b: bytes | None) -> bytes | None:
+    return None if b is None else b.replace(b"\r\n", b"\n")
+
+
+def _yaml_ok(b: bytes) -> bool:
+    try:
+        import yaml
+        yaml.safe_load(b.decode("utf-8"))
+        return True
+    except ImportError:
+        return True
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _zluc(root: Path, cesta: str, nase: bytes, baza: bytes | None, ich: bytes) -> tuple[bytes, str]:
+    """Obe strany zmenili ten istý súbor. Dáta (strategy/): oba riadky ostanú (union). Nastavenia (.yaml/.json/.env…):
+    3-cestné zlúčenie, pri spore vyhráva hodnota z PC (tvoje nastavenie). Kód: verzia z main (tvoja je v zálohe)."""
+    import tempfile
+    ext = Path(cesta).suffix.lower()
+    data = cesta.startswith(DATA) and ext in (".csv", ".md", ".txt", ".tsv", ".jsonl", ".log")
+    nastavenie = ext in (".yaml", ".yml", ".ini", ".cfg", ".toml")
+    if not (data or nastavenie) or b"\0" in nase[:8000] or b"\0" in ich[:8000]:
+        return ich, "z main (tvoja verzia je v zálohe)"
+    with tempfile.TemporaryDirectory() as d:
+        a, o, b = Path(d) / "a", Path(d) / "o", Path(d) / "b"
+        a.write_bytes(_lf(nase)); o.write_bytes(_lf(baza) or b""); b.write_bytes(_lf(ich))
+        kw = {"creationflags": NO_WINDOW} if NO_WINDOW else {}
+        r = subprocess.run(["git", "merge-file", "-p", "--union" if data else "--ours", str(a), str(o), str(b)],
+                           capture_output=True, timeout=60, **kw)
+        vysl = r.stdout if r.returncode >= 0 else b""
+    if not vysl or (nastavenie and not _yaml_ok(vysl)):
+        return ich, "z main (zlúčenie nevyšlo, tvoja verzia je v zálohe)"
+    if b"\r\n" in ich or b"\r\n" in nase:
+        vysl = vysl.replace(b"\n", b"\r\n")
+    return vysl, "zlúčené" if data else "zlúčené (pri spore tvoje nastavenie)"
+
+
+def _prejdi_na_main(root: Path, vetva: str, ciel_ref: str, head: str, teraz_vetva: str, rozrobene: str) -> dict:
+    """Nikdy nezostane zablokovaná: všetko lokálne sa zálohuje (git vetva + kópie súborov), panel prejde na main
+    a lokálne zmeny sa do neho vrátia: nezmenené v main ostanú tvoje, zmenené na oboch stranách sa zlúčia."""
+    znacka = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
+    zaloha = root / ZALOHA / znacka
+    poznamky: list[str] = []
+    if rozrobene:   # rozrobený rebase/zlúčenie z minulosti: obsah ostane v zálohe, git sa upratal
+        for p in (["rebase", "--abort"], ["merge", "--abort"], ["cherry-pick", "--abort"]):
+            _git(root, *p)
+        poznamky.append(f"zrušený rozrobený {rozrobene}")
+        head = _out(root, "rev-parse", "HEAD")
+    baza = _out(root, "merge-base", head, ciel_ref) or head
+    if not _je_predok(root, head, ciel_ref):   # commity, ktoré nie sú v main: ostanú vo vetve zálohy
+        _git(root, "branch", "-q", "-f", f"zaloha/{znacka}", head)
+        poznamky.append(f"commity z PC uložené vo vetve zaloha/{znacka}")
+    lok_main = _out(root, "rev-parse", "--verify", "-q", f"refs/heads/{vetva}")
+    if lok_main and teraz_vetva != vetva and not _je_predok(root, lok_main, ciel_ref):
+        _git(root, "branch", "-q", "-f", f"zaloha/{znacka}-{vetva}", lok_main)
+    # lokálne zmeny oproti spoločnému základu: neodoslané commity aj neuložené úpravy
+    zmenene = [x for x in _out(root, "diff", "--name-only", "--no-renames", baza).splitlines() if x]
+    lokalne = {c: _citaj(root / c) for c in zmenene}
+    v_main = set(_out(root, "ls-tree", "-r", "--name-only", ciel_ref).splitlines())
+    nesledovane = [x for x in _out(root, "ls-files", "--others", "--exclude-standard").splitlines() if x in v_main]
+    for c in set(zmenene) | set(nesledovane):
+        b = _citaj(root / c)
+        if b is not None:
+            (zaloha / c).parent.mkdir(parents=True, exist_ok=True)
+            (zaloha / c).write_bytes(b)
+    _git(root, "checkout", "-q", "-f", "-B", vetva, ciel_ref, timeout=300, check=True)
     _git(root, "branch", "-q", f"--set-upstream-to=origin/{vetva}", vetva)
-    if spinave:
-        a = _git(root, "stash", "apply", "-q", timeout=120)
-        if a.returncode != 0:
-            _git(root, "reset", "-q", "--hard")   # konfliktné odloženie sa zahodí z pracovnej kópie; odložené ostáva v stash
-            return vrat("Tvoje neuložené zmeny (napr. config.yaml) sa bijú s novou verziou. Nechal som všetko po starom.")
-        _git(root, "stash", "drop", "-q")
-    out = {"vysledok": "aktualizovane", "z": head[:7], "zmenene": _subory(root, head, "HEAD")[:200]}
-    if rezim == "rebase":   # dáta panela, ktoré neboli v main, idú hneď do main (inak ich synchronizácia pošle neskôr)
-        p = _git(root, "push", "-q", "origin", f"HEAD:refs/heads/{vetva}", timeout=180)
-        out["sprava"] = "Aktualizované; dáta panela preložené na main" + ("." if p.returncode == 0 else " (odošlú sa pri synchronizácii).")
-    else:
-        out["sprava"] = f"Aktualizované z {head[:7]} na {_out(root, 'rev-parse', '--short', 'HEAD')}."
-    return out
+    vratene, zlucene, z_main = [], [], []
+    for c in zmenene:
+        nase, zaklad, ich = lokalne[c], _blob(root, baza, c), _blob(root, ciel_ref, c)
+        if _lf(nase) == _lf(ich):
+            continue
+        ciel = root / c
+        if _lf(ich) == _lf(zaklad):          # main súbor nezmenil: platí verzia z PC
+            if nase is None:
+                ciel.unlink(missing_ok=True)
+            else:
+                ciel.parent.mkdir(parents=True, exist_ok=True)
+                ciel.write_bytes(nase)
+            vratene.append(c)
+        elif _lf(nase) == _lf(zaklad):       # PC súbor nezmenil: platí main (už je na disku)
+            continue
+        elif nase is None or ich is None:     # jedna strana zmazala, druhá zmenila: platí main, PC je v zálohe
+            z_main.append(c)
+        else:
+            obsah, ako = _zluc(root, c, nase, zaklad, ich)
+            ciel.write_bytes(obsah)
+            (zlucene if ako.startswith("zlúčené") else z_main).append(c)
+    if nesledovane:
+        z_main += nesledovane
+    sprava = f"Aktualizované z {head[:7]} na {_out(root, 'rev-parse', '--short', 'HEAD')} (vetva {vetva})."
+    if vratene:
+        sprava += f" Tvoje zmeny ponechané: {', '.join(vratene[:6])}{' …' if len(vratene) > 6 else ''}."
+    if zlucene:
+        sprava += f" Zlúčené: {', '.join(zlucene[:6])}."
+    if z_main:
+        sprava += f" Prevzaté z main (tvoja verzia v {ZALOHA}/{znacka}): {', '.join(z_main[:6])}."
+    if poznamky:
+        sprava += " " + "; ".join(poznamky) + "."
+    return {"vysledok": "aktualizovane", "z": head[:7], "sprava": sprava, "zaloha": str(zaloha) if zaloha.exists() else "",
+            "zmenene": _subory(root, head, "HEAD")[:200]}
 
 
 # ------------------------------------------------------------------ ručné spustenie (prvé nasadenie)
