@@ -1070,7 +1070,9 @@ def friendly(lines: list[str]) -> str:
     for pat, msg in FRIENDLY_ERRORS:
         if re.search(pat, tail, re.I):
             return msg
-    return "Niečo sa nepodarilo. Podrobnosti sú nižšie, pošli ich Claude v projekte."
+    chyby = [ln.strip() for ln in lines if ln.strip().startswith("! ") or re.search(r"Error|Exception|Traceback", ln)]
+    posl = (chyby or [ln.strip() for ln in lines if ln.strip() and not ln.startswith("──")] or [""])[-1][:300]
+    return "Niečo sa nepodarilo" + (f": {posl}" if posl else "") + ". Podrobnosti sú nižšie."
 
 
 JOB_TYP = {"zabery": "zabery", "model": "model", "tyzden": "davka", "vzorka": "davka", "dorenderuj": "davka", "zverejni": "zverejnenie", "metriky": "metriky", "tiktok": "nastavenie", "schranka": "zverejnenie", "buffer": "zverejnenie", "skuska": "nastavenie", "nahrad": "davka", "cistenie": "projekt", "cistenie_ukaz": "projekt",

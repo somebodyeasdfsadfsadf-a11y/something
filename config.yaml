@@ -60,7 +60,7 @@ render:
     enabled: true
     max_zoom: 2.5          # efektívne zväčšenie v renderi (pás 1080 px na šírku); 2026-12-16 uvoľnené, klip je menší ako celá obrazovka
     min_height: 300
-    min_bright: 12         # tma a noc sú povolené, vyradí sa len takmer čierny klip
+    min_bright: 8          # tma a noc sú povolené, vyradí sa len takmer čierny klip
     min_sat: 0.09          # relatívna sýtosť bez tmavých pixelov; klip je čiernobiely, keď je tak väčšina z 6 snímok (aj sépia)
     peciatka: [handycam]   # dátumová pečiatka len pre tieto filtre (handycam = účet tt-vnutro), [] = nikde
     min_sharp: 0.95

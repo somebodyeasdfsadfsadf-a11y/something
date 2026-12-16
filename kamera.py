@@ -16,7 +16,7 @@ DEFAULTS = {
     "enabled": False,
     "max_zoom": 2.5,       # zdroj sa zväčší najviac 2,5x (render: pás 1080 px na šírku, nie celá obrazovka), inak sa klip preskočí
     "min_height": 300,     # výška zdroja v px (vodorovný zdroj: kratšia strana); rozhoduje hlavne zväčšenie max_zoom
-    "min_bright": 12.0,    # priemerný jas 0-255; tma a noc sú povolené (2026-12-16), vyradí sa len takmer čierny klip
+    "min_bright": 8.0,     # priemerný jas 0-255; tma a noc sú povolené (2026-12-16), vyradí sa len takmer čierny klip
     "max_flat": 0.5,       # podiel snímok, kde 2 jasové úrovne tvoria > 80 % obrazu (titulná karta, logo, text, čierna)
     "peciatka": ["handycam"],  # filtre kamery, ktoré dostanú dátumovú pečiatku (predvolene len účet s handycam = tt-vnutro); [] = nikde
     "min_sat": 0.09,       # relatívna sýtosť snímky (bez tmavých pixelov) pod týmto = čiernobiela; viac v farba_snimky

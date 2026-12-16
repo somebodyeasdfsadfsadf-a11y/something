@@ -1545,8 +1545,16 @@ def apply_to_variants(cfg: dict, variants: list[dict], record: bool = True, db: 
             print(f"  ! {v.get('video_id', '?')}: na účte {ucet or '-'} nie sú čerstvé zábery, video sa radšej nevyrobí")
             continue
         if nk > 1 and len({skupina(r["id"]) for r in rows}) < nk:
-            print(f"  ! {v.get('video_id', '?')}: len {len({skupina(r['id']) for r in rows})} rôznych záberov z {nk}, video sa nevyrobí")
-            continue
+            dif, videne = [], set()
+            for r in rows:   # z každej skupiny (filmu) len jeden záber
+                if skupina(r["id"]) not in videne:
+                    videne.add(skupina(r["id"]))
+                    dif.append(r)
+            if len(dif) < 2:
+                print(f"  ! {v.get('video_id', '?')}: len {len(dif)} rôzny záber z {nk}, video sa nevyrobí")
+                continue
+            print(f"  · {v.get('video_id', '?')}: len {len(dif)} rôzne zábery z {nk}, strih sa skráti na {len(dif)}")
+            rows, plan = dif, [dur / len(dif)] * len(dif)
         if len({r["id"] for r in rows}) < len(rows):   # málo záberov: radšej menej strihov ako opakovanie
             uniq = list({r["id"]: r for r in rows}.values())
             rows, plan, strih = uniq, cut_plan("dva" if len(uniq) == 2 else "jeden", dur), "dva" if len(uniq) == 2 else "jeden"
