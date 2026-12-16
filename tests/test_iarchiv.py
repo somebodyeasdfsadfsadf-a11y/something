@@ -93,7 +93,7 @@ class FakeHttp:
             return Resp({"response": {"docs": [{"identifier": "film_a"}, {"identifier": "film_b"}]}})
         if "/metadata/" in url:
             ident = url.rsplit("/", 1)[1]
-            meta = {"collection": "prelinger", "title": "City street 1950", "year": 1950, "creator": "Someone"}
+            meta = {"collection": "prelinger", "title": "City street night rain window streetcar river forest scenic 1950", "subject": ["night", "rain", "window", "river", "forest"], "year": 1950, "creator": "Someone"}
             if ident == "film_b":
                 meta["title"] = "Whiskey advertisement"
             return Resp({"metadata": meta, "files": [{"name": f"{ident}.mp4", "width": 640, "height": 480, "size": "9000000", "length": "60"}]})
@@ -174,6 +174,18 @@ class TestPickerUcet(Temp):
             self.assertEqual(calls, [30], "s dosť klipmi z Archive sa záloha nespúšťa")
         finally:
             zabery.cmd_stiahni = old
+
+
+class TestObsahFilmu(unittest.TestCase):
+    def test_predfilter_komedia_von_dokument_dnu(self):
+        self.assertFalse(iarchiv.predfilter({"title": "A funny comedy starring Joe", "subject": ["city"]})[0])
+        self.assertTrue(iarchiv.predfilter({"title": "Scenic city traffic", "subject": ["documentary"]})[0])
+        self.assertFalse(iarchiv.predfilter({"title": "Untitled reel"})[0])  # nič povolené = skóre 0
+
+    def test_zhoda_s_temou(self):
+        self.assertEqual(iarchiv.zhoda_tem({"title": "Night traffic", "subject": ["street", "neon"]}, "noc", "night")[0], 1.0)
+        self.assertEqual(iarchiv.zhoda_tem({"title": "Cooking at home"}, "noc", "night")[0], 0.0)
+        self.assertLess(iarchiv.zhoda_tem({"description": "a quiet street"}, "ulica")[0], 1.0)
 
 
 if __name__ == "__main__":
