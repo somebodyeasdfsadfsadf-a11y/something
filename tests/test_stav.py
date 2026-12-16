@@ -16,6 +16,12 @@ class TestStav(unittest.TestCase):
         self.assertEqual(stav.faza("Doplniť frontu Buffer"), "planovanie")
         self.assertEqual(stav.faza(""), "")
 
+    def test_cistenie_stav(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assertEqual(stav.cistenie(Path(d)), {"posledne": {}, "ukaz": {}})
+            (Path(d) / "cistenie-stav.json").write_text(json.dumps({"posledne": {"mb": 5.0, "pocet": 2}}), encoding="utf-8")
+            self.assertEqual(stav.cistenie(Path(d))["posledne"]["pocet"], 2)
+
     def test_posledne_chyby(self):
         with tempfile.TemporaryDirectory() as d:
             f = Path(d) / "app.log"

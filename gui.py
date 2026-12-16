@@ -921,6 +921,10 @@ def job_steps(akcia: str, piesen: str = "") -> tuple[str, list[tuple]]:
         return "Zber Spotify čísel", [("Sťahujem verejné čísla zo Spotify (Apify)", py("tools/spotify_zber.py"), False)]
     if akcia == "skuska":
         return "Skúšobný beh", [("Kontrolujem celý reťazec (nič sa nezverejní)", py("tools/skuska.py"), False)]
+    if akcia == "cistenie":
+        return "Čistenie disku", [("Mažem nepotrebné a chybné súbory", py("cistenie.py", "--bez-dennika"), False)]
+    if akcia == "cistenie_ukaz":
+        return "Čistenie disku (len ukáž)", [("Zisťujem, čo by sa zmazalo (nič sa nemaže)", py("cistenie.py", "--ukaz", "--bez-dennika"), False)]
     if akcia == "buffer":
         return "Buffer", [("Dopĺňam frontu Buffera", py("tools/buffer_fronta.py"), False)]
     if akcia == "model":
@@ -948,9 +952,9 @@ def friendly(lines: list[str]) -> str:
     return "Niečo sa nepodarilo. Podrobnosti sú nižšie, pošli ich Claude v projekte."
 
 
-JOB_TYP = {"zabery": "zabery", "model": "model", "tyzden": "davka", "zverejni": "zverejnenie", "metriky": "metriky", "tiktok": "nastavenie", "schranka": "zverejnenie", "buffer": "zverejnenie", "skuska": "nastavenie", "nahrad": "davka",
+JOB_TYP = {"zabery": "zabery", "model": "model", "tyzden": "davka", "zverejni": "zverejnenie", "metriky": "metriky", "tiktok": "nastavenie", "schranka": "zverejnenie", "buffer": "zverejnenie", "skuska": "nastavenie", "nahrad": "davka", "cistenie": "projekt", "cistenie_ukaz": "projekt",
            "ffmpeg": "nastavenie", "kniznice": "nastavenie", "git": "projekt"}
-KEY_LINE = re.compile(r"TikTok|->|dávka|fáza|spárovaných|ručné metriky|schválenie|Katalóg|katalóg záberov|^\s*!|zlyhal|Error|chyba", re.I)
+KEY_LINE = re.compile(r"Zmazan|Nič na zmazanie|Zmazalo|TikTok|->|dávka|fáza|spárovaných|ručné metriky|schválenie|Katalóg|katalóg záberov|^\s*!|zlyhal|Error|chyba", re.I)
 
 
 def key_lines(lines: list[str], k: int = 6) -> str:
@@ -1260,6 +1264,9 @@ def make_server(port: int = PORT):
                 except ValueError as e:
                     return self._json({"ok": False, "sprava": str(e)}, 400)
                 self._json({"ok": ok, "sprava": msg})
+            elif path == "/api/cistenie":
+                ok, msg = start_job("cistenie_ukaz" if body.get("ukaz") else "cistenie")
+                self._json({"ok": ok, "sprava": msg})
             elif path == "/api/buffer":
                 if not buffer_key():
                     return self._json({"ok": False, "sprava": "Najprv vlož kľúč Buffer API (okno „Čo potrebujem od teba“)."})
@@ -1470,6 +1477,21 @@ def auto_prehlad(cfg: dict) -> dict:
     return automat.prehlad() | {"buffer": buffer_status(cfg)}
 
 
+def cistenie_auto(every_h: float = 6) -> None:
+    """Kým panel beží, raz denne (po štarte a potom každých 6 h, ak je čistenie na rade) zmaže nepotrebné súbory."""
+    time.sleep(90)
+    while True:
+        try:
+            cfg = load_cfg()
+            if (cfg.get("cleanup") or {}).get("enabled", True) is not False and not JOB["bezi"] \
+                    and (not (automat.citaj_stav().get("cistenie") or {}).get("posledny_ok")
+                         or automat.na_rade("cistenie", automat.citaj_stav(), cast=1.0)):
+                start_job("auto_cistenie")
+        except Exception:  # noqa: BLE001
+            pass
+        time.sleep(every_h * 3600)
+
+
 def buffer_auto(every_h: float = 6) -> None:
     """Kým panel beží, dopĺňa frontu Buffera pri štarte a potom každých 6 h (Free drží len 10 na kanál)."""
     time.sleep(20)
@@ -1499,6 +1521,7 @@ def main() -> None:
         webbrowser.open(url)
         return
     threading.Thread(target=buffer_auto, daemon=True).start()
+    threading.Thread(target=cistenie_auto, daemon=True).start()
     threading.Thread(target=git_auto, daemon=True).start()
     print(f"LaVide ovládací panel beží na {url}")
     print("Toto okno nechaj otvorené (môžeš ho minimalizovať). Zavrieš ho tlačidlom Vypnúť v paneli.")
@@ -1547,6 +1570,7 @@ td,th{padding:6px;border-bottom:1px solid var(--line);text-align:left;vertical-a
 <div class="card" id="st-ver"></div><div class="card" id="st-beh"></div>
 <div class="card" id="st-blok" hidden></div>
 <div class="grid" style="margin-bottom:12px"><div class="card" id="st-kat"></div><div class="card" id="st-dav"></div></div>
+<div class="card" id="st-cis"></div>
 <div class="card" id="st-err"></div></section>
 <section id="nastavenie"><h2>Prvé nastavenie</h2>
 <p class="mut">Len účty a kľúče, raz. Každý kľúč sa po vložení hneď overí. Povinné sú kroky 1 a 2. Potom ide všetko samo: týždenná dávka, zverejňovanie cez Buffer aj metriky zo všetkých TikTok účtov.</p>
@@ -1902,10 +1926,15 @@ async function loadStav(){const j=await get('/api/stav');if(j.chyba){$('st-cas')
  $('st-dav').innerHTML=`<b>Videá</b><p>Čaká na schválenie: <b>${d.caka_na_schvalenie}</b> · schválené: ${d.schvalene} · zamietnuté: ${d.zamietnute}</p>
   <p>V rade na zverejnenie: <b>${d.v_rade}</b> <span class="mut">(v Bufferi naplánované: ${f.spolu}${f.zapnuty?'':', Buffer vypnutý'}${f.posledne?', posledné odoslanie '+esc(f.posledne):''})</span></p>
   <div class="mut">${d.piesne.map(p=>`${esc(p.piesen)}: ${p.spolu} videí`).join(' · ')||'Zatiaľ žiadna dávka.'}</div>`;
+ const c=j.cistenie,cp=c.posledne,cu=c.ukaz;
+ $('st-cis').innerHTML=`<b>Čistenie disku</b> <span class="mut">(raz denne samo)</span>`+(cp.cas?`<p>Posledné čistenie: <b>${esc(cp.cas.replace('T',' '))}</b> · zmazaných ${cp.pocet} súborov, uvoľnené <b>${cp.mb} MB</b>${cp.volne_gb!=null?` · voľné miesto ${cp.volne_gb} GB`:''}</p>`+Object.entries(cp.kategorie||{}).map(([k,v])=>`<span class="mut">${esc(k)}: ${v.pocet} (${v.mb} MB) </span>`).join(''):'<p class="mut">Zatiaľ nebežalo.</p>')+
+  (cu.cas?`<p class="mut">Posledné „len ukáž“ (${esc(cu.cas.replace('T',' '))}): ${esc(cu.sprava)}</p>`:'')+
+  `<div class="row"><button class="btn" onclick="cistiTeraz(false)">Vyčistiť teraz</button> <button class="btn" onclick="cistiTeraz(true)">Len ukáž, čo by sa zmazalo</button> <span class="mut" id="cis-msg"></span></div>`;
  const e=j.chyby,ch=x=>`<p>❌ <span class="mut">${esc(x.cas)}</span> <b>${esc(x.udalost)}</b> ${esc(x.detail)}</p>`;
  $('st-err').innerHTML=`<b>Chyby za posledných ${e.hranica_h} h</b>`+(e['denník'].length?e['denník'].slice().reverse().map(ch).join(''):'<p class="mut">Žiadne nové chyby.</p>')+
   (e.log.length?`<details><summary class="mut">app.log (zmenený ${esc(e.log_cas)})</summary><pre>${esc(e.log.join('\n'))}</pre></details>`:'')+
   ((e.stare.length||e.log_stary.length)?`<details><summary class="mut">Staré chyby (staršie než ${e.hranica_h} h, už neplatia)</summary>${e.stare.slice().reverse().map(ch).join('')}${e.log_stary.length?`<pre>${esc(e.log_stary.join('\n'))}</pre>`:''}</details>`:'')}
+async function cistiTeraz(ukaz){const j=await post('/api/cistenie',{ukaz:ukaz});$('cis-msg').textContent=j.sprava||''}
 async function loadVer(){const v=await get('/api/verzia');$('ver').innerHTML=`verzia <b>${esc(v.commit||'?')}</b> · kód ${esc(v.cas_commitu||v.cas_suboru||'?')}`+(v.bezi_stary?' <b style="color:#e67e22">⚠ starší kód v pamäti</b>':'')}
 setInterval(()=>{if(curTab==='stav'&&!document.hidden)loadStav()},3000);loadVer();setInterval(loadVer,30000);
 get('/api/nastavenie').then(j=>tab(j.zostava.length?'nastavenie':'dotazy'));loadOv();poll();audBadge();setInterval(audBadge,600000);auBadge();setInterval(()=>auBadge(),300000);

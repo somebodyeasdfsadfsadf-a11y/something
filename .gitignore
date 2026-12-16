@@ -42,3 +42,5 @@ footage/vstup/*
 !footage/vstup/.gitkeep
 !footage/vstup/*/.gitkeep
 stav-beh/
+cistenie-stav.json
+cistenie-stav.tmp

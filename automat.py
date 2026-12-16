@@ -40,6 +40,8 @@ ULOHY: dict[str, dict] = {
               "popis": "Krok modelu (fázy, bandit, dosah) a report."},
     "tyzden": {"nazov": "Týždenná dávka", "kedy": "nedeľa 9:00", "den": "Sunday", "casy": ["09:00"], "interval_h": 168,
                "popis": "Vyrobí dávku na ďalší týždeň. Máš okno na NIE v karte Videá, potom ide von samo (alebo podľa režimu čaká na ÁNO)."},
+    "cistenie": {"nazov": "Čistenie disku", "kedy": "denne 4:30", "casy": ["04:30"], "interval_h": 24,
+                 "kedy_bez": "denne cez panel (po štarte a každých 6 h, ak je na rade)", "popis": "Zmaže nepotrebné a chybné súbory: staré vzorky a náhľady, zamietnuté videá, neplatné zostrihy, staré logy. Schválené, čakajúce a zverejnené videá, katalóg záberov a modely nechá."},
 }
 DOBEHNI = "dobehni"
 
@@ -208,7 +210,7 @@ def dobehni() -> list[str]:
     """Po prihlásení: zapnuté úlohy, ktoré sú po termíne (PC bol vypnutý), v poradí metriky, model, dávka, Buffer."""
     zap = {u for u, s in planovac_stav().items() if s.get("zapnuta")}
     out = []
-    for u in ("metriky", "model", "tyzden", "buffer"):
+    for u in ("cistenie", "metriky", "model", "tyzden", "buffer"):
         if u in zap and na_rade(u, citaj_stav()):
             out.append(f"{u}: {spusti(u)}")
     return out
@@ -274,7 +276,7 @@ def sctl(*args: str, timeout: int = 30) -> subprocess.CompletedProcess:
 
 def ma_casovac(uloha: str) -> bool:
     """Úloha má vlastný časovač lavide-<úloha>.timer. Buffer ho nemá: dopĺňa ho panel sám (štart + každých 6 h)."""
-    return uloha != "buffer"
+    return uloha not in ("buffer", "cistenie")
 
 
 def _cas(txt: str) -> str:
@@ -403,7 +405,7 @@ def prehlad() -> dict:
                 last["posledny"] = p["posledny"]
             if not ma_casovac(k):
                 p = {"zapnuta": True, "dalsi": ""}
-                extra = {"bez_casovaca": True, "kedy": "pri štarte panela a každých 6 h"}
+                extra = {"bez_casovaca": True, "kedy": ULOHY[k].get("kedy_bez", "pri štarte panela a každých 6 h")}
             elif not p.get("nainstalovany", True):
                 extra = {"chyba_casovaca": f"časovač lavide-{k}.timer nie je nainštalovaný"}
         ulohy.append({"id": k, "nazov": u["nazov"], "kedy": u["kedy"], "popis": u["popis"],
