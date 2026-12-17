@@ -1,14 +1,14 @@
 video_id,ucet,datum,zhliadnutia,vek_dni,zaklad_uctu,rel,stav,dovod
-spaky-SP-L3-eddf41,tiktok,2026-12-14T18:00:00+01:00,0,2,,,mlade,menej ako 3 dni od zverejnenia
-spaky-SP-L1-9425f3,tiktok,2026-12-14T20:30:00+01:00,0,2,,,mlade,menej ako 3 dni od zverejnenia
-spaky-SP-L1-63aecc,tt-hudba,2026-12-15T20:30:00+01:00,0,1,,,mlade,menej ako 3 dni od zverejnenia
-spaky-SP-L3-c19974,tt-hudba,2026-12-18T18:00:00+01:00,0,-2,,,mlade,menej ako 3 dni od zverejnenia
-spaky-SP-L5-9e9f9c,tt-noc,2026-12-14T17:30:00+01:00,0,2,,,mlade,menej ako 3 dni od zverejnenia
-spaky-SP-L5-eed16d,tt-noc,2026-12-14T20:00:00+01:00,0,2,,,mlade,menej ako 3 dni od zverejnenia
-spaky-SP-L5-d4f312,tt-noc,2026-12-15T08:30:00+01:00,0,1,,,mlade,menej ako 3 dni od zverejnenia
-spaky-SP-L2-727dfe,tt-noc,2026-12-15T21:30:00+01:00,0,1,,,mlade,menej ako 3 dni od zverejnenia
-spaky-SP-L1-172bf0,tt-vnutro,2026-12-14T17:45:00+01:00,0,2,,,mlade,menej ako 3 dni od zverejnenia
-spaky-SP-L3-bc569f,tt-vnutro,2026-12-14T20:15:00+01:00,0,2,,,mlade,menej ako 3 dni od zverejnenia
-spaky-SP-L1-64eb23,tt-vnutro,2026-12-15T08:45:00+01:00,0,1,,,mlade,menej ako 3 dni od zverejnenia
-spaky-SP-L3-4407b0,tt-vnutro,2026-12-15T17:45:00+01:00,0,1,,,mlade,menej ako 3 dni od zverejnenia
-spaky-SP-L1-68247f,tt-vnutro,2026-12-15T20:15:00+01:00,0,1,,,mlade,menej ako 3 dni od zverejnenia
+spaky-SP-L3-eddf41,tiktok,2026-12-14T18:00:00+01:00,0,2,,,podozrenie,0 zhliadnutí < 20 (účet ešte nemá základ)
+spaky-SP-L1-9425f3,tiktok,2026-12-14T20:30:00+01:00,0,2,,,podozrenie,0 zhliadnutí < 20 (účet ešte nemá základ)
+spaky-SP-L1-63aecc,tt-hudba,2026-12-15T20:30:00+01:00,0,1,,,podozrenie,0 zhliadnutí < 20 (účet ešte nemá základ)
+spaky-SP-L3-c19974,tt-hudba,2026-12-18T18:00:00+01:00,0,-2,,,mlade,menej ako 1 deň od zverejnenia
+spaky-SP-L5-9e9f9c,tt-noc,2026-12-14T17:30:00+01:00,0,2,,,zasumene,séria 4 videí s ~0 dosahom na účte tt-noc; 0 zhliadnutí < 20 (účet ešte nemá základ)
+spaky-SP-L5-eed16d,tt-noc,2026-12-14T20:00:00+01:00,0,2,,,zasumene,séria 4 videí s ~0 dosahom na účte tt-noc; 0 zhliadnutí < 20 (účet ešte nemá základ)
+spaky-SP-L5-d4f312,tt-noc,2026-12-15T08:30:00+01:00,0,1,,,zasumene,séria 4 videí s ~0 dosahom na účte tt-noc; 0 zhliadnutí < 20 (účet ešte nemá základ)
+spaky-SP-L2-727dfe,tt-noc,2026-12-15T21:30:00+01:00,0,1,,,zasumene,séria 4 videí s ~0 dosahom na účte tt-noc; 0 zhliadnutí < 20 (účet ešte nemá základ)
+spaky-SP-L1-172bf0,tt-vnutro,2026-12-14T17:45:00+01:00,0,2,,,zasumene,séria 5 videí s ~0 dosahom na účte tt-vnutro; 0 zhliadnutí < 20 (účet ešte nemá základ)
+spaky-SP-L3-bc569f,tt-vnutro,2026-12-14T20:15:00+01:00,0,2,,,zasumene,séria 5 videí s ~0 dosahom na účte tt-vnutro; 0 zhliadnutí < 20 (účet ešte nemá základ)
+spaky-SP-L1-64eb23,tt-vnutro,2026-12-15T08:45:00+01:00,0,1,,,zasumene,séria 5 videí s ~0 dosahom na účte tt-vnutro; 0 zhliadnutí < 20 (účet ešte nemá základ)
+spaky-SP-L3-4407b0,tt-vnutro,2026-12-15T17:45:00+01:00,0,1,,,zasumene,séria 5 videí s ~0 dosahom na účte tt-vnutro; 0 zhliadnutí < 20 (účet ešte nemá základ)
+spaky-SP-L1-68247f,tt-vnutro,2026-12-15T20:15:00+01:00,0,1,,,zasumene,séria 5 videí s ~0 dosahom na účte tt-vnutro; 0 zhliadnutí < 20 (účet ešte nemá základ)
