@@ -1,6 +1,6 @@
 # Denník – report
 
-_Automaticky z `dennik.py`, 2026-12-17 14:09. Zdroj: `strategy/dennik.csv`._
+_Automaticky z `dennik.py`, 2026-12-17 14:47. Zdroj: `strategy/dennik.csv`._
 
 ## Zdravie
 
@@ -10,12 +10,12 @@ _Automaticky z `dennik.py`, 2026-12-17 14:09. Zdroj: `strategy/dennik.csv`._
 
 ## Posledných 7 dní
 
-- Záznamy za posledných 7 dní: 92, chyby: 12.
-- Projekt: 20×, naposledy 2026-12-17 14:09 – Náhrada za NIE (Prekročený čas (20 min), úloha sa ukončila a ide ďalšia. Limit zmeníš v karte Stav. ! spaky-SP-L3-d72f65: len 0 použiteľ)
+- Záznamy za posledných 7 dní: 94, chyby: 12.
+- Projekt: 21×, naposledy 2026-12-17 14:32 – Synchronizácia s projektom (cbd3f26..828f42c HEAD -> main)
 - Nastavenia: 8×, naposledy 2026-12-16 12:52 – Automatika: vypnutá Doplnenie Buffera
 - Príprava na mobil: 32×, naposledy 2026-12-16 15:16 – Buffer (-> Buffer: 0 nových príspevkov naplánovaných. Vo fronte: tt-noc 0, tt-vnutro 0, tt-hudba 0.)
 - Dávky videí: 13×, naposledy 2026-12-17 12:27 – Skúšobné videá (katalóg záberov: 3 videí, 0 s vlastným záberom, strihy {'rytmus': 3} · katalóg záberov: 1 videí, 0 s vlastným záberom, s)
-- Zábery: 14×, naposledy 2026-12-17 13:17 – Hľadám nové zábery (-> vlastné: 0 nových klipov z 9 videí · ! 202950_Home_Movie_001503: 500 Server Error: Internal Server Error for url: htt)
+- Zábery: 15×, naposledy 2026-12-17 14:47 – Hľadám nové zábery (-> vlastné: 0 nových klipov z 9 videí · -> Internet Archive: 24 nových klipov z 5 preskúmaných filmov · -> súbory z prie)
 - Metriky: 4×, naposledy 2026-12-17 08:16 – Automatika: Metriky (! účet tt-vnutro: Na tomto účte daj 2–3 dni pauzu, potom pokračuj pomalšie (1 video denne) a 1 týždeň nemeň nič iné, aby)
 - Chyby: 1×, naposledy 2026-12-16 12:45 – Automatika: Doplnenie Buffera (Nespustila sa, 45 min bežalo: Náhrada za NIE. Skúsi sa nabudúce.)
 
@@ -23,6 +23,8 @@ _Automaticky z `dennik.py`, 2026-12-17 14:09. Zdroj: `strategy/dennik.csv`._
 
 | čas | typ | udalosť | výsledok | detail |
 |---|---|---|---|---|
+| 2026-12-17 14:47 | zabery | Hľadám nové zábery | ok | -> vlastné: 0 nových klipov z 9 videí · -> Internet Archive: 24 nových klipov z 5 preskúmaných filmov · -> súbory z priečinkov, ktoré ešte n |
+| 2026-12-17 14:32 | projekt | Synchronizácia s projektom | ok | cbd3f26..828f42c HEAD -> main |
 | 2026-12-17 14:09 | projekt | Náhrada za NIE | chyba | Prekročený čas (20 min), úloha sa ukončila a ide ďalšia. Limit zmeníš v karte Stav. ! spaky-SP-L3-d72f65: len 0 použiteľných záberov v katal |
 | 2026-12-17 13:49 | projekt | Náhrada za NIE | chyba | Prekročený čas (20 min), úloha sa ukončila a ide ďalšia. Limit zmeníš v karte Stav. ! spaky-SP-L1-9216b1: len 0 použiteľných záberov v katal |
 | 2026-12-17 13:17 | zabery | Hľadám nové zábery | ok | -> vlastné: 0 nových klipov z 9 videí · ! 202950_Home_Movie_001503: 500 Server Error: Internal Server Error for url: https://dn721206.ca.arc |
@@ -51,5 +53,3 @@ _Automaticky z `dennik.py`, 2026-12-17 14:09. Zdroj: `strategy/dennik.csv`._
 | 2026-12-16 15:56 | davka | Skúšobné videá | ok | ! klip canvasdownloader_lavide_1797337272827.mp4 preskočený: čiernobiely alebo sépiový záber (sýtosť 0.04) · ! klip canvasdownloader_lavide_ |
 | 2026-12-16 15:51 | zabery | Hľadám nové zábery | info | Sťahovanie je pozastavené. Obnovíš ho v karte Stav. -> vlastné: 0 nových klipov z 9 videí |
 | 2026-12-16 15:20 | davka | Skúšobné videá | info | Úloha bola zrušená. ! klip vl-da2db9-01.mp4 preskočený: tmavé (jas 26) · ! klip vl-ec65c3-01.mp4 preskočený: tmavé (jas 29) · ! klip canvasd |
-| 2026-12-16 15:16 | zverejnenie | Buffer | ok | -> Buffer: 0 nových príspevkov naplánovaných. Vo fronte: tt-noc 0, tt-vnutro 0, tt-hudba 0. |
-| 2026-12-16 15:06 | zverejnenie | Buffer | ok | -> Buffer: 0 nových príspevkov naplánovaných. Vo fronte: tt-noc 0, tt-vnutro 0, tt-hudba 0. |
