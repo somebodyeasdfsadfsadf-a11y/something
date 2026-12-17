@@ -1085,6 +1085,9 @@ def render_one(cfg: dict, al: dict, v: dict, audio: Path, out: Path, preview: bo
             sw, sh = kamera.rozmer(clip)
             ch, lb_dole = kamera.retazec(sw, sh, W, H, lbn, kam, v["video_id"])
             vf = f"{ch},fps={fps},"
+        if v.get("strih") == "rytmus":   # zostrih sa nikdy neopakuje dokola; keby bol o zlomok kratší, podrží posledný obraz
+            vin = ["-i", str(clip)]
+            vf = "tpad=stop_mode=clone:stop_duration=5," + vf
         nk = int(v["style"].get("strih_klipy", 1))
         if nk > 1 and not preview and (v.get("strih") == "rytmus"
                                        or len({x for x in str(v.get("klipy", "")).split(",") if x}) >= nk):
