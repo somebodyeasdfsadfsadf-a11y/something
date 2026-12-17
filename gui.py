@@ -995,12 +995,15 @@ def job_steps(akcia: str, piesen: str = "") -> tuple[str, list[tuple]]:
         return "Hľadám nové zábery", git_pull_steps() + [("Pripravujem zábery", py("zabery.py", "priprav"), False)]
     if akcia in ("vzorka", "dorenderuj"):   # skúšobné videá: len N rôznorodých, potom po schválení zvyšok dávky; bez plánovania a Buffera
         song, _, n = piesen.partition("|")
-        if not re.fullmatch(r"[\w-]*", song) or not (n or "0").isdigit():
+        n, _, rezim = n.partition("|")
+        if not re.fullmatch(r"[\w-]*", song) or not (n or "0").isdigit() or rezim not in ("", "archiv"):
             raise ValueError("zlé údaje")
         pies = ["--piesen", song] if song else []
         if akcia == "vzorka":
-            return "Skúšobné videá", git_pull_steps() + [
-                ("Vyrábam skúšobné videá", py("lavide.py", "vzorka", *pies, "-n", str(min(max(int(n or 4), 1), 20))), False),
+            arch = ["--len-archiv"] if rezim else []   # len zábery z Internet Archive (tlačidlo „len archív“)
+            return "Skúšobné videá" + (" (len archív)" if rezim else ""), git_pull_steps() + [
+                ("Vyrábam skúšobné videá" + (" len z archívu" if rezim else ""),
+                 py("lavide.py", "vzorka", *pies, "-n", str(min(max(int(n or 4), 1), 20)), *arch), False),
             ] + git_push_steps("Ovládací panel: skúšobné videá")
         return "Zvyšok dávky", git_pull_steps() + [
             ("Dorenderúvam zvyšok dávky", py("lavide.py", "dorenderuj", *pies), False),
@@ -1564,7 +1567,7 @@ def make_server(port: int = PORT):
                                  f"{sum(v == 1 for v in h.values())} ÁNO, {sum(v == 0 for v in h.values())} NIE", "info")
                 piesen = body.get("piesen", "")
                 if body.get("akcia") == "vzorka":
-                    piesen = f"{piesen}|{int(body.get('pocet') or 4)}"
+                    piesen = f"{piesen}|{int(body.get('pocet') or 4)}" + ("|archiv" if body.get("len_archiv") else "")
                 ok, msg = start_job(body.get("akcia", ""), piesen)
                 self._json({"ok": ok, "sprava": msg}, 200 if ok else 409)
             elif path == "/api/schval":
@@ -2137,8 +2140,9 @@ td,th{padding:6px;border-bottom:1px solid var(--line);text-align:left;vertical-a
 <button class="big" id="go" onclick="run('tyzden',{piesen:$('song').value})">Vyrobiť týždennú dávku</button></div>
 <div class="row" style="margin-top:10px">Skúška: <input id="nvz" type="number" min="1" max="20" value="4" style="width:60px">
 <button class="big" id="vz" onclick="run('vzorka',{piesen:$('song').value,pocet:+$('nvz').value||4})">Vyrobiť skúšobné videá</button>
+<button class="big" id="vza" onclick="run('vzorka',{piesen:$('song').value,pocet:+$('nvz').value||4,len_archiv:1})" title="Len zábery z Internet Archive, bez Pixabay/Pexels a vlastných; 16:9 s čiernymi pásmi, rýchly strih">Skúšobné videá len z archívu</button>
 <button class="big" id="dr" disabled onclick="run('dorenderuj',{piesen:$('song').value})">Dorenderovať zvyšok dávky</button></div>
-<p class="mut" id="vzinfo">Skúšobné videá: vyrenderuje sa len zvolený počet z aktuálneho výberu, s rôznymi témami a účtami, rovno na schválenie v karte Videá (bez plánovania a Buffera). Po tvojom ÁNO sa odomkne dorenderovanie zvyšku.</p>
+<p class="mut" id="vzinfo">Skúšobné videá: vyrenderuje sa len zvolený počet z aktuálneho výberu, s rôznymi témami a účtami, rovno na schválenie v karte Videá (bez plánovania a Buffera). Po tvojom ÁNO sa odomkne dorenderovanie zvyšku. „Len z archívu“ = iba zábery z Internet Archive (z jedného filmu podľa témy), 16:9 s čiernymi pásmi hore a dole, rýchly strih na dobe, rovnaký filter; zvyšok dávky sa potom dorenderuje v tom istom režime.</p>
 <p class="mut">Trvá to 10–40 minút podľa počítača. Panel môžeš nechať tak, stav vidíš vpravo dole.</p></div></section>
 
 <div id="rv" style="display:none;position:fixed;inset:0;z-index:50;background:#000;color:#fff;flex-direction:column;align-items:center;justify-content:center">
