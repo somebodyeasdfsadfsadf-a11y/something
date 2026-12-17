@@ -1,7 +1,9 @@
 rodic,ano,nie
 ia:0383_San_Francisco_Aerials_color_14_00_52_00,4,0
 ia:0585_Missouri_Pacific_Railroad_film_05_40_22_00,4,0
+ia:0591_Of_Town_and_Country_22_44_02_00,4,1
 ia:0609_Vista_Stock_Shots_Golden_Gate_Bridge_2_11_26_02_00,3,0
+ia:0787_Skyline_New_York_01_00_56_00,1,1
 ia:0812_Bear_River_National_Wildlife_Refuge_00_13_00_00,3,0
 ia:0892_Hawaiis_Spectacular_Volcano_Eruptions_01_29_49_00,7,0
 ia:0930_HM_Unidentified_00_26_22_21,1,2
@@ -22,11 +24,14 @@ ia:6312_HM_Richmond_Calif_Harbor_and_Sacramento_Delta_ca_1966_01_42_05_00,2,1
 ia:EdisonNe1906,2,0
 ia:JSC344_Lunar_Orbit_Rendezvous.wmv,0,1
 ia:JSC345_Apollo_Atmospheric_Entry_Phase.wmv,0,3
+ia:Jsc-509Apollo9-threeToMakeReady.wmv,1,4
+ia:LaunchpadSolarEclipses,0,1
 ia:LeVoleurInvisible,0,1
 ia:LesAventuresDeRobinsonCruso,0,2
 ia:NasaConnect-Ditns-ImageSatellite,0,4
 ia:NasaDestinationTomorrow-Dt15-Aerobraking,0,2
 ia:NasaSciFiles-CoastalCurrents,0,4
+ia:NasaSciFiles-MoonPhases,1,6
 ia:NasaSciFiles-OilExplorationAndProduction,0,1
 ia:NasaSciFiles-TheUniverse,0,4
 ia:SocialCl1957,0,4

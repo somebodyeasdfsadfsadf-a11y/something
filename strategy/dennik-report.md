@@ -1,6 +1,6 @@
 # Denník – report
 
-_Automaticky z `dennik.py`, 2026-12-17 11:47. Zdroj: `strategy/dennik.csv`._
+_Automaticky z `dennik.py`, 2026-12-17 12:02. Zdroj: `strategy/dennik.csv`._
 
 ## Zdravie
 
@@ -10,12 +10,12 @@ _Automaticky z `dennik.py`, 2026-12-17 11:47. Zdroj: `strategy/dennik.csv`._
 
 ## Posledných 7 dní
 
-- Záznamy za posledných 7 dní: 85, chyby: 10.
-- Projekt: 17×, naposledy 2026-12-17 10:27 – Náhrada za NIE (Úloha bola zrušená. ! spaky-SP-L1-eecee0: len 2 použiteľných záberov v katalógu (treba 3), video sa nevyrobí · ! spaky-S)
+- Záznamy za posledných 7 dní: 87, chyby: 10.
+- Projekt: 18×, naposledy 2026-12-17 11:53 – Synchronizácia s projektom (0576535..2f91946 HEAD -> main)
 - Nastavenia: 8×, naposledy 2026-12-16 12:52 – Automatika: vypnutá Doplnenie Buffera
 - Príprava na mobil: 32×, naposledy 2026-12-16 15:16 – Buffer (-> Buffer: 0 nových príspevkov naplánovaných. Vo fronte: tt-noc 0, tt-vnutro 0, tt-hudba 0.)
 - Dávky videí: 12×, naposledy 2026-12-17 11:47 – Týždenná dávka (-> dávka R10: 9 videí v C:\Users\matej\Music\Marketing\lavide-video\output\spaky (súbory R10_*.mp4) · -> dávka čaká na s)
-- Zábery: 11×, naposledy 2026-12-17 11:30 – Hľadám nové zábery (-> vlastné: 0 nových klipov z 9 videí · -> Internet Archive: 24 nových klipov z 5 preskúmaných filmov · -> súbory z prie)
+- Zábery: 12×, naposledy 2026-12-17 12:02 – Hľadám nové zábery (-> vlastné: 0 nových klipov z 9 videí · -> Internet Archive: 24 nových klipov z 6 preskúmaných filmov · -> súbory z prie)
 - Metriky: 4×, naposledy 2026-12-17 08:16 – Automatika: Metriky (! účet tt-vnutro: Na tomto účte daj 2–3 dni pauzu, potom pokračuj pomalšie (1 video denne) a 1 týždeň nemeň nič iné, aby)
 - Chyby: 1×, naposledy 2026-12-16 12:45 – Automatika: Doplnenie Buffera (Nespustila sa, 45 min bežalo: Náhrada za NIE. Skúsi sa nabudúce.)
 
@@ -23,6 +23,8 @@ _Automaticky z `dennik.py`, 2026-12-17 11:47. Zdroj: `strategy/dennik.csv`._
 
 | čas | typ | udalosť | výsledok | detail |
 |---|---|---|---|---|
+| 2026-12-17 12:02 | zabery | Hľadám nové zábery | ok | -> vlastné: 0 nových klipov z 9 videí · -> Internet Archive: 24 nových klipov z 6 preskúmaných filmov · -> súbory z priečinkov, ktoré ešte n |
+| 2026-12-17 11:53 | projekt | Synchronizácia s projektom | ok | 0576535..2f91946 HEAD -> main |
 | 2026-12-17 11:47 | davka | Týždenná dávka | ok | -> dávka R10: 9 videí v C:\Users\matej\Music\Marketing\lavide-video\output\spaky (súbory R10_*.mp4) · -> dávka čaká na schválenie v ovládaco |
 | 2026-12-17 11:30 | zabery | Hľadám nové zábery | ok | -> vlastné: 0 nových klipov z 9 videí · -> Internet Archive: 24 nových klipov z 5 preskúmaných filmov · -> súbory z priečinkov, ktoré ešte n |
 | 2026-12-17 10:27 | davka | Skúšobné videá | info | Úloha bola zrušená. * [new branch] claude/project-thread-c9tjqu -> origin/claude/project-thread-c9tjqu · 19b708c..2216d9f claude/project-thr |
@@ -51,5 +53,3 @@ _Automaticky z `dennik.py`, 2026-12-17 11:47. Zdroj: `strategy/dennik.csv`._
 | 2026-12-16 14:49 | projekt | Náhrada za NIE | info | Úloha bola zrušená. ! spaky-SP-L3-ecd89b: len 2 rôznych záberov z 4, video sa nevyrobí · ! spaky-SP-L1-e1bfa5: len 2 rôznych záberov z 6, vi |
 | 2026-12-16 14:44 | zverejnenie | Buffer | ok | -> Buffer: 0 nových príspevkov naplánovaných. Vo fronte: tt-noc 0, tt-vnutro 0, tt-hudba 0. |
 | 2026-12-16 14:36 | davka | Skúšobné videá | ok | ! klip canvasdownloader_lavide_1797337311517.mp4 preskočený: tmavé (jas 23) · katalóg záberov: 4 videí, 4 s vlastným záberom, strihy {'rytmu |
-| 2026-12-16 14:35 | zabery | Hľadám nové zábery | chyba | Niečo sa nepodarilo. Podrobnosti sú nižšie, pošli ich Claude v projekte. -> vlastné: 0 nových klipov z 9 videí · ! 0655_America_For_Me: tabl |
-| 2026-12-16 14:05 | zverejnenie | Buffer | ok | -> Buffer: 0 nových príspevkov naplánovaných. Vo fronte: tt-noc 0, tt-vnutro 0, tt-hudba 0. |
