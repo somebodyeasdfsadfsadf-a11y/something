@@ -275,7 +275,7 @@ zabery:
 zostrih:
   prvy_s: 2.0          # prvý záber (háčik sa musí prečítať)
   min_zaberov: 4       # menej záberov (strihov) = video sa nevyrobí (pri dosť klipoch je ich 8 až 10)
-  min_klipov: 3        # najmenej rôznych klipov; dlhší klip dá aj druhý záber z inej časti
+  min_klipov: 4        # najmenej rôznych klipov; ten istý klip ani úsek filmu sa vo videu neopakuje
   max_zaberov: 12
   max_farba: 0.35      # záber, ktorého farba ani po dorovnaní nesedí k zvyšku videa, sa vyradí
   max_jas: 0.30        # záber oveľa tmavší/svetlejší ako zvyšok videa sa vyradí

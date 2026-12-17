@@ -1230,6 +1230,18 @@ def podobnost(a: dict[str, float], b: dict[str, float]) -> float | None:
     return sum(a.get(k, 0) * b.get(k, 0) for k in ks) / (na * nb)
 
 
+def rovnaky_usek(a, b, rezerva: float = 0.5) -> bool:
+    """Dva klipy s rovnakým obsahom: ten istý klip (aj variant), alebo z toho istého filmu s prekrývajúcim sa časom
+    (napr. ten istý film stiahnutý znova a narezaný pod iným id). V jednom videu sa také nesmú stretnúť."""
+    if skupina(a["id"].lower()) == skupina(b["id"].lower()):
+        return True
+    if not a["rodic"] or a["rodic"] != b["rodic"]:
+        return False
+    a0, b0 = float(a["od_s"] or 0), float(b["od_s"] or 0)
+    a1, b1 = a0 + float(a["dlzka_s"] or 0), b0 + float(b["dlzka_s"] or 0)
+    return a0 < b1 + rezerva and b0 < a1 + rezerva
+
+
 def kompatibilne(ref, r, volnost: int = 0) -> bool:
     """Patria dva klipy do jedného videa? Rovnaký pomer strán (4:3 / 16:9 ...), rovnaký druh zdroja (archív s archívom,
     stock so stockom), rovnaká téma (klip bez témy len z toho istého filmu) a z iného filmu aj podobný obsah podľa CLIP
@@ -1614,7 +1626,7 @@ def _zostrih_variantu(cfg: dict, con: sqlite3.Connection, pk: "Picker", v: dict,
         pk.volnost = vol
         uniq, videne = [], set()
         for r in pk.pick_video(niche, potreba):   # rezerva na zábery, ktoré nesedia farbou alebo majú zlý strih
-            if skupina(r["id"]) not in videne:
+            if skupina(r["id"]) not in videne and not any(rovnaky_usek(r, u) for u in uniq):
                 videne.add(skupina(r["id"]))
                 uniq.append(r)
         if len(uniq) > len(rows):
@@ -1651,6 +1663,14 @@ def _zostrih_variantu(cfg: dict, con: sqlite3.Connection, pk: "Picker", v: dict,
             prof[r["id"]] = p
     con.commit()
     rows = [r for r in rows if r["id"] in prof]
+    otl, kept = {}, []
+    for r in rows:   # rovnaký obraz pod iným id (ten istý film z dvoch zdrojov): v jednom videu len raz
+        otl[r["id"]] = ZS.otlacok(files[r["id"]], od[r["id"]] + 0.5)
+        if any(ZS.rovnaky_obraz(otl[r["id"]], otl[k["id"]]) for k in kept):
+            print(f"  · {vid}: záber {r['id']} je rovnaký ako iný v tomto videu, vynechaný")
+            continue
+        kept.append(r)
+    rows = kept
     vyradene: list[str] = []
     if len(rows) >= 3:   # zábery, ktoré ani po dorovnaní nesedia k zvyšku (iná scéna, iné svetlo), von (jedno kolo voči mediánu)
         # cieľ farby podľa filmu prvého záberu (on určuje video); zmes rôznych filmov by dala cieľ, ku ktorému nesedí nik
@@ -1665,26 +1685,6 @@ def _zostrih_variantu(cfg: dict, con: sqlite3.Connection, pk: "Picker", v: dict,
     if vyradene:
         print(f"  · {vid}: {len(vyradene)} záberov nesedí farbou/jasom k zvyšku videa, vynechané")
     koniec, od_povodne = {}, {}
-    if len(rows) < len(plan):   # málo klipov: dlhší klip dá druhý záber z inej časti (iný výrez), strihy ostanú rýchle
-        druhe = []
-        d2 = zaber_s + 0.2
-        koniec: dict[str, float] = {}      # prvý výrez zdvojeného klipu nesmie prejsť do druhého
-        od_povodne: dict[str, float] = {}
-        for r in rows[1:]:   # prvý záber (háčik) ostáva celý
-            if len(rows) + len(druhe) >= len(plan):
-                break
-            f, L = files[r["id"]], dl[r["id"]]
-            a, b = 0.1, L / 2 + 0.05   # prvá a druhá polovica klipu, bez prekryvu
-            if L - b - 0.05 < d2:
-                continue
-            if all(ZS.prelinacka(f, max(0.0, o - 0.1), L / 2 - 0.1) == 0.0 for o in (a, b)):
-                k = f"{r['id']}#2"
-                druhe.append(dict(r) | {"id": k})
-                od[r["id"]], koniec[r["id"]], od_povodne[r["id"]] = a, b - 0.05, od[r["id"]]
-                files[k], dl[k], od[k], prof[k] = f, L, b, prof[r["id"]]
-        if druhe:
-            print(f"  · {vid}: {len(druhe)} klipov dá aj druhý záber z inej časti")
-            rows = rows + druhe
     lb16 = _lb_aktivne(cfg)
     for pokus in range(3):
         if len(rows) < zn["min_zaberov"]:
@@ -1739,10 +1739,8 @@ def _zostrih_variantu(cfg: dict, con: sqlite3.Connection, pk: "Picker", v: dict,
             return None
         zle = ZS.zle_zabery(clip, plan)
         if not zle:
-            povodne = list({r["id"].split("#")[0]: r for r in use if "#" not in r["id"]}.values())
-            povodne += [r for r in rows if "#" not in r["id"] and r["id"] in {u["id"].split("#")[0] for u in use}
-                        and r not in povodne]
-            return povodne, plan, clip
+            assert len({skupina(r["id"]) for r in use}) == len(use), "záber dvakrát v jednom videu"
+            return use, plan, clip
         for i, dovod in zle.items():   # klip so strihom/čiernou vnútri sa už nikdy nepoužije
             print(f"  · {vid}: záber {use[i]['id']} vyradený ({dovod})")
             con.execute("CREATE TABLE IF NOT EXISTS strihy_zmerane(id TEXT PRIMARY KEY, n INTEGER)")

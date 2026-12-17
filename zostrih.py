@@ -23,7 +23,7 @@ DEFAULTS = {
     "zaber_s": 1.4,        # cieľová dĺžka záberu (s); štýl môže mať vlastnú (styles[].strih_s)
     "prvy_s": 2.0,         # prvý záber (háčik sa musí prečítať)
     "min_zaberov": 4,      # menej záberov (strihov) = video sa nevyrobí (radšej nič ako pomalý strih)
-    "min_klipov": 3,       # najmenej rôznych klipov; dlhší klip dá aj druhý záber z inej časti, aby bolo aspoň min_zaberov strihov
+    "min_klipov": 4,       # najmenej rôznych klipov; každý klip (a každý úsek filmu) je vo videu najviac raz
     "max_zaberov": 12,
     "max_farba": 0.35,     # najväčšia vzdialenosť farby záberu od stredu videa (po dorovnaní); viac = záber nepatrí
     "max_jas": 0.30,       # najväčší rozdiel jasu záberu od mediánu videa (0-1)
@@ -114,6 +114,31 @@ def profil(f: Path, od: float = 0.0, dlzka: float | None = None) -> dict | None:
         m = lum >= 0
     rgb = [float(a[..., c][m].mean()) for c in range(3)]
     return {"r": rgb[0], "g": rgb[1], "b": rgb[2], "jas": float(lum.mean()), "kontrast": float(lum.std())}
+
+
+def otlacok(f: Path, t: float = 0.5):
+    """Malý šedý obraz snímky (32x18, normalizovaný) na porovnanie, či dva klipy nie sú ten istý záber."""
+    import numpy as np
+    w, h = 32, 18
+    cmd = ["ffmpeg", "-v", "error", "-ss", f"{max(0.0, t):.2f}", "-i", str(f), "-an", "-vf", f"scale={w}:{h}",
+           "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "gray", "-"]
+    try:
+        raw = subprocess.run(cmd, capture_output=True, timeout=60).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if len(raw) < w * h:
+        return None
+    a = np.frombuffer(raw[:w * h], dtype=np.uint8).astype(np.float32)
+    return (a - a.mean()) / (a.std() + 1e-3)
+
+
+ROVNAKY_PRAH = 0.95   # korelácia dvoch snímok, nad ktorou ide o ten istý záber
+
+
+def rovnaky_obraz(a, b) -> bool:
+    if a is None or b is None:
+        return False
+    return float((a * b).mean()) >= ROVNAKY_PRAH
 
 
 def chroma(p: dict) -> tuple[float, float]:
