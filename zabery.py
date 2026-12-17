@@ -1109,6 +1109,25 @@ ZDROJE_ZAKLAD = ("vlastne", "archive")
 ZDROJE_STOCK = ("internet", "stock")
 
 
+LEN_ARCHIV_ENV = "LAVIDE_LEN_ARCHIV"   # režim „len archív“ (tlačidlo v paneli): nastaví ho lavide.py pre celý beh
+
+
+def len_archiv(cfg: dict) -> dict:
+    """Režim skúšobných videí len zo záberov Internet Archive: bez Pixabay/Pexels a bez vlastných záberov,
+    klipy z jedného filmu, letterbox 16:9 s čiernymi pásmi (bez orezu), rýchly strih ~1,2 až 1,7 s na dobe.
+    Vráti kópiu configu; súbor config.yaml sa nemení. Sťahuje sa len to, čo už robí bežný beh (Internet Archive)."""
+    zc = {**(cfg.get("zabery") or {}), "stock": False, "stock_podiel": 0.0, "vlastne": False, "vlastne_podiel": 0.0,
+          "jeden_film": True}
+    rc = dict(cfg.get("render") or {})
+    rc["footage_mix"] = {"archive": 1.0}
+    rc["letterbox"] = {**(rc.get("letterbox") or {}), "enabled": True}
+    rychle = [st for st in rc.get("styles") or []
+              if int(st.get("strih_klipy", 1) or 1) > 1 and 1.2 <= float(st.get("strih_s") or 1.4) <= 1.7]
+    if rychle:
+        rc["styles"] = rychle
+    return {**cfg, "zabery": zc, "render": rc}
+
+
 def stock_zapnuty(cfg: dict | None = None) -> bool:
     cfg = cfg if cfg is not None else _cfg()
     return bool((cfg.get("zabery") or {}).get("stock", False))
@@ -2369,7 +2388,8 @@ def cmd_stav(con: sqlite3.Connection) -> str:
 def _cfg() -> dict:
     try:
         import yaml
-        return yaml.safe_load((ROOT / "config.yaml").read_text(encoding="utf-8")) or {}
+        cfg = yaml.safe_load((ROOT / "config.yaml").read_text(encoding="utf-8")) or {}
+        return len_archiv(cfg) if os.environ.get(LEN_ARCHIV_ENV) else cfg
     except (ImportError, OSError):
         return {}
 
