@@ -1,28 +1,30 @@
 # Denník – report
 
-_Automaticky z `dennik.py`, 2026-12-17 08:15. Zdroj: `strategy/dennik.csv`._
+_Automaticky z `dennik.py`, 2026-12-17 09:12. Zdroj: `strategy/dennik.csv`._
 
 ## Zdravie
 
 - ✅ Posledná dávka: 16.12. 16:08.
-- ✅ Metriky naposledy: 16.12..
-- ❌ Neopravená chyba: Skúšobné videá (2026-12-16 20:01): Niečo sa nepodarilo: ! spaky-SP-L5-65b633: len 4 k sebe patriacich záberov (treba 6), video sa nevyrobí. Podrobnosti sú nižšie. ! spaky-SP-L1-009051: len 1 k se
+- ✅ Metriky naposledy: 17.12..
+- ❌ Neopravená chyba: Hľadám nové zábery (2026-12-17 09:12): Niečo sa nepodarilo: ↓ ulica 203714_Home_Movie_011845 +12 klipov (Public domain (Prelinger Archives)). Podrobnosti sú nižšie. -> vlastné: 0 nových klipov z 9 vi
 
 ## Posledných 7 dní
 
-- Záznamy za posledných 7 dní: 77, chyby: 9.
+- Záznamy za posledných 7 dní: 79, chyby: 10.
 - Projekt: 15×, naposledy 2026-12-16 20:01 – Automatika: Čistenie disku (Nič na zmazanie.)
 - Nastavenia: 8×, naposledy 2026-12-16 12:52 – Automatika: vypnutá Doplnenie Buffera
 - Príprava na mobil: 32×, naposledy 2026-12-16 15:16 – Buffer (-> Buffer: 0 nových príspevkov naplánovaných. Vo fronte: tt-noc 0, tt-vnutro 0, tt-hudba 0.)
 - Dávky videí: 9×, naposledy 2026-12-16 20:01 – Skúšobné videá (Niečo sa nepodarilo: ! spaky-SP-L5-65b633: len 4 k sebe patriacich záberov (treba 6), video sa nevyrobí. Podrobnosti sú )
-- Zábery: 9×, naposledy 2026-12-17 08:15 – Hľadám nové zábery (cd503e2..19b708c claude/project-thread-q7io4f -> origin/claude/project-thread-q7io4f · -> vlastné: 0 nových klipov z 9 v)
-- Metriky: 3×, naposledy 2026-12-16 06:20 – Automatika: Metriky (-> 65 hodnôt do C:\Users\matej\Music\Marketing\lavide-video\strategy\metriky.csv · -> C:\Users\matej\Music\Marketing\lav)
+- Zábery: 10×, naposledy 2026-12-17 09:12 – Hľadám nové zábery (Niečo sa nepodarilo: ↓ ulica 203714_Home_Movie_011845 +12 klipov (Public domain (Prelinger Archives)). Podrobnosti sú ni)
+- Metriky: 4×, naposledy 2026-12-17 08:16 – Automatika: Metriky (! účet tt-vnutro: Na tomto účte daj 2–3 dni pauzu, potom pokračuj pomalšie (1 video denne) a 1 týždeň nemeň nič iné, aby)
 - Chyby: 1×, naposledy 2026-12-16 12:45 – Automatika: Doplnenie Buffera (Nespustila sa, 45 min bežalo: Náhrada za NIE. Skúsi sa nabudúce.)
 
 ## Posledné záznamy
 
 | čas | typ | udalosť | výsledok | detail |
 |---|---|---|---|---|
+| 2026-12-17 09:12 | zabery | Hľadám nové zábery | chyba | Niečo sa nepodarilo: ↓ ulica 203714_Home_Movie_011845 +12 klipov (Public domain (Prelinger Archives)). Podrobnosti sú nižšie. -> vlastné: 0  |
+| 2026-12-17 08:16 | metriky | Automatika: Metriky | ok | ! účet tt-vnutro: Na tomto účte daj 2–3 dni pauzu, potom pokračuj pomalšie (1 video denne) a 1 týždeň nemeň nič iné, aby bolo vidno, či to p |
 | 2026-12-17 08:15 | zabery | Hľadám nové zábery | ok | cd503e2..19b708c claude/project-thread-q7io4f -> origin/claude/project-thread-q7io4f · -> vlastné: 0 nových klipov z 9 videí · -> Internet A |
 | 2026-12-16 20:01 | projekt | Automatika: Čistenie disku | ok | Nič na zmazanie. |
 | 2026-12-16 20:01 | davka | Skúšobné videá | chyba | Niečo sa nepodarilo: ! spaky-SP-L5-65b633: len 4 k sebe patriacich záberov (treba 6), video sa nevyrobí. Podrobnosti sú nižšie. ! spaky-SP-L |
@@ -51,5 +53,3 @@ _Automaticky z `dennik.py`, 2026-12-17 08:15. Zdroj: `strategy/dennik.csv`._
 | 2026-12-16 13:19 | zverejnenie | Buffer | ok | -> Buffer: 0 nových príspevkov naplánovaných. Vo fronte: tt-noc 0, tt-vnutro 0, tt-hudba 0. |
 | 2026-12-16 13:16 | zverejnenie | Buffer | ok | -> Buffer: 0 nových príspevkov naplánovaných. Vo fronte: tt-noc 0, tt-vnutro 0, tt-hudba 0. |
 | 2026-12-16 13:11 | zverejnenie | Buffer | ok | -> Buffer: 0 nových príspevkov naplánovaných. Vo fronte: tt-noc 0, tt-vnutro 0, tt-hudba 0. |
-| 2026-12-16 12:52 | nastavenie | Automatika: vypnutá Doplnenie Buffera | info |  |
-| 2026-12-16 12:45 | chyba | Automatika: Doplnenie Buffera | chyba | Nespustila sa, 45 min bežalo: Náhrada za NIE. Skúsi sa nabudúce. |

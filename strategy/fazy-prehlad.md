@@ -1,4 +1,4 @@
-# Fázy modelu (2026-12-16)
+# Fázy modelu (2026-12-17)
 
 _Automaticky z `tools/fazy.py`. Zmeraných videí (≥ 100 zhliadnutí): 0. Fáza 1, nové ramená dostávajú spolu 0% videí. Ďalšia fáza od 15 zmeraných videí._
 
