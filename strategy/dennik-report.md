@@ -1,6 +1,6 @@
 # Denník – report
 
-_Automaticky z `dennik.py`, 2026-12-17 15:35. Zdroj: `strategy/dennik.csv`._
+_Automaticky z `dennik.py`, 2026-12-17 20:25. Zdroj: `strategy/dennik.csv`._
 
 ## Zdravie
 
@@ -10,12 +10,12 @@ _Automaticky z `dennik.py`, 2026-12-17 15:35. Zdroj: `strategy/dennik.csv`._
 
 ## Posledných 7 dní
 
-- Záznamy za posledných 7 dní: 101, chyby: 12.
-- Projekt: 25×, naposledy 2026-12-17 15:13 – Synchronizácia s projektom (681407b..88649c4 HEAD -> main)
+- Záznamy za posledných 7 dní: 104, chyby: 12.
+- Projekt: 27×, naposledy 2026-12-17 20:18 – Automatika: Čistenie disku (Zmazané: 7 súborov, uvoľnené 74.3 MB)
 - Nastavenia: 8×, naposledy 2026-12-16 12:52 – Automatika: vypnutá Doplnenie Buffera
 - Príprava na mobil: 32×, naposledy 2026-12-16 15:16 – Buffer (-> Buffer: 0 nových príspevkov naplánovaných. Vo fronte: tt-noc 0, tt-vnutro 0, tt-hudba 0.)
 - Dávky videí: 14×, naposledy 2026-12-17 14:55 – Skúšobné videá (len archív) (-> vstup: 27 nových klipov (5–10 s, 9:16) z 15 videí · katalóg záberov: 4 videí, 0 s vlastným záberom, strihy {'rytmus':)
-- Zábery: 17×, naposledy 2026-12-17 15:35 – Hľadám nové zábery (* [new branch] rework -> origin/rework · -> vlastné: 0 nových klipov z 9 videí · -> Internet Archive: 24 nových klipov z)
+- Zábery: 18×, naposledy 2026-12-17 20:25 – Hľadám nové zábery (-> vlastné: 0 nových klipov z 9 videí · -> Internet Archive: 24 nových klipov z 2 preskúmaných filmov · -> súbory z prie)
 - Metriky: 4×, naposledy 2026-12-17 08:16 – Automatika: Metriky (! účet tt-vnutro: Na tomto účte daj 2–3 dni pauzu, potom pokračuj pomalšie (1 video denne) a 1 týždeň nemeň nič iné, aby)
 - Chyby: 1×, naposledy 2026-12-16 12:45 – Automatika: Doplnenie Buffera (Nespustila sa, 45 min bežalo: Náhrada za NIE. Skúsi sa nabudúce.)
 
@@ -23,6 +23,9 @@ _Automaticky z `dennik.py`, 2026-12-17 15:35. Zdroj: `strategy/dennik.csv`._
 
 | čas | typ | udalosť | výsledok | detail |
 |---|---|---|---|---|
+| 2026-12-17 20:25 | zabery | Hľadám nové zábery | ok | -> vlastné: 0 nových klipov z 9 videí · -> Internet Archive: 24 nových klipov z 2 preskúmaných filmov · -> súbory z priečinkov, ktoré ešte n |
+| 2026-12-17 20:18 | projekt | Automatika: Čistenie disku | ok | Zmazané: 7 súborov, uvoľnené 74.3 MB |
+| 2026-12-17 20:18 | projekt | Synchronizácia s projektom | ok | 88649c4..0efa77c HEAD -> main |
 | 2026-12-17 15:35 | zabery | Hľadám nové zábery | ok | * [new branch] rework -> origin/rework · -> vlastné: 0 nových klipov z 9 videí · -> Internet Archive: 24 nových klipov z 5 preskúmaných film |
 | 2026-12-17 15:13 | projekt | Synchronizácia s projektom | ok | 681407b..88649c4 HEAD -> main |
 | 2026-12-17 15:11 | zabery | Hľadám nové zábery | ok | -> vlastné: 0 nových klipov z 9 videí · -> Internet Archive: 24 nových klipov z 4 preskúmaných filmov · -> súbory z priečinkov, ktoré ešte n |
@@ -50,6 +53,3 @@ _Automaticky z `dennik.py`, 2026-12-17 15:35. Zdroj: `strategy/dennik.csv`._
 | 2026-12-17 08:15 | zabery | Hľadám nové zábery | ok | cd503e2..19b708c claude/project-thread-q7io4f -> origin/claude/project-thread-q7io4f · -> vlastné: 0 nových klipov z 9 videí · -> Internet A |
 | 2026-12-16 20:01 | projekt | Automatika: Čistenie disku | ok | Nič na zmazanie. |
 | 2026-12-16 20:01 | davka | Skúšobné videá | chyba | Niečo sa nepodarilo: ! spaky-SP-L5-65b633: len 4 k sebe patriacich záberov (treba 6), video sa nevyrobí. Podrobnosti sú nižšie. ! spaky-SP-L |
-| 2026-12-16 19:21 | davka | Skúšobné videá | info | Úloha bola zrušená. ! klip vl-7e0297-01.mp4 preskočený: dierky filmovej pásky na okraji (0.51) · ! klip vl-ec65c3-01.mp4 preskočený: titulná |
-| 2026-12-16 16:12 | projekt | Náhrada za NIE | ok | ! spaky-SP-L5-7b762d: len 1 rôzny záber z 4, video sa nevyrobí · ! spaky-SP-L1-1804d5: na účte tt-vnutro nie sú čerstvé zábery, video sa rad |
-| 2026-12-16 16:12 | projekt | Náhrada za NIE | ok | ! spaky-SP-L5-7b762d: len 1 rôzny záber z 4, video sa nevyrobí · ! spaky-SP-L1-1804d5: na účte tt-vnutro nie sú čerstvé zábery, video sa rad |
