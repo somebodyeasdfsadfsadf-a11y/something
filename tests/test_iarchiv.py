@@ -265,6 +265,36 @@ class TestBadSlova(unittest.TestCase):
         self.assertEqual({r[0] for r in con.execute("SELECT id FROM ia_filmy WHERE stav='znova'")}, {"a", "b", "d"})
         self.assertEqual(con.execute("SELECT COUNT(*) FROM obsah_vyradene").fetchone()[0], 0)
 
+    def test_titulkove_slova_nezamietaju(self):
+        m = {"title": "Summer in the City", "description": "A musical short. Directed by J. Smith, starring the cast of ..."}
+        ok, skore, _ = iarchiv.predfilter(m)
+        self.assertTrue(ok, skore)
+
+    def test_titulky_spatne_vratia_filmy_aj_klipy(self):
+        con = sqlite3.connect(":memory:")
+        con.execute(iarchiv.SCHEMA)
+        iarchiv._stlpce(con)
+        con.execute("CREATE TABLE migracie(nazov TEXT PRIMARY KEY, cas TEXT)")
+        for m, _ in iarchiv.MIGRACIE[:-1]:
+            con.execute("INSERT INTO migracie VALUES(?, '')", (m,))
+        con.execute("INSERT INTO ia_filmy(id, stav, dovod) VALUES('a','preskoceny','obsah: skóre -2 (povolené: -; zakázané: directed by)')")
+        con.execute("INSERT INTO ia_filmy(id, stav, dovod) VALUES('b','preskoceny','obsah: skóre -2 (povolené: -; zakázané: war)')")
+        con.execute("CREATE TABLE obsah_vyradene(id TEXT PRIMARY KEY, film TEXT, dovod TEXT)")
+        con.execute("INSERT INTO obsah_vyradene VALUES('k1','x','obsah: skóre -1 (povolené: city; zakázané: musical)')")
+        con.execute("INSERT INTO obsah_vyradene VALUES('k2','y','obsah: skóre -2 (povolené: -; zakázané: war)')")
+        self.assertEqual(iarchiv.oznac_na_preposudenie(con), 1)
+        self.assertEqual({r[0] for r in con.execute("SELECT id FROM obsah_vyradene")}, {"k2"})
+
+    def test_ten_isty_film_pod_inym_id(self):
+        con = sqlite3.connect(":memory:")
+        con.execute(iarchiv.SCHEMA)
+        iarchiv._stlpce(con)
+        con.execute("INSERT INTO ia_filmy(id, stav) VALUES('SocialCl1957','ok')")
+        iarchiv.zapis_kluc(con, "SocialCl1957", {"title": "Social Class in America (1957)", "year": "1957"}, 960.4)
+        self.assertEqual(iarchiv.duplikat(con, "social_class_america", {"title": "social_class_in_america"}, 0), "SocialCl1957")
+        self.assertEqual(iarchiv.duplikat(con, "x2", {"title": "Other", "year": "1957"}, 960.0), "SocialCl1957")
+        self.assertEqual(iarchiv.duplikat(con, "x3", {"title": "Other film", "year": "1957"}, 700), "")
+
 
 if __name__ == "__main__":
     unittest.main()
