@@ -108,3 +108,4 @@ cas,typ,udalost,detail,vysledok
 2026-12-18T12:19,zabery,Hľadám nové zábery,"-> vlastné: 0 nových klipov z 9 videí · -> Internet Archive: 24 nových klipov z 3 preskúmaných filmov · -> súbory z priečinkov, ktoré ešte neboli v katalógu: 0 (stiahnuté klipy sa zapisujú hneď) · -> CLIP ohodnotil 24 klipov · Katalóg: 36 klipov (archive 36); hlasy: 181 áno, 173 nie, 34 čaká; model naučený na 2 hlasoch",ok
 2026-12-18T12:28,projekt,Synchronizácia s projektom,1520a9f..d59a1f1 HEAD -> main,ok
 2026-12-18T12:41,zabery,Hľadám nové zábery,"-> vlastné: 0 nových klipov z 9 videí · -> Internet Archive: 24 nových klipov z 7 preskúmaných filmov · -> súbory z priečinkov, ktoré ešte neboli v katalógu: 0 (stiahnuté klipy sa zapisujú hneď) · -> CLIP ohodnotil 24 klipov · Katalóg: 38 klipov (archive 38); hlasy: 181 áno, 173 nie, 36 čaká; model naučený na 2 hlasoch",ok
+2026-12-18T12:48,projekt,Synchronizácia s projektom,d59a1f1..cd4ed90 HEAD -> main,ok
