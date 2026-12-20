@@ -1,6 +1,6 @@
 # Denník – report
 
-_Automaticky z `dennik.py`, 2026-12-20 11:07. Zdroj: `strategy/dennik.csv`._
+_Automaticky z `dennik.py`, 2026-12-20 12:58. Zdroj: `strategy/dennik.csv`._
 
 ## Zdravie
 
@@ -10,12 +10,12 @@ _Automaticky z `dennik.py`, 2026-12-20 11:07. Zdroj: `strategy/dennik.csv`._
 
 ## Posledných 7 dní
 
-- Záznamy za posledných 7 dní: 122, chyby: 13.
-- Projekt: 35×, naposledy 2026-12-20 11:07 – Synchronizácia s projektom (d69de00..2a7ae42 HEAD -> main)
+- Záznamy za posledných 7 dní: 124, chyby: 13.
+- Projekt: 36×, naposledy 2026-12-20 12:54 – Synchronizácia s projektom (2a7ae42..21cb51f HEAD -> main)
 - Nastavenia: 9×, naposledy 2026-12-20 10:27 – Rytmus piesne uložený: spaky (BPM 104.0 · 1 ručných beatov)
 - Príprava na mobil: 32×, naposledy 2026-12-16 15:16 – Buffer (-> Buffer: 0 nových príspevkov naplánovaných. Vo fronte: tt-noc 0, tt-vnutro 0, tt-hudba 0.)
 - Dávky videí: 16×, naposledy 2026-12-20 10:34 – Týždenná dávka (-> dávka čaká na schválenie v ovládacom paneli · -> C:\Users\matej\Music\Marketing\lavide-video\strategy\model-prehlad.m)
-- Zábery: 22×, naposledy 2026-12-20 10:22 – Import lokálnej knižnice (-> knižnica: 77 nových, 0 aktualizovaných, 0 preskočených z 77 klipov)
+- Zábery: 23×, naposledy 2026-12-20 12:58 – Import lokálnej knižnice (-> knižnica: 0 nových, 0 aktualizovaných, 0 preskočených z 77 klipov)
 - Metriky: 7×, naposledy 2026-12-20 08:47 – Automatika: Metriky (! účet tt-vnutro: Na tomto účte daj 2–3 dni pauzu, potom pokračuj pomalšie (1 video denne) a 1 týždeň nemeň nič iné, aby)
 - Chyby: 1×, naposledy 2026-12-16 12:45 – Automatika: Doplnenie Buffera (Nespustila sa, 45 min bežalo: Náhrada za NIE. Skúsi sa nabudúce.)
 
@@ -23,6 +23,8 @@ _Automaticky z `dennik.py`, 2026-12-20 11:07. Zdroj: `strategy/dennik.csv`._
 
 | čas | typ | udalosť | výsledok | detail |
 |---|---|---|---|---|
+| 2026-12-20 12:58 | zabery | Import lokálnej knižnice | ok | -> knižnica: 0 nových, 0 aktualizovaných, 0 preskočených z 77 klipov |
+| 2026-12-20 12:54 | projekt | Synchronizácia s projektom | ok | 2a7ae42..21cb51f HEAD -> main |
 | 2026-12-20 11:07 | projekt | Synchronizácia s projektom | ok | d69de00..2a7ae42 HEAD -> main |
 | 2026-12-20 10:46 | projekt | Synchronizácia s projektom | ok | * [new branch] claude/cutoff -> origin/claude/cutoff · 5490f2b..d69de00 HEAD -> main |
 | 2026-12-20 10:36 | projekt | Synchronizácia s projektom | ok | * [new branch] claude/editor-rytmu -> origin/claude/editor-rytmu · 65b1d92..e75ccbf HEAD -> main |
@@ -51,5 +53,3 @@ _Automaticky z `dennik.py`, 2026-12-20 11:07. Zdroj: `strategy/dennik.csv`._
 | 2026-12-17 14:58 | projekt | Náhrada za NIE | info | Úloha bola zrušená. ! spaky-SP-L5-158a2d: len 0 použiteľných záberov v katalógu (treba 4), video sa nevyrobí · ! spaky-SP-L5-858674: len 0 p |
 | 2026-12-17 14:58 | projekt | Náhrada za NIE | info | Úloha bola zrušená. ! spaky-SP-L3-305638: len 1 použiteľných záberov v katalógu (treba 4), video sa nevyrobí · ! spaky-SP-L5-274062: len 2 p |
 | 2026-12-17 14:55 | davka | Skúšobné videá (len archív) | ok | -> vstup: 27 nových klipov (5–10 s, 9:16) z 15 videí · katalóg záberov: 4 videí, 0 s vlastným záberom, strihy {'rytmus': 4} · === dávka R12  |
-| 2026-12-17 14:47 | zabery | Hľadám nové zábery | ok | -> vlastné: 0 nových klipov z 9 videí · -> Internet Archive: 24 nových klipov z 5 preskúmaných filmov · -> súbory z priečinkov, ktoré ešte n |
-| 2026-12-17 14:32 | projekt | Synchronizácia s projektom | ok | cbd3f26..828f42c HEAD -> main |
