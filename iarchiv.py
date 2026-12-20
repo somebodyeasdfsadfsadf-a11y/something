@@ -91,9 +91,11 @@ PRED_POVOLENE = ["home movie", "home movies", "unedited footage", "outtakes", "d
                  "sunset", "skyline", "bridge", "industry", "factory", "architecture", "aerial", "highway", "airport", "sky",
                  "space", "earth", "orbit", "aurora", "moon", "planet", "nebula", "galaxy", "satellite", "weather", "storm", "volcano"]
 PRED_ZAKAZANE = ["comedy", "comedies", "feature film", "drama", "serial", "episode", "newsreel", "news", "cartoon", "animation",
-                 "trailer", "commercial", "advertisement", "musical", "romance", "starring", "directed by", "cast",
+                 "trailer", "commercial", "advertisement", "romance",
                  "war", "political", "campaign", "propaganda", "military", "sales", "training", "interview", "speech", "ceremony",
                  "nasa connect", "destination tomorrow", "briefing", "press conference", "mission control", "animation", "simulation"]
+# 2026-12-19: titulkové slová (musical, starring, directed by, cast) nie sú zakázané: má ich skoro každý film a samy nič nehovoria
+TITULKOVE = ("musical", "starring", "directed by", "cast")
 # 2026-12-16: ľudia sú povolení (astronaut, crew, student už nie sú zakázané slová); deti vyraďuje CLIP na každom klipe
 PRED_MIN_SKORE = 0   # 2026-12-16: zamieta sa len záporné skóre (zakázané slovo); film bez slov (skóre 0) prejde
 MIN_ZHODA = 0.25   # 2026-12-16: 0.35 falošne zamietalo mestá, ulice, vodu (jeden tag v popise = 0.25)
@@ -309,6 +311,71 @@ def tema_filmu(meta: dict, tema: str, kw: str = "") -> tuple[str, float, str]:
     return best
 
 
+def kluc_nazvu(meta: dict) -> str:
+    """Názov filmu bez rozdielov v zápise (veľké písmená, podčiarkovníky, rok, „The“), na hľadanie toho istého filmu."""
+    t = " ".join(as_list(meta.get("title"))).lower()
+    t = re.sub(r"\((19|20)\d\d\)|\b(19|20)\d\d\b", " ", t)
+    t = re.sub(r"[^a-z0-9]+", " ", t).strip()
+    t = re.sub(r"^(the|a|an) ", "", t)
+    return t
+
+
+def duplikat(con, ident: str, meta: dict, dur: float) -> str:
+    """Ten istý film pod iným identifikátorom (Archive má zrkadlá a reuploady): rovnaký názov, alebo rovnaký rok a dĺžka
+    na sekundu. Vráti id už stiahnutého filmu, alebo ''."""
+    _stlpce(con)
+    n, y, d = kluc_nazvu(meta), meta_year(meta), int(round(dur or 0))
+    for i, nz, rk, dz in con.execute("SELECT id, nazov, rok, dlzka FROM ia_filmy WHERE stav IN ('ok','bez-klipov') AND id != ?",
+                                     (ident,)):
+        if n and len(n) >= 6 and nz == n:
+            return i
+        if y and d >= 60 and rk == y and dz == d:
+            return i
+    return ""
+
+
+def zapis_kluc(con, ident: str, meta: dict, dur: float) -> None:
+    with fronta.db_zamok("Zápis filmu (Internet Archive)"):
+        _stlpce(con)
+        con.execute("UPDATE ia_filmy SET nazov=?, rok=?, dlzka=? WHERE id=?",
+                    (kluc_nazvu(meta), meta_year(meta), int(round(dur or 0)), ident))
+        con.commit()
+
+
+def oznac_duplikaty(con, http, kol: dict, lim) -> int:
+    """Raz (2026-12-19): už stiahnuté filmy dostanú kľúč (názov, rok, dĺžka); film, ktorý je kópiou skôr stiahnutého,
+    stratí klipy z výberu aj hlasovania (obsah_vyradene, nič sa nemaže). Vracia počet vyradených klipov."""
+    con.execute("CREATE TABLE IF NOT EXISTS migracie(nazov TEXT PRIMARY KEY, cas TEXT)")
+    if con.execute("SELECT 1 FROM migracie WHERE nazov='duplikaty-2026-12-19'").fetchone():
+        return 0
+    _stlpce(con)
+    con.execute("CREATE TABLE IF NOT EXISTS obsah_vyradene(id TEXT PRIMARY KEY, film TEXT, dovod TEXT)")
+    n_k = 0
+    for (ident,) in con.execute("SELECT id FROM ia_filmy WHERE stav='ok' AND nazov IS NULL ORDER BY cas").fetchall():
+        try:
+            lim.wait()
+            md = http.get(IA_META + ident).json()
+            st, info = judge(ident, md, kol)
+            meta, dur = (md.get("metadata") or {}), (info.get("dur") or 0) if st == "ok" else 0
+        except Exception as e:  # noqa: BLE001  film bez metadát sa preskočí (nové sťahovanie ho aj tak porovná)
+            print(f"  ! {ident}: {e}")
+            continue
+        dup = duplikat(con, ident, meta, dur)
+        zapis_kluc(con, ident, meta, dur)
+        if dup:
+            ids = [r[0] for r in con.execute("SELECT id FROM klipy WHERE rodic=?", (f"ia:{ident}",))]
+            with fronta.db_zamok("Zápis filmu (Internet Archive)"):
+                con.executemany("INSERT OR REPLACE INTO obsah_vyradene VALUES(?,?,?)",
+                                [(i, ident, f"rovnaký film ako {dup}") for i in ids])
+                con.execute("UPDATE ia_filmy SET stav='duplikat', dovod=? WHERE id=?", (f"rovnaký film ako {dup}", ident))
+                con.commit()
+            print(f"  ✗ {ident[:40]:40s} je ten istý film ako {dup}: {len(ids)} klipov vyradených")
+            n_k += len(ids)
+    con.execute("INSERT OR IGNORE INTO migracie VALUES('duplikaty-2026-12-19', ?)", (dt.datetime.now().isoformat(timespec="seconds"),))
+    con.commit()
+    return n_k
+
+
 def zapis_zhodu(con, ident: str, zhoda: float, tagy: str) -> None:
     with fronta.db_zamok("Zápis filmu (Internet Archive)"):
         _stlpce(con)
@@ -472,7 +539,8 @@ def seen(con) -> set[str]:
 
 
 def _stlpce(con) -> None:
-    for stlpec, typ in (("zhoda", "REAL"), ("tagy", "TEXT"), ("kolekcia", "TEXT")):
+    for stlpec, typ in (("zhoda", "REAL"), ("tagy", "TEXT"), ("kolekcia", "TEXT"), ("nazov", "TEXT"), ("rok", "INTEGER"),
+                        ("dlzka", "INTEGER")):
         try:
             con.execute(f"ALTER TABLE ia_filmy ADD COLUMN {stlpec} {typ}")
         except Exception:  # noqa: BLE001  stĺpec už existuje
@@ -568,6 +636,7 @@ def spracuj_povolene(con, http, rng: random.Random, per_film: int, clip_s: float
                 continue
             n = process_film(con, http, ident, md, info, "", "", rng, per_film, clip_s, Z.KAT / "ia_raw")
             mark(con, ident, "ok" if n else "bez-klipov", "ručne povolené", n)
+            zapis_kluc(con, ident, info["meta"], info["dur"])
             added += n
         except Exception as e:  # noqa: BLE001
             print(f"  ! povolený film {ident}: {e}")
@@ -633,6 +702,10 @@ def cmd_ia(con, pridaj: int = 24, pauza: float = 1.5, seed=None, http=None, per_
                     print(f"  ✓ {kolekcia[:8]:8s} {tema:6s} {ident[:36]:36s} {info['dur']:5.0f}s {info['file'].get('height')}p {info['licence'][1]} | {str(info['meta'].get('title'))[:40]}")
                     added += per_film
                     continue
+                dup = duplikat(con, ident, info["meta"], info["dur"])
+                if dup:   # ten istý film pod iným identifikátorom (zrkadlo, reupload)
+                    mark(con, ident, "preskoceny", f"rovnaký film už je stiahnutý ({dup})", 0, tema, kolekcia)
+                    continue
                 tema = tema_f   # klipy a film dostanú tému, ku ktorej film naozaj sedí
                 n = process_film(con, http, ident, md, info, tema, kw if tema == tema0 else "", rng, per_film, clip_s, Z.KAT / "ia_raw")
             except Exception as e:  # noqa: BLE001
@@ -641,6 +714,7 @@ def cmd_ia(con, pridaj: int = 24, pauza: float = 1.5, seed=None, http=None, per_
                 continue
             mark(con, ident, "ok" if n else "bez-klipov", f"zhoda {zh} ({zh_tagy}); obsah {dov}" if n else "žiadny použiteľný úsek", n, tema, kolekcia)
             zapis_zhodu(con, ident, zh, zh_tagy)
+            zapis_kluc(con, ident, info["meta"], info["dur"])
             added += n
             beh.pokrok(min(added, pridaj), pridaj, f"Internet Archive: {added}/{pridaj} klipov, preskúmaných filmov {looked}")
             print(f"  ↓ {kolekcia[:8]:8s} {tema:6s} {ident[:40]:40s} +{n} klipov ({info['licence'][1]})")
@@ -650,6 +724,7 @@ def cmd_ia(con, pridaj: int = 24, pauza: float = 1.5, seed=None, http=None, per_
             added += spracuj_povolene(con, http, rng, per_film, clip_s, kol, lim)
             oznac_na_preposudenie(con)
             relevancia_stiahnutych(con, http, pauza)
+            oznac_duplikaty(con, http, kol, lim)
         znova: dict[tuple[str, str], list[str]] = {}
         if not dry:
             for i, t, k in con.execute("SELECT id, COALESCE(tema,''), COALESCE(kolekcia,'') FROM ia_filmy WHERE stav='znova' "
@@ -721,6 +796,12 @@ def oznac_na_preposudenie(con) -> int:
                     con.execute("DELETE FROM obsah_vyradene WHERE dovod LIKE 'obsah: skóre 0 %'")
                 except Exception:  # noqa: BLE001  tabuľka ešte neexistuje
                     pass
+            if nazov in MIGRACIE_KLIPY:
+                try:
+                    zle = [r[0] for r in con.execute("SELECT id, dovod FROM obsah_vyradene") if vzor.search(r[1] or "")]
+                    con.executemany("DELETE FROM obsah_vyradene WHERE id=?", [(i,) for i in zle])
+                except Exception:  # noqa: BLE001  tabuľka ešte neexistuje
+                    pass
             con.execute("INSERT INTO migracie VALUES(?, ?)", (nazov, dt.datetime.now().isoformat(timespec="seconds")))
             con.commit()
         n += len(ids)
@@ -730,7 +811,10 @@ def oznac_na_preposudenie(con) -> int:
 # (názov migrácie, dôvody zamietnutia, ktoré sa posúdia znova). Nová migrácia = nový riadok, staré sa nespustia znova.
 MIGRACIE = [("prefiltre-2026-12-16", STARE_DOVODY),
             ("tema-2026-12-16b", re.compile(r"^zhoda s témou")),
-            ("skore0-2026-12-16", re.compile(r"^obsah: skóre 0 "))]   # min_skore 1 -> 0: neutrálny film (bez slov) sa nezamieta
+            ("skore0-2026-12-16", re.compile(r"^obsah: skóre 0 ")),   # min_skore 1 -> 0: neutrálny film (bez slov) sa nezamieta
+            ("titulky-2026-12-19", re.compile(r"^obsah: .*zakázané: [^)]*\b(musical|starring|directed by|cast)\b"))]
+# migrácie, pri ktorých sa aj klipy už stiahnutých filmov s rovnakým dôvodom vrátia do výberu a hlasovania
+MIGRACIE_KLIPY = {"titulky-2026-12-19"}
 
 
 def relevancia_stiahnutych(con, http, pauza: float) -> int:

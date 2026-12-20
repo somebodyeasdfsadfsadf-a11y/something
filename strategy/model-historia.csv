@@ -207,29 +207,81 @@ datum,key,hodnota
 2026-12-17,lift_Stavy,2.13445
 2026-12-17,fanconv_Špaky,0.119888
 2026-12-17,lift_Špaky,1.98077
-2026-12-17,save_Hranica Maskulinizmu,0.0480349
-2026-12-17,save_Nočná,0.0916667
-2026-12-17,save_Nechám Ťa Dnu,0.0894309
-2026-12-17,save_Zlatý Bakteriofág,0.0480769
-2026-12-17,save_Vinylové Platne - Bonus,0.04
-2026-12-17,save_Fred Na Učenie,0.056338
-2026-12-17,save_Projekcie,0.060686
-2026-12-17,save_Inhalujem,0.0597015
-2026-12-17,save_Makety,0.0727969
-2026-12-17,save_Stavy,0.0812065
-2026-12-17,save_Inhalujem - Piano Version,0.115789
-2026-12-17,save_Špaky,0.253659
-2026-12-17,save_rest,0.0708345
-2026-12-17,save_diff,0.182824
-2026-12-17,first_week_rho,-0.9
-2026-12-17,first_week_p,0.0416667
-2026-12-17,retencia,0.127452
-2026-12-17,fanconv_Projekcie,1.17505
-2026-12-17,fanconv_Inhalujem,0.58871
-2026-12-17,lift_Inhalujem,1.70082
-2026-12-17,fanconv_Makety,0.135468
-2026-12-17,lift_Makety,0.776987
-2026-12-17,fanconv_Stavy,0.390013
-2026-12-17,lift_Stavy,2.13445
-2026-12-17,fanconv_Špaky,0.119888
-2026-12-17,lift_Špaky,1.98077
+2026-12-18,save_Hranica Maskulinizmu,0.0480349
+2026-12-18,save_Nočná,0.0916667
+2026-12-18,save_Nechám Ťa Dnu,0.0894309
+2026-12-18,save_Zlatý Bakteriofág,0.0480769
+2026-12-18,save_Vinylové Platne - Bonus,0.04
+2026-12-18,save_Fred Na Učenie,0.056338
+2026-12-18,save_Projekcie,0.060686
+2026-12-18,save_Inhalujem,0.0597015
+2026-12-18,save_Makety,0.0727969
+2026-12-18,save_Stavy,0.0812065
+2026-12-18,save_Inhalujem - Piano Version,0.115789
+2026-12-18,save_Špaky,0.253659
+2026-12-18,save_rest,0.0708345
+2026-12-18,save_diff,0.182824
+2026-12-18,first_week_rho,-0.9
+2026-12-18,first_week_p,0.0416667
+2026-12-18,retencia,0.127452
+2026-12-18,fanconv_Projekcie,1.17505
+2026-12-18,fanconv_Inhalujem,0.58871
+2026-12-18,lift_Inhalujem,1.70082
+2026-12-18,fanconv_Makety,0.135468
+2026-12-18,lift_Makety,0.776987
+2026-12-18,fanconv_Stavy,0.390013
+2026-12-18,lift_Stavy,2.13445
+2026-12-18,fanconv_Špaky,0.119888
+2026-12-18,lift_Špaky,1.98077
+2026-12-19,save_Hranica Maskulinizmu,0.0480349
+2026-12-19,save_Nočná,0.0916667
+2026-12-19,save_Nechám Ťa Dnu,0.0894309
+2026-12-19,save_Zlatý Bakteriofág,0.0480769
+2026-12-19,save_Vinylové Platne - Bonus,0.04
+2026-12-19,save_Fred Na Učenie,0.056338
+2026-12-19,save_Projekcie,0.060686
+2026-12-19,save_Inhalujem,0.0597015
+2026-12-19,save_Makety,0.0727969
+2026-12-19,save_Stavy,0.0812065
+2026-12-19,save_Inhalujem - Piano Version,0.115789
+2026-12-19,save_Špaky,0.253659
+2026-12-19,save_rest,0.0708345
+2026-12-19,save_diff,0.182824
+2026-12-19,first_week_rho,-0.9
+2026-12-19,first_week_p,0.0416667
+2026-12-19,retencia,0.127452
+2026-12-19,fanconv_Projekcie,1.17505
+2026-12-19,fanconv_Inhalujem,0.58871
+2026-12-19,lift_Inhalujem,1.70082
+2026-12-19,fanconv_Makety,0.135468
+2026-12-19,lift_Makety,0.776987
+2026-12-19,fanconv_Stavy,0.390013
+2026-12-19,lift_Stavy,2.13445
+2026-12-19,fanconv_Špaky,0.119888
+2026-12-19,lift_Špaky,1.98077
+2026-12-20,save_Hranica Maskulinizmu,0.0480349
+2026-12-20,save_Nočná,0.0916667
+2026-12-20,save_Nechám Ťa Dnu,0.0894309
+2026-12-20,save_Zlatý Bakteriofág,0.0480769
+2026-12-20,save_Vinylové Platne - Bonus,0.04
+2026-12-20,save_Fred Na Učenie,0.056338
+2026-12-20,save_Projekcie,0.060686
+2026-12-20,save_Inhalujem,0.0597015
+2026-12-20,save_Makety,0.0727969
+2026-12-20,save_Stavy,0.0812065
+2026-12-20,save_Inhalujem - Piano Version,0.115789
+2026-12-20,save_Špaky,0.253659
+2026-12-20,save_rest,0.0708345
+2026-12-20,save_diff,0.182824
+2026-12-20,first_week_rho,-0.9
+2026-12-20,first_week_p,0.0416667
+2026-12-20,retencia,0.127452
+2026-12-20,fanconv_Projekcie,1.17505
+2026-12-20,fanconv_Inhalujem,0.58871
+2026-12-20,lift_Inhalujem,1.70082
+2026-12-20,fanconv_Makety,0.135468
+2026-12-20,lift_Makety,0.776987
+2026-12-20,fanconv_Stavy,0.390013
+2026-12-20,lift_Stavy,2.13445
+2026-12-20,fanconv_Špaky,0.119888
+2026-12-20,lift_Špaky,1.98077

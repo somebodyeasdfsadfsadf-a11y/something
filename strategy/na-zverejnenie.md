@@ -5,13 +5,6 @@ TikTok: nahraj video, pôvodný zvuk stíš na 0, pridaj oficiálny zvuk LaVide 
 Instagram: Reel, vlož popis, ak chceš, pridaj zvuk LaVide z knižnice. YouTube: Shorts, vlož nadpis a popis.
 Po zverejnení netreba nič zapisovať, metriky si príspevok nájdu samé podľa času a popisu.
 
-- [ ] **Fri 18.12. 17:30** · `2026-12-18/1730_spaky-SP-L5-a5770f` · tiktok · len na jednu noc, vraj|nepýtaš sa, čo ostane v nás
-- [ ] **Fri 18.12. 17:45** · `2026-12-18/1745_spaky-SP-L3-fa120e` · tiktok · sobota ráno, skladám si včerajšok|mám nárok na vrá
-- [ ] **Fri 18.12. 20:00** · `2026-12-18/2000_spaky-SP-L5-3d40b1` · tiktok · bola to len jedna noc, hej?|nepýtaš sa, čo ostane 
-- [ ] **Fri 18.12. 20:15** · `2026-12-18/2015_spaky-SP-L1-8c5cc9` · tiktok · sociálna batéria 3 %|ale dnes nikomu nepoviem / že
-- [ ] **Fri 18.12. 20:30** · `2026-12-18/2030_spaky-SP-L1-fa27eb` · tiktok · toto mám v hlave celý týždeň|ale dnes nikomu nepov
-- [ ] **Sat 19.12. 08:30** · `2026-12-19/0830_spaky-SP-L5-12503d` · tiktok · len na jednu noc, vraj|nepýtaš sa, čo ostane v nás
-- [ ] **Sat 19.12. 08:45** · `2026-12-19/0845_spaky-SP-L3-ba008f` · tiktok · noc, ktorú by som chcel vrátiť|mám nárok na vráten
 - [ ] **Sat 19.12. 09:00** · `2026-12-19/0900_spaky-SP-L3-e1f8d4` · tiktok · bicie, klavír, akustika, basa. nič viac|mám nárok 
 - [ ] **Sat 19.12. 11:30** · `2026-12-19/1130_spaky-SP-L3-df575e` · tiktok · sobota ráno, skladám si včerajšok|mám nárok na vrá
 - [ ] **Sat 19.12. 17:30** · `2026-12-19/1730_spaky-SP-L5-410769` · tiktok · len na jednu noc, vraj|nepýtaš sa, čo ostane v nás
