@@ -1,20 +1,20 @@
 # Denník – report
 
-_Automaticky z `dennik.py`, 2026-12-20 13:01. Zdroj: `strategy/dennik.csv`._
+_Automaticky z `dennik.py`, 2026-12-20 13:09. Zdroj: `strategy/dennik.csv`._
 
 ## Zdravie
 
-- ✅ Posledná dávka: 20.12. 13:01.
+- ✅ Posledná dávka: 20.12. 13:09.
 - ✅ Metriky naposledy: 20.12..
 - ❌ Neopravená chyba: Automatika: Týždenná dávka (2026-12-20 09:00): Niečo sa nepodarilo: ! účet tt-vnutro: Na tomto účte daj 2–3 dni pauzu, potom pokračuj pomalšie (1 video denne) a 1 týždeň nemeň nič iné, aby bolo vidno, či to 
 
 ## Posledných 7 dní
 
-- Záznamy za posledných 7 dní: 126, chyby: 13.
+- Záznamy za posledných 7 dní: 129, chyby: 13.
 - Projekt: 37×, naposledy 2026-12-20 12:58 – Synchronizácia s projektom (21cb51f..b06ec5a HEAD -> main)
 - Nastavenia: 9×, naposledy 2026-12-20 10:27 – Rytmus piesne uložený: spaky (BPM 104.0 · 1 ručných beatov)
-- Príprava na mobil: 32×, naposledy 2026-12-16 15:16 – Buffer (-> Buffer: 0 nových príspevkov naplánovaných. Vo fronte: tt-noc 0, tt-vnutro 0, tt-hudba 0.)
-- Dávky videí: 17×, naposledy 2026-12-20 13:01 – Testovací render (bez publikovania) (· SP-L4: 0 schválených textov, 1 čaká na schválenie v Banke textov · · SP-L5: 2 schválených textov, 7 čaká na schválenie)
+- Príprava na mobil: 34×, naposledy 2026-12-20 13:09 – Publishing Engine – status sync (-> Skontrolované: 0; zmenené: 0; chyby: 0.)
+- Dávky videí: 18×, naposledy 2026-12-20 13:09 – Týždenná dávka (-> dávka R15: 28 videí v C:\Users\matej\Music\Marketing\lavide-video\output\spaky (súbory R15_*.mp4) · -> dávka čaká na )
 - Zábery: 23×, naposledy 2026-12-20 12:58 – Import lokálnej knižnice (-> knižnica: 0 nových, 0 aktualizovaných, 0 preskočených z 77 klipov)
 - Metriky: 7×, naposledy 2026-12-20 08:47 – Automatika: Metriky (! účet tt-vnutro: Na tomto účte daj 2–3 dni pauzu, potom pokračuj pomalšie (1 video denne) a 1 týždeň nemeň nič iné, aby)
 - Chyby: 1×, naposledy 2026-12-16 12:45 – Automatika: Doplnenie Buffera (Nespustila sa, 45 min bežalo: Náhrada za NIE. Skúsi sa nabudúce.)
@@ -23,6 +23,9 @@ _Automaticky z `dennik.py`, 2026-12-20 13:01. Zdroj: `strategy/dennik.csv`._
 
 | čas | typ | udalosť | výsledok | detail |
 |---|---|---|---|---|
+| 2026-12-20 13:09 | zverejnenie | Publishing Engine – status sync | ok | -> Skontrolované: 0; zmenené: 0; chyby: 0. |
+| 2026-12-20 13:09 | zverejnenie | Publishing Engine – preview | ok | -> Náhľad hotový. Kandidáti: 0. Nič sa nenahrávalo ani nemenilo. |
+| 2026-12-20 13:09 | davka | Týždenná dávka | ok | -> dávka R15: 28 videí v C:\Users\matej\Music\Marketing\lavide-video\output\spaky (súbory R15_*.mp4) · -> dávka čaká na schválenie v ovládac |
 | 2026-12-20 13:01 | davka | Testovací render (bez publikovania) | ok | · SP-L4: 0 schválených textov, 1 čaká na schválenie v Banke textov · · SP-L5: 2 schválených textov, 7 čaká na schválenie v Banke textov · ka |
 | 2026-12-20 12:58 | projekt | Synchronizácia s projektom | ok | 21cb51f..b06ec5a HEAD -> main |
 | 2026-12-20 12:58 | zabery | Import lokálnej knižnice | ok | -> knižnica: 0 nových, 0 aktualizovaných, 0 preskočených z 77 klipov |
@@ -50,6 +53,3 @@ _Automaticky z `dennik.py`, 2026-12-20 13:01. Zdroj: `strategy/dennik.csv`._
 | 2026-12-17 20:18 | projekt | Synchronizácia s projektom | ok | 88649c4..0efa77c HEAD -> main |
 | 2026-12-17 15:35 | zabery | Hľadám nové zábery | ok | * [new branch] rework -> origin/rework · -> vlastné: 0 nových klipov z 9 videí · -> Internet Archive: 24 nových klipov z 5 preskúmaných film |
 | 2026-12-17 15:13 | projekt | Synchronizácia s projektom | ok | 681407b..88649c4 HEAD -> main |
-| 2026-12-17 15:11 | zabery | Hľadám nové zábery | ok | -> vlastné: 0 nových klipov z 9 videí · -> Internet Archive: 24 nových klipov z 4 preskúmaných filmov · -> súbory z priečinkov, ktoré ešte n |
-| 2026-12-17 14:58 | projekt | Čistenie disku | ok | Zmazané: 25 súborov, uvoľnené 206.3 MB |
-| 2026-12-17 14:58 | projekt | Náhrada za NIE | info | Úloha bola zrušená. ! spaky-SP-L5-158a2d: len 0 použiteľných záberov v katalógu (treba 4), video sa nevyrobí · ! spaky-SP-L5-858674: len 0 p |
