@@ -3,7 +3,7 @@
 Zdroj: strategy/data/ (Spotify for Artists) a strategy/videa-log.csv + metriky.csv. Tabuľka sa prepisuje každý týždeň; poznámky pod ňou sú ručné.
 
 <!-- AUTO:START -->
-_Automaticky generované `tools/analyza.py`, 2026-12-19. Intervaly 95 %. Ručné poznámky pod blokom sa nemenia._
+_Automaticky generované `tools/analyza.py`, 2026-12-20. Intervaly 95 %. Ručné poznámky pod blokom sa nemenia._
 
 | Parameter | Odhad | Interval | n | Metóda / poznámka |
 | --- | --- | --- | --- | --- |
