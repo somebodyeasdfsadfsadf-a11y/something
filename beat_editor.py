@@ -132,31 +132,97 @@ def _valid_marker(value: Any, duration: float) -> bool:
     return x is not None and 0 <= x <= duration
 
 
-def auto_detect(root: Path, cfg: dict, song_id: str) -> dict:
-    folder = song_dir(root, cfg, song_id)
+def _music_start(audio: Path) -> float:
+    """Čas, kde začína hudba (prvé miesto, kde hlasitosť prekročí 15 % maxima), aby návrh prvej doby nebol v tichu."""
+    import numpy as np
+    try:
+        p = subprocess.run(["ffmpeg", "-v", "error", "-i", str(audio), "-vn", "-ac", "1", "-ar", "200", "-f", "f32le", "-"],
+                           capture_output=True, timeout=90, check=True)
+    except (OSError, subprocess.SubprocessError):
+        return 0.0
+    x = np.abs(np.frombuffer(p.stdout, dtype=np.float32))
+    if x.size < 20:
+        return 0.0
+    env = np.convolve(x, np.ones(10) / 10, mode="same")
+    idx = np.nonzero(env >= 0.15 * float(env.max()))[0]
+    return float(idx[0]) / 200.0 if idx.size else 0.0
+
+
+def auto_detect(root: Path, cfg: dict, song_id: str, bpm_hint: Any = None) -> dict:
+    """Odhad tempa a NÁVRH prvej doby (celá pieseň, beats.song_grid). Návrh sa neukladá sám: používateľ ho
+    potvrdí posluchom s klikmi a prípadne posunie o celú dobu, aby sedel na 1. dobu taktu."""
+    song_dir(root, cfg, song_id)
     audio = audio_path(root, cfg, song_id)
-    duration = _duration(audio)
-    # The first 180 seconds are enough for a stable tempo suggestion and bound memory use.
-    sample_duration = min(duration, 180.0)
+    hint = _num(bpm_hint)
+    meta = {"bpm": hint} if hint and 30 <= hint <= 240 else {}
     try:
         import beats
-        env = beats.onset_envelope(audio, 0.0, sample_duration)
-        result = beats.estimate_beats(env, sample_duration)
+        g = beats.song_grid(audio, meta)
     except Exception as exc:  # noqa: BLE001
         raise BeatEditorError(f"Automatická detekcia zlyhala: {exc}") from exc
-    if not result or len(result[0]) < 4:
+    if not g:
         raise BeatEditorError("Nenašiel som dostatočne spoľahlivý rytmus. Zadaj BPM alebo použi ručné ťukanie.")
-    beat_times, confidence = result
-    intervals = [b - a for a, b in zip(beat_times, beat_times[1:]) if 0.25 <= b - a <= 1.2]
-    if len(intervals) < 3:
-        raise BeatEditorError("Detekovaných dôb je príliš málo na spoľahlivý odhad BPM.")
-    import statistics
-    period = statistics.median(intervals)
-    bpm = 60.0 / period
-    # The detector can find the periodic phase, but cannot reliably know where an intro ends.
-    return {"ok": True, "bpm": round(bpm, 2), "confidence": round(float(confidence), 3),
-            "first_beat_s": None, "detected_phase_s": round(float(beat_times[0]), 3),
-            "note": "BPM je automatický odhad. Prvý skutočný beat nastav ručne na waveform-e; intro môže posunúť prvý beat."}
+    period = g["perioda_s"]
+    start = _music_start(audio)
+    first = g["prvy_s"] + max(0, math.ceil((start - g["prvy_s"]) / period - 0.25)) * period
+    return {"ok": True, "bpm": round(60.0 / period, 2), "confidence": round(float(g["istota"]), 3),
+            "first_beat_s": None, "suggested_first_beat_s": round(first, 3), "detected_phase_s": round(g["prvy_s"], 3),
+            "music_start_s": round(start, 3), "bpm_from_user": bool(meta),
+            "note": ("Prvá doba je len návrh (prvý úder po začiatku hudby). Prehraj ukážku s klikmi; ak klik nepadá na "
+                     "1. dobu taktu, posuň ho tlačidlami ±1 doba. Potom ulož.")}
+
+
+def click_preview(root: Path, cfg: dict, song_id: str, start: float, bpm: Any = None, first: Any = None,
+                  markers: list | None = None, dur: float = 12.0) -> bytes:
+    """WAV ukážka: úsek piesne od `start` zmiešaný s klikmi (1. doba taktu vyšší tón). Kliky sa vyrábajú na serveri,
+    takže sú počuť vždy, keď počuť pieseň (nezávisí od Web Audio v prehliadači)."""
+    import numpy as np
+    audio = audio_path(root, cfg, song_id)
+    total = _duration(audio)
+    start = max(0.0, min(float(start or 0.0), max(0.0, total - 1.0)))
+    dur = max(2.0, min(float(dur), 30.0, total - start))
+    sr = 44100
+    try:
+        p = subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{start:.3f}", "-t", f"{dur:.3f}", "-i", str(audio),
+                            "-vn", "-ac", "1", "-ar", str(sr), "-f", "f32le", "-"], capture_output=True, timeout=90, check=True)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise BeatEditorError(f"Ukážku sa nepodarilo pripraviť: {exc}") from exc
+    song = np.frombuffer(p.stdout, dtype=np.float32).copy()
+    times: list[tuple[float, bool]] = []
+    mk = sorted(x for x in (_num(v) for v in (markers or [])) if x is not None)
+    b, f = _num(bpm), _num(first)
+    if f is None and mk and len(mk) < 3:
+        f = mk[0]   # BPM + jedna ručne označená doba stačí
+    if len(mk) >= 3:
+        times = [(t - start, i % 4 == 0) for i, t in enumerate(mk) if start <= t < start + dur]
+    elif b and 30 <= b <= 240 and f is not None:
+        per = 60.0 / b
+        k = max(0, math.ceil((start - f) / per))
+        while f + k * per < start + dur:
+            times.append((f + k * per - start, k % 4 == 0))
+            k += 1
+    else:
+        raise BeatEditorError("Na ukážku s klikmi treba BPM a prvý beat (alebo aspoň 3 ručné beaty).")
+    n = int(0.05 * sr)
+    tt = np.arange(n) / sr
+    env = np.exp(-tt / 0.012)
+    clicks = np.zeros_like(song)
+    for t, acc in times:
+        i = int(round(t * sr))
+        if 0 <= i < len(clicks):
+            c = np.sign(np.sin(2 * np.pi * (2000 if acc else 1300) * tt)) * env * (0.9 if acc else 0.6)
+            j = min(len(clicks), i + n)
+            clicks[i:j] += c[:j - i].astype(np.float32)
+    mix = np.clip(song * 0.6 + clicks, -1, 1)
+    import io
+    import wave
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(sr)
+        w.writeframes((mix * 32000).astype("<i2").tobytes())
+    return buf.getvalue()
 
 
 def _format_number(value: float) -> str:

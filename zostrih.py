@@ -125,6 +125,9 @@ def doby_hudby(audio: Path | None, start: float, dur: float, meta: dict | None =
         manual = beats.grid_from_markers(meta.get("manual_beat_markers_s"), start, dur)
         if len(manual) >= 3:
             return Doby(manual, "ručné markery (song.yaml)", meta.get("bpm"), 1.0, None)
+        mk = sorted(float(x) for x in (meta.get("manual_beat_markers_s") or []) if x is not None)
+        if mk and float(meta.get("bpm") or 0) > 0 and meta.get("prvy_doch_s", meta.get("first_beat_s")) is None:
+            meta = {**meta, "prvy_doch_s": mk[0]}   # BPM + jedna ručne označená doba stačí na celú mriežku
         g = beats.song_grid(audio, meta)
         if not g:
             return None
