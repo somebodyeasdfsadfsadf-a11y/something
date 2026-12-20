@@ -29,6 +29,7 @@ import datetime as dt
 import difflib
 import hashlib
 import json
+import math
 import os
 import random
 import re
@@ -312,20 +313,62 @@ def find_line(lines: list[str], text: str) -> int | None:
     return best if score >= 0.55 else None
 
 
-def hook_window(al: dict, line_idx: int, cfg: dict, song_len: float) -> tuple[float, float]:
+def cutoff(meta: dict, song_len: float) -> tuple[float, float]:
+    """Použiteľná časť piesne zo song.yaml (pouzit_od_s / pouzit_do_s, nastavuje editor rytmu). Bez nich celá pieseň."""
+    def num(x):
+        try:
+            v = float(str(x).replace(",", "."))
+            return v if math.isfinite(v) else None
+        except (TypeError, ValueError):
+            return None
+    od, do = num(meta.get("pouzit_od_s")), num(meta.get("pouzit_do_s"))
+    od = max(0.0, min(od, song_len)) if od is not None else 0.0
+    do = min(song_len, do) if do is not None and do > od else song_len
+    return round(od, 3), round(do, 3)
+
+
+def hook_window(al: dict, line_idx: int, cfg: dict, song_len: float, od: float = 0.0,
+                do: float | None = None) -> tuple[float, float] | None:
+    """Úsek háčika: od prvého slova riadku (s predstihom) po koniec riadku najbližšie k cieľovej dĺžke.
+    S cutoffom (od, do): háčik nesmie začať pred `od` a končí na konci riadku pred `do`; ak sa to nedá
+    (začiatok pred cutoffom, alebo by bol kratší ako min_s), vráti None a háčik sa nepoužije."""
     hc = cfg.get("hooks", {})
     pre = hc.get("preroll_s", 0.25)
     target = hc.get("length_s", 13)
     lo, hi = hc.get("min_s", 8), hc.get("max_s", 20)
+    do = song_len if do is None else do
     ws = [w for w in al["words"] if w["line"] >= line_idx]
     start = max(0.0, ws[0]["start"] - pre)
+    if start < od - 1e-6:
+        return None
     # end on a line boundary closest to the target length
     ends = {}
     for w in ws:
         ends[w["line"]] = w["end"]
-    best = min(ends.values(), key=lambda e: abs((e - start) - target) if lo <= e - start <= hi else 999 + abs(e - start - target))
-    end = min(song_len, best + 0.6)
+    kand = [e for e in ends.values() if e <= do + 1e-6]
+    if not kand:
+        return None
+    best = min(kand, key=lambda e: abs((e - start) - target) if lo <= e - start <= hi else 999 + abs(e - start - target))
+    end = min(song_len, do, best + 0.6)
+    if end - start < lo - 1e-6 and do < song_len:
+        return None
     return round(start, 2), round(end, 2)
+
+
+def load_hooks(cfg: dict, song: str) -> list[dict]:
+    """Háčiky z build/hooks.json; keď sa od ich výpočtu zmenil cutoff v song.yaml, prepočítajú sa."""
+    d = song_dir(cfg, song)
+    hf = d / "build" / "hooks.json"
+    if hf.exists():
+        try:
+            ulozene = json.loads((d / "build" / "hooks-meta.json").read_text(encoding="utf-8")).get("cutoff")
+        except (OSError, ValueError):
+            ulozene = None
+        teraz = list(cutoff(song_meta(cfg, song), probe_duration(find_audio(d))))
+        if ulozene == teraz or (ulozene is None and teraz[0] == 0.0 and not song_meta(cfg, song).get("pouzit_do_s")):
+            return json.loads(hf.read_text(encoding="utf-8"))
+        print(f"  cutoff piesne sa zmenil ({ulozene} -> {teraz}), háčiky prepočítavam")
+    return cmd_hooks(cfg, song)
 
 
 def auto_hooks(al: dict) -> list[dict]:
@@ -353,6 +396,10 @@ def cmd_hooks(cfg: dict, song: str) -> list[dict]:
     meta = song_meta(cfg, song)
     al = load_aligned(cfg, song)
     song_len = probe_duration(find_audio(d))
+    od, do = cutoff(meta, song_len)
+    if (od, do) != (0.0, round(song_len, 3)):
+        print(f"  cutoff piesne: {od:.2f} s až {do:.2f} s (mimo neho sa úryvky neberú)")
+    vyradene: list[dict] = []
     rows = []
     hf = p(cfg, "hooks_csv")
     if hf.exists():
@@ -383,12 +430,28 @@ def cmd_hooks(cfg: dict, song: str) -> list[dict]:
     for i, r in enumerate(rows):
         try:
             s, e = float(r.get("cas_od") or ""), float(r.get("cas_do") or "")
+            if s < od - 1e-6 or e > do + 1e-6:
+                dovod = f"úsek {s:.2f}-{e:.2f} s je mimo cutoffu {od:.2f}-{do:.2f} s"
+                print(f"  ! {r.get('lyric_ref') or r.get('uryvok_text', '')[:40]}: {dovod}, preskakujem")
+                vyradene.append({"hook_id": (r.get("lyric_ref") or "").strip() or f"h{i + 1}", "start": s, "end": e,
+                                 "uryvok_text": (r.get("uryvok_text") or "").strip(), "dovod": dovod})
+                continue
         except ValueError:
             li = find_line(al["lines"], r["uryvok_text"])
             if li is None:
                 print(f"  ! nenašiel som v texte: {r['uryvok_text']!r}, preskakujem")
                 continue
-            s, e = hook_window(al, li, cfg, song_len)
+            w = hook_window(al, li, cfg, song_len, od, do)
+            if w is None:
+                bez = hook_window(al, li, cfg, song_len)
+                dovod = (f"riadok začína pred cutoffom ({od:.2f} s)" if bez and bez[0] < od
+                         else f"po cutoffe ({do:.2f} s) by bol kratší ako minimum")
+                print(f"  ! {r['uryvok_text'][:50]!r}: {dovod}, preskakujem")
+                vyradene.append({"hook_id": (r.get("lyric_ref") or "").strip() or f"h{i + 1}",
+                                 "start": bez[0] if bez else None, "end": bez[1] if bez else None,
+                                 "uryvok_text": r["uryvok_text"].strip(), "dovod": dovod})
+                continue
+            s, e = w
         hooks.append({
             "hook_id": (r.get("lyric_ref") or "").strip() or f"h{i + 1}",
             "uryvok_text": r["uryvok_text"].strip(),
@@ -399,7 +462,12 @@ def cmd_hooks(cfg: dict, song: str) -> list[dict]:
         })
         print(f"  {hooks[-1]['hook_id']}: {s:6.2f}-{e:6.2f}s  {r['uryvok_text'][:60]}")
     out = d / "build" / "hooks.json"
+    out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(hooks, ensure_ascii=False, indent=1), encoding="utf-8")
+    (d / "build" / "hooks-meta.json").write_text(json.dumps({"cutoff": [od, do], "vyradene": vyradene},
+                                                            ensure_ascii=False, indent=1), encoding="utf-8")
+    if not hooks and vyradene:
+        print(f"  ! všetky háčiky sú mimo cutoffu {od:.2f}-{do:.2f} s; uprav cutoff v editore rytmu")
     return hooks
 
 
@@ -1248,8 +1316,7 @@ def cmd_nahrad(cfg: dict, song: str) -> list[dict]:
     check_free_space(cfg)
     d = song_dir(cfg, song)
     al = load_aligned(cfg, song)
-    hf = d / "build" / "hooks.json"
-    hooks = json.loads(hf.read_text(encoding="utf-8")) if hf.exists() else cmd_hooks(cfg, song)
+    hooks = load_hooks(cfg, song)
     live = [h for h in hooks if h.get("vaha", 1) > 0] or hooks
     rcfg = phase_cfg(cfg)
     taken = {v["video_id"] for v in variants} | {r.get("video_id") for r in read_log(cfg)}
@@ -1365,10 +1432,9 @@ def _cmd_render_impl(cfg: dict, song: str, n: int | None = None, typ: str = "tes
     with pipeline_runs.track(_tracker, "prepare", "Príprava piesne a plánu", f"Pieseň: {song}"):
         d = song_dir(cfg, song)
         al = load_aligned(cfg, song)
-        hf = d / "build" / "hooks.json"
-        hooks = json.loads(hf.read_text(encoding="utf-8")) if hf.exists() else cmd_hooks(cfg, song)
+        hooks = load_hooks(cfg, song)
         if not hooks:
-            sys.exit("Žiadne háčiky na render.")
+            sys.exit("Žiadne háčiky na render (ak je nastavený cutoff piesne, všetky môžu byť mimo neho).")
         n = n or (3 if preview else song_meta(cfg, song).get("videos", cfg.get("render", {}).get("videos_per_song", 15)))
         batch = pokracuj or ("P" if preview else next_batch_id(cfg, typ))
         cfg = phase_cfg(cfg)

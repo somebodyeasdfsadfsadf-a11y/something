@@ -108,7 +108,10 @@ def get_state(root: Path, cfg: dict, song_id: str, include_waveform: bool = True
     if not isinstance(markers_raw, list):
         markers_raw = []
     markers = sorted({round(float(x), 3) for x in markers_raw if _valid_marker(x, duration)})
+    od, do = _num(meta.get("pouzit_od_s")), _num(meta.get("pouzit_do_s"))
+    hooks, vyradene, stale = _hooks_info(folder, od, do, duration)
     result = {
+        "cutoff_od_s": od, "cutoff_do_s": do, "hooks": hooks, "hooks_vyradene": vyradene, "hooks_stale": stale,
         "ok": True, "song": song_id, "audio_name": audio.name,
         "audio_url": f"/audio?song={song_id}", "duration_s": round(duration, 3),
         "bpm": bpm, "first_beat_s": first, "manual_markers_s": markers,
@@ -117,6 +120,25 @@ def get_state(root: Path, cfg: dict, song_id: str, include_waveform: bool = True
     if include_waveform:
         result["waveform"] = _waveform(audio, duration)
     return result
+
+
+def _hooks_info(folder: Path, od: float | None, do: float | None, duration: float) -> tuple[list, list, bool]:
+    """Úryvky (háčiky) z build/hooks.json na zobrazenie vo waveforme, vyradené háčiky a či treba prepočet."""
+    import json
+    build = folder / "build"
+    try:
+        hooks = [{"hook_id": h.get("hook_id"), "start": h.get("start"), "end": h.get("end"),
+                  "text": (h.get("uryvok_text") or "")[:80]} for h in json.loads((build / "hooks.json").read_text(encoding="utf-8"))]
+    except (OSError, ValueError, AttributeError):
+        return [], [], False
+    try:
+        meta = json.loads((build / "hooks-meta.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        meta = {}
+    teraz = [round(max(0.0, od or 0.0), 3), round(min(duration, do) if do and do > (od or 0) else duration, 3)]
+    ulozene = meta.get("cutoff")
+    stale = (ulozene != teraz) if ulozene else bool(od or do)
+    return hooks, meta.get("vyradene") or [], bool(stale)
 
 
 def _num(value: Any) -> float | None:
@@ -253,10 +275,20 @@ def save_state(root: Path, cfg: dict, payload: dict) -> dict:
     markers = sorted(set(markers))
     if any(b - a < 0.04 for a, b in zip(markers, markers[1:])):
         raise BeatEditorError("Dva beat markery sú príliš blízko pri sebe (menej než 40 ms).")
+    old_meta = _load_meta(folder)
+    # Cutoff: chýbajúci kľúč = ponechať uloženú hodnotu (staršia stránka ho neposiela), null = zmazať.
+    od = _num(payload["cutoff_od_s"]) if "cutoff_od_s" in payload else _num(old_meta.get("pouzit_od_s"))
+    do = _num(payload["cutoff_do_s"]) if "cutoff_do_s" in payload else _num(old_meta.get("pouzit_do_s"))
+    if od is not None and not 0 <= od < duration:
+        raise BeatEditorError(f"Začiatok cutoffu musí byť medzi 0 a {duration:.2f} s.")
+    if do is not None and not 0 < do <= duration + 0.001:
+        raise BeatEditorError(f"Koniec cutoffu musí byť medzi 0 a {duration:.2f} s.")
+    if od is not None and do is not None and do - od < 8.0:
+        raise BeatEditorError("Medzi začiatkom a koncom cutoffu musí byť aspoň 8 s (najkratší úryvok).")
 
     meta_file = folder / "song.yaml"
     original = meta_file.read_text(encoding="utf-8-sig") if meta_file.exists() else f"title: {song_id}\n"
-    remove_keys = {"bpm", "prvy_doch_s", "first_beat_s", "manual_beat_markers_s"}
+    remove_keys = {"bpm", "prvy_doch_s", "first_beat_s", "manual_beat_markers_s", "pouzit_od_s", "pouzit_do_s"}
     lines = original.splitlines()
     filtered: list[str] = []
     skip_block = False
@@ -281,6 +313,10 @@ def save_state(root: Path, cfg: dict, payload: dict) -> dict:
     if first is not None:
         # Legacy field name is kept because the renderer already understands it.
         block.append(f"prvy_doch_s: {_format_number(first)}")
+    if od is not None:
+        block.append(f"pouzit_od_s: {_format_number(od)}   # cutoff: začiatok použiteľnej časti piesne")
+    if do is not None:
+        block.append(f"pouzit_do_s: {_format_number(do)}   # cutoff: koniec použiteľnej časti piesne")
     if markers:
         block.append("manual_beat_markers_s:")
         block.extend(f"  - {_format_number(x)}" for x in markers)
@@ -288,5 +324,5 @@ def save_state(root: Path, cfg: dict, payload: dict) -> dict:
     temp = meta_file.with_suffix(".yaml.tmp")
     temp.write_text(text, encoding="utf-8")
     temp.replace(meta_file)
-    return {"ok": True, "song": song_id, "bpm": bpm, "first_beat_s": first,
+    return {"ok": True, "song": song_id, "bpm": bpm, "first_beat_s": first, "cutoff_od_s": od, "cutoff_do_s": do,
             "manual_markers_s": markers, "message": "Nastavenie rytmu uložené do song.yaml."}
