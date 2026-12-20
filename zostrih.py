@@ -76,9 +76,14 @@ def plan_strihov(dur: float, zaber_s: float = 1.4, prvy_s: float = 2.0, doby: li
         doby_l = sorted(float(x) for x in doby)
         idx0 = getattr(doby, "index0", None)
         per = (doby_l[-1] - doby_l[0]) / (len(doby_l) - 1) if len(doby_l) > 1 else rest
-        k = _krok_dob(rest, per) if idx0 is not None else 1
-        hlavne = [b for i, b in enumerate(doby_l) if idx0 is not None and (idx0 + i) % k == 0]
         koniec = dur - 0.5 * per
+        k = _krok_dob(rest, per) if idx0 is not None else 1
+        while k > 1:   # na všetky strihy musí byť dosť hlavných dôb, inak menší krok (takt -> pol takt -> doba)
+            hl = [b for i, b in enumerate(doby_l) if (idx0 + i) % k == 0 and prvy_s - 0.5 * per <= b <= koniec]
+            if len(hl) >= n - 1:
+                break
+            k //= 2
+        hlavne = [b for i, b in enumerate(doby_l) if idx0 is not None and (idx0 + i) % k == 0]
         for t in ciele:
             od = (cuts[-1] if cuts else 0.0) + max(0.6 * rest, 0.45)
             vyber = None
