@@ -1768,13 +1768,11 @@ def _zostrih_variantu(cfg: dict, con: sqlite3.Connection, pk: "Picker", v: dict,
     beat_start = float(v.get("start", 0))
     doby = ZS.doby_hudby(_audio_piesne(cfg, v.get("song", "")), beat_start, dur, beat_meta) if build else None
     if build and doby:
-        import beats as _beats
-        manual_in_excerpt = _beats.grid_from_markers(beat_meta.get("manual_beat_markers_s"), beat_start, dur)
-        has_bpm_anchor = bool(float(beat_meta.get("bpm") or 0) > 0 and
-                              beat_meta.get("prvy_doch_s", beat_meta.get("first_beat_s")) is not None)
-        beat_source = ("ručné markery" if len(manual_in_excerpt) >= 3 else
-                       "BPM + prvý beat" if has_bpm_anchor else "automatická detekcia")
-        print(f"  · {vid}: beat grid {beat_source}, {len(doby)} dôb v úryvku")
+        istota = f", istota {doby.istota:.2f}" if getattr(doby, "istota", None) is not None else ""
+        print(f"  · {vid}: doby: {getattr(doby, 'zdroj', '?')}, {getattr(doby, 'bpm', None) or '?'} BPM{istota}, "
+              f"{len(doby)} dôb v úryvku")
+    elif build:
+        print(f"  ! {vid}: doby sa nepodarilo zistiť, strihy budú mimo rytmu")
     plan = ZS.plan_strihov(dur, zaber_s, zn["prvy_s"], doby, zn["max_zaberov"])
     potreba = len(plan) + 2
     if zostava > 1:   # malý katalóg: každé video z dávky dostane svoj diel (zvyšok strihov dajú druhé výrezy klipov)

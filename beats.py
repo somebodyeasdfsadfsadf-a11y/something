@@ -10,6 +10,7 @@ import numpy as np
 
 SR = 11025
 HOP = 256  # ~23 ms
+ONSET_LAG = 3  # snímky (~70 ms), viď onset_envelope
 
 
 def onset_envelope(audio, start: float, dur: float) -> np.ndarray:
@@ -26,6 +27,10 @@ def onset_envelope(audio, start: float, dur: float) -> np.ndarray:
     flux = np.maximum(np.diff(spec, axis=0), 0).sum(axis=1)
     flux = np.concatenate([[0.0], flux])
     flux -= np.convolve(flux, np.ones(21) / 21, mode="same")  # odstráni pomalý trend
+    # Oneskorenie detektora: snímka i má čas začiatku okna (1024 vzoriek = 93 ms), ale náraz sa v nej prejaví,
+    # až keď je bližšie k stredu okna -> doby vychádzali o ~70 ms skôr (zmerané na klikoch, 2026-12-20).
+    # Posun o ONSET_LAG snímok to vyrovná, takže čas v obálke = skutočný čas úderu (±1 snímka = 23 ms).
+    flux = np.concatenate([np.zeros(ONSET_LAG), flux])[:len(flux)]
     return np.maximum(flux, 0)
 
 
@@ -135,3 +140,116 @@ def plan_cuts(dur: float, n_clips: int, beats: list[float] | None, every: int = 
 def segments(dur: float, cuts: list[float]) -> list[float]:
     edges = [0.0, *cuts, dur]
     return [round(b - a, 3) for a, b in zip(edges, edges[1:])]
+
+
+# --------------------------------------------------------------------------- mriežka pre celú pieseň (2026-12-20)
+# Predtým sa rytmus hľadal zvlášť v každom ~13 s úryvku. Krátky úryvok sa ľahko chytí medzidoby (strihy o pol doby
+# vedľa, pri Špakoch 220-280 ms). Teraz sa tempo a fáza zmerajú raz na celej piesni a v úryvku sa fáza len jemne
+# doladí (najviac ±REFINE_S), takže sa nemôže preklopiť o pol doby.
+
+REFINE_S = 0.06
+_CACHE: dict[tuple, dict] = {}
+
+
+def _phase(env: np.ndarray, period_s: float, start_s: float = 0.0, end_s: float | None = None) -> float:
+    """Fáza (s, 0..period) s najväčším súčtom onsetov na mriežke v intervale [start_s, end_s)."""
+    fps = SR / HOP
+    end_s = len(env) / fps if end_s is None else min(end_s, len(env) / fps)
+    best, phase = -1.0, 0.0
+    for ph in np.arange(0, period_s, 0.005):
+        first = ph + np.ceil((start_s - ph) / period_s) * period_s
+        idx = (np.arange(first, end_s, period_s) * fps).round().astype(int)
+        idx = idx[(idx >= 0) & (idx < len(env))]
+        s = float(env[idx].sum())
+        if s > best:
+            best, phase = s, float(ph)
+    return phase
+
+
+def _grid_score(env: np.ndarray, period_s: float, phase_s: float) -> float:
+    fps = SR / HOP
+    idx = (np.arange(phase_s, len(env) / fps, period_s) * fps).round().astype(int)
+    return float(env[idx[idx < len(env)]].sum())
+
+
+def _refine_period(env: np.ndarray, period_s: float, span: float = 0.012) -> float:
+    """Spresní tempo na celej piesni: hrubý odhad z autokorelácie má chybu ~0,3 %, čo je za minútu ~0,15 s posunu.
+    Skúsi periódy ±span a pre každú najlepšiu fázu; vyhrá mriežka s najväčším súčtom onsetov."""
+    best, out = -1.0, period_s
+    for per in np.linspace(period_s * (1 - span), period_s * (1 + span), 97):
+        ph = _phase_fast(env, per)
+        sc = _grid_score(env, per, ph)
+        if sc > best:
+            best, out = sc, float(per)
+    return out
+
+
+def _phase_fast(env: np.ndarray, period_s: float, step: float = 0.01) -> float:
+    best, phase = -1.0, 0.0
+    for ph in np.arange(0, period_s, step):
+        sc = _grid_score(env, period_s, ph)
+        if sc > best:
+            best, phase = sc, float(ph)
+    return phase
+
+
+def song_grid(audio, meta: dict | None = None, max_s: float = 240.0) -> dict | None:
+    """Mriežka dôb celej piesne: {zdroj, bpm, prvy_s, istota, perioda_s, env}. Poradie: BPM + prvá doba zo song.yaml
+    (potvrdené používateľom), inak BPM zo song.yaml + fáza zmeraná na celej piesni, inak tempo aj fáza zmerané."""
+    meta = meta or {}
+    bpm = float(meta.get("bpm") or 0)
+    first = meta.get("prvy_doch_s", meta.get("first_beat_s"))
+    if bpm > 0 and first is not None:
+        return {"zdroj": "BPM + prvá doba (song.yaml)", "bpm": bpm, "prvy_s": float(first), "istota": 1.0,
+                "perioda_s": 60.0 / bpm, "env": None, "potvrdene": True}
+    if not audio:
+        return None
+    from pathlib import Path
+    pa = Path(audio)
+    if not pa.exists():
+        return None
+    st = pa.stat()
+    key = (str(pa.resolve()), st.st_size, int(st.st_mtime), round(bpm, 3))
+    if key in _CACHE:
+        return _CACHE[key]
+    env = onset_envelope(pa, 0.0, max_s)
+    fps = SR / HOP
+    dur = len(env) / fps
+    if bpm > 0:
+        period, conf, zdroj = 60.0 / bpm, 1.0, "BPM zo song.yaml + fáza zmeraná na celej piesni"
+    else:
+        r = estimate_beats(env, dur)
+        if not r or len(r[0]) < 8:
+            return None
+        b, conf = r
+        period = (b[-1] - b[0]) / (len(b) - 1)
+        zdroj = "tempo aj fáza zmerané na celej piesni"
+    if bpm <= 0:
+        period = _refine_period(env, period)
+    ph = _phase(env, period)
+    g = {"zdroj": zdroj, "bpm": round(60.0 / period, 2), "prvy_s": round(ph, 4), "istota": round(float(conf), 3),
+         "perioda_s": period, "env": env, "potvrdene": False}
+    _CACHE[key] = g
+    return g
+
+
+def excerpt_grid(g: dict, start: float, dur: float) -> tuple[list[float], int, float]:
+    """Doby v úryvku (s relatívne k `start`), absolútny index prvej z nich a doladenie fázy v ms.
+    Nepotvrdená mriežka sa v úryvku doladí najviac o ±REFINE_S (sleduje mierne kolísanie tempa)."""
+    per = g["perioda_s"]
+    anchor = g["prvy_s"]
+    shift = 0.0
+    env = g.get("env")
+    if env is not None and not g.get("potvrdene"):
+        base = anchor % per
+        best, shift = -1.0, 0.0
+        fps = SR / HOP
+        for d in np.arange(-REFINE_S, REFINE_S + 1e-9, 0.005):
+            first = base + d + np.ceil((start - base - d) / per) * per
+            idx = (np.arange(first, start + dur, per) * fps).round().astype(int)
+            idx = idx[(idx >= 0) & (idx < len(env))]
+            s = float(env[idx].sum())
+            if s > best + 1e-9 or (abs(s - best) <= 1e-9 and abs(d) < abs(shift)):
+                best, shift = s, float(d)
+    grid, idx0 = grid_from_bpm_indexed(60.0 / per, anchor + shift, start, dur)
+    return grid, idx0, round(shift * 1000, 1)
