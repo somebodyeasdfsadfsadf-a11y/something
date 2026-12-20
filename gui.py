@@ -1112,9 +1112,20 @@ def py(*args: str) -> list[str]:
     return [sys.executable, *args]
 
 
+def _ziskavanie_zapnute() -> bool:
+    try:
+        return bool((load_cfg().get("zabery") or {}).get("ziskavanie", True))
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def job_steps(akcia: str, piesen: str = "") -> tuple[str, list[tuple]]:
     if akcia == "library-import":
         return "Import lokálnej knižnice", [("Zaevidujem hotové klipy z footage/library", py("zabery.py", "library-import"), False)]
+    if akcia in ("import-own", "zabery") and not _ziskavanie_zapnute():
+        # Získavanie je vypnuté: staré tlačidlá namiesto sťahovania/rezania len zaevidujú ručnú knižnicu.
+        return "Import lokálnej knižnice (automatické získavanie je vypnuté)", [
+            ("Zaevidujem hotové klipy z footage/library", py("zabery.py", "library-import"), False)]
     if akcia == "import-own":
         return "Import vlastných videí", [("Spracujem iba lokálne videá z footage/vstup a footage/vlastne", py("zabery.py", "import"), False)]
     if akcia == "zabery":
@@ -2403,7 +2414,7 @@ def straz_auto(every_min: float = 10) -> None:
                 if con is not None:
                     con.close()
             # Staré získavanie assetov je teraz iba explicitná manuálna úloha; watchdog ho nesmie sám spúšťať.
-            if ("stahovanie" in r.get("restart", []) and not JOB["bezi"]
+            if ("stahovanie" in r.get("restart", []) and not JOB["bezi"] and _ziskavanie_zapnute()
                     and bool((load_cfg().get("zabery") or {}).get("auto_restart_acquisition", False))):
                 start_job("zabery")
         except Exception:  # noqa: BLE001

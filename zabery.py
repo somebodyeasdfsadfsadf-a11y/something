@@ -1181,7 +1181,7 @@ def len_archiv(cfg: dict) -> dict:
     """Režim skúšobných videí len zo záberov Internet Archive: bez Pixabay/Pexels a bez vlastných záberov,
     klipy z jedného filmu, letterbox 16:9 s čiernymi pásmi (bez orezu), rýchly strih ~1,2 až 1,7 s na dobe.
     Vráti kópiu configu; súbor config.yaml sa nemení. Sťahuje sa len to, čo už robí bežný beh (Internet Archive)."""
-    zc = {**(cfg.get("zabery") or {}), "stock": False, "stock_podiel": 0.0, "vlastne": False,
+    zc = {**(cfg.get("zabery") or {}), "archiv": True, "stock": False, "stock_podiel": 0.0, "vlastne": False,
           "vlastne_podiel": 0.0, "kniznica": False, "kniznica_podiel": 0.0, "jeden_film": True}
     rc = dict(cfg.get("render") or {})
     rc["footage_mix"] = {"archive": 1.0}
@@ -1210,8 +1210,26 @@ def kniznica_zapnuta(cfg: dict | None = None) -> bool:
     return bool((cfg.get("zabery") or {}).get("kniznica", True))
 
 
+def ziskavanie_zapnute(cfg: dict | None = None) -> bool:
+    """Automatické získavanie záberov (Internet Archive, Commons, stock, CLIP, rezanie z footage/vstup).
+    Od 2026-12-20 je v config.yaml vypnuté: zábery pripravuje používateľ ručne do footage/library/."""
+    cfg = cfg if cfg is not None else _cfg()
+    return bool((cfg.get("zabery") or {}).get("ziskavanie", True))
+
+
+def archiv_zapnuty(cfg: dict | None = None) -> bool:
+    """Či sa do videí smú brať aj skôr stiahnuté zábery z Internet Archive (zdroj 'archive')."""
+    cfg = cfg if cfg is not None else _cfg()
+    return bool((cfg.get("zabery") or {}).get("archiv", True))
+
+
+ZISKAVANIE_PRIKAZY = {"import", "stiahni", "archive", "sync", "priprav"}
+ZISKAVANIE_VYPNUTE = ("Automatické získavanie záberov je vypnuté (config.yaml: zabery.ziskavanie: false). "
+                      "Daj hotové klipy do footage/library/<téma>/ a spusti: python zabery.py library-import")
+
+
 def povolene_zdroje(cfg: dict | None = None) -> tuple[str, ...]:
-    zdroje = ["archive"]
+    zdroje = ["archive"] if archiv_zapnuty(cfg) else []
     if vlastne_zapnute(cfg):
         zdroje.append("vlastne")
     if kniznica_zapnuta(cfg):
@@ -1222,7 +1240,10 @@ def povolene_zdroje(cfg: dict | None = None) -> tuple[str, ...]:
 
 
 def zdroj_sql(cfg: dict | None = None) -> str:
-    return "zdroj IN (" + ",".join(f"'{x}'" for x in povolene_zdroje(cfg)) + ")"
+    zdroje = povolene_zdroje(cfg)
+    if not zdroje:
+        return "0"   # žiadny povolený zdroj: nič sa nevyberie
+    return "zdroj IN (" + ",".join(f"'{x}'" for x in zdroje) + ")"
 
 
 def _stock_ok(r) -> bool:
@@ -2658,6 +2679,9 @@ def _main() -> None:
     if not a.cmd:
         ap.print_help()
         return  # bezpečný default: bez explicitného príkazu sa nič nesťahuje, neimportuje ani nespúšťa
+    if a.cmd in ZISKAVANIE_PRIKAZY and not ziskavanie_zapnute():
+        print(f"  ! {ZISKAVANIE_VYPNUTE}")
+        return
     con = connect()
     if a.cmd == "import":
         cmd_vstup(con, _cfg()); cmd_import(con, a.dlzka)

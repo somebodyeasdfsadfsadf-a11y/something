@@ -4,7 +4,8 @@ Cieľ: z piesne automaticky vyrobiť krátke videá 9:16, nechať ťa len schvá
 
 ## Tok od záberu po zverejnenie
 
-1. **Zábery** (`zabery.py`, `iarchiv.py`, `tools/clip_tagger.py`). Zdroje: vlastné videá, Internet Archive (hlavný), Pixabay/Pexels (len záloha, ~20 %). Dlhé video z `footage/vstup/` sa nareže na klipy 5–10 s.
+1. **Zábery – od 2026-12-20 len ručne.** Automatické získavanie (Internet Archive, Commons, Pixabay/Pexels, CLIP, rezanie z `footage/vstup/`) je vypnuté (`config.yaml`: `zabery.ziskavanie: false`, `archiv: false`, `stock: false`). Hotové klipy daj do `footage/library/<téma>/` a v karte **Knižnica záberov** klikni „Importovať klipy“ (alebo `python zabery.py library-import`). Staré príkazy (`stiahni`, `archive`, `sync`, `priprav`, `import`) len vypíšu, že sú vypnuté. Popis nižšie je historický.
+   Pôvodne: **Zábery** (`zabery.py`, `iarchiv.py`, `tools/clip_tagger.py`). Zdroje: vlastné videá, Internet Archive (hlavný), Pixabay/Pexels (len záloha, ~20 %). Dlhé video z `footage/vstup/` sa nareže na klipy 5–10 s.
    - Archív: len farebné filmy od 1950 (Prelinger), čiernobiele sa zahodia už podľa náhľadu, predfilter obsahu (reklamy, vojna, deti, alkohol) a zhoda tagov filmu s témou.
    - CLIP označí klipy; klipy s ľuďmi/tvárou a klipy bez zmeranej kvality alebo bez CLIP sa nikdy nedostanú do hlasovania ani výberu.
    - Ty hlasuješ ÁNO/NIE (karta **Zábery**); model sa z hlasov učí a skóruje aj celé filmy.
