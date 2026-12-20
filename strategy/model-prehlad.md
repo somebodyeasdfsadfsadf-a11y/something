@@ -33,6 +33,39 @@ _Automaticky generované `tools/analyza.py`, 2026-12-20. Intervaly 95 %. Ručné
 | Zdvih predchádzajúcej piesne Makety po Stavy | 2,13 |  |  | streamy 28 dní po / 28 dní pred; mätúci faktor: prirodzený pokles starej piesne |
 | Konverzia fanúšikov Špaky (2026-08-14) | 0,12 |  |  | nadbytočné uloženia dni −1…+6 (31) / followeri pred vydaním (255); počíta uloženia, nie ľudí |
 | Zdvih predchádzajúcej piesne Stavy po Špaky | 1,98 |  |  | streamy 28 dní po / 28 dní pred; mätúci faktor: prirodzený pokles starej piesne |
+| [tiktok] zhliadnutia (medián) | 243 |  | 7 videí | efekt platformy: úroveň sa nepoolovala, normalizuje sa |
+| [tiktok] lajky / 1000 zhliadnutí (medián) | 12,3 |  | 7 videí | po platforme |
+| [tiktok] zdieľania+uloženia / 1000 zhliadnutí (priemer) | 0,0 | 0,0 – 0,0 | 7 videí | bootstrap po videách |
+| háčik SP-L1: spoločné skóre (log, všetky platformy) | 0,09 (zmenšený, w = 0,40) |  | 2 kreatív | empirický Bayes k = 3; permutačný test skupina vs. ostatné, p = netestované (n < 5 kreatív) |
+| háčik SP-L3: spoločné skóre (log, všetky platformy) | -0,06 (zmenšený, w = 0,40) |  | 2 kreatív | empirický Bayes k = 3; permutačný test skupina vs. ostatné, p = netestované (n < 5 kreatív) |
+| háčik SP-L5: spoločné skóre (log, všetky platformy) | 0,12 (zmenšený, w = 0,50) |  | 3 kreatív | empirický Bayes k = 3; permutačný test skupina vs. ostatné, p = netestované (n < 5 kreatív) |
+| háčik SP-L1: zdieľania+uloženia (log, TikTok+IG) | 0,00 (zmenšený, w = 0,40) |  | 2 kreatív | empirický Bayes k = 3; permutačný test skupina vs. ostatné, p = netestované (n < 5 kreatív) |
+| háčik SP-L3: zdieľania+uloženia (log, TikTok+IG) | 0,00 (zmenšený, w = 0,40) |  | 2 kreatív | empirický Bayes k = 3; permutačný test skupina vs. ostatné, p = netestované (n < 5 kreatív) |
+| háčik SP-L5: zdieľania+uloženia (log, TikTok+IG) | 0,00 (zmenšený, w = 0,50) |  | 3 kreatív | empirický Bayes k = 3; permutačný test skupina vs. ostatné, p = netestované (n < 5 kreatív) |
+| formát (zdroj|štýl) internet|B-vers: spoločné skóre (log, všetky platformy) | -0,09 (zmenšený, w = 0,25) |  | 1 kreatív | empirický Bayes k = 3; permutačný test skupina vs. ostatné, p = netestované (n < 5 kreatív) |
+| formát (zdroj|štýl) stock|A-dennik: spoločné skóre (log, všetky platformy) | 0,26 (zmenšený, w = 0,50) |  | 3 kreatív | empirický Bayes k = 3; permutačný test skupina vs. ostatné, p = netestované (n < 5 kreatív) |
+| formát (zdroj|štýl) stock|B-vers: spoločné skóre (log, všetky platformy) | -0,06 (zmenšený, w = 0,40) |  | 2 kreatív | empirický Bayes k = 3; permutačný test skupina vs. ostatné, p = netestované (n < 5 kreatív) |
+| formát (zdroj|štýl) stock|veta-vers: spoločné skóre (log, všetky platformy) | 0,04 (zmenšený, w = 0,25) |  | 1 kreatív | empirický Bayes k = 3; permutačný test skupina vs. ostatné, p = netestované (n < 5 kreatív) |
+| formát (zdroj|štýl) internet|B-vers: zdieľania+uloženia (log, TikTok+IG) | 0,00 (zmenšený, w = 0,25) |  | 1 kreatív | empirický Bayes k = 3; permutačný test skupina vs. ostatné, p = netestované (n < 5 kreatív) |
+| formát (zdroj|štýl) stock|A-dennik: zdieľania+uloženia (log, TikTok+IG) | 0,00 (zmenšený, w = 0,50) |  | 3 kreatív | empirický Bayes k = 3; permutačný test skupina vs. ostatné, p = netestované (n < 5 kreatív) |
+| formát (zdroj|štýl) stock|B-vers: zdieľania+uloženia (log, TikTok+IG) | 0,00 (zmenšený, w = 0,40) |  | 2 kreatív | empirický Bayes k = 3; permutačný test skupina vs. ostatné, p = netestované (n < 5 kreatív) |
+| formát (zdroj|štýl) stock|veta-vers: zdieľania+uloženia (log, TikTok+IG) | 0,00 (zmenšený, w = 0,25) |  | 1 kreatív | empirický Bayes k = 3; permutačný test skupina vs. ostatné, p = netestované (n < 5 kreatív) |
+| nika ?: spoločné skóre (log, všetky platformy) | 0,03 (zmenšený, w = 0,40) |  | 2 kreatív | empirický Bayes k = 3; permutačný test skupina vs. ostatné, p = netestované (n < 5 kreatív) |
+| nika introvert: spoločné skóre (log, všetky platformy) | 0,11 (zmenšený, w = 0,25) |  | 1 kreatív | empirický Bayes k = 3; permutačný test skupina vs. ostatné, p = netestované (n < 5 kreatív) |
+| nika rano_po: spoločné skóre (log, všetky platformy) | -0,08 (zmenšený, w = 0,25) |  | 1 kreatív | empirický Bayes k = 3; permutačný test skupina vs. ostatné, p = netestované (n < 5 kreatív) |
+| nika situationship: spoločné skóre (log, všetky platformy) | 0,12 (zmenšený, w = 0,50) |  | 3 kreatív | empirický Bayes k = 3; permutačný test skupina vs. ostatné, p = netestované (n < 5 kreatív) |
+| nika ?: zdieľania+uloženia (log, TikTok+IG) | 0,00 (zmenšený, w = 0,40) |  | 2 kreatív | empirický Bayes k = 3; permutačný test skupina vs. ostatné, p = netestované (n < 5 kreatív) |
+| nika introvert: zdieľania+uloženia (log, TikTok+IG) | 0,00 (zmenšený, w = 0,25) |  | 1 kreatív | empirický Bayes k = 3; permutačný test skupina vs. ostatné, p = netestované (n < 5 kreatív) |
+| nika rano_po: zdieľania+uloženia (log, TikTok+IG) | 0,00 (zmenšený, w = 0,25) |  | 1 kreatív | empirický Bayes k = 3; permutačný test skupina vs. ostatné, p = netestované (n < 5 kreatív) |
+| nika situationship: zdieľania+uloženia (log, TikTok+IG) | 0,00 (zmenšený, w = 0,50) |  | 3 kreatív | empirický Bayes k = 3; permutačný test skupina vs. ostatné, p = netestované (n < 5 kreatív) |
+| štýl popisu ?: spoločné skóre (log, všetky platformy) | 0,05 (zmenšený, w = 0,70) |  | 7 kreatív | empirický Bayes k = 3; permutačný test skupina vs. ostatné, p = netestované (n < 5 kreatív) |
+| štýl popisu ?: zdieľania+uloženia (log, TikTok+IG) | 0,00 (zmenšený, w = 0,70) |  | 7 kreatív | empirický Bayes k = 3; permutačný test skupina vs. ostatné, p = netestované (n < 5 kreatív) |
+| sada hashtagov ?: spoločné skóre (log, všetky platformy) | 0,05 (zmenšený, w = 0,70) |  | 7 kreatív | empirický Bayes k = 3; permutačný test skupina vs. ostatné, p = netestované (n < 5 kreatív) |
+| sada hashtagov ?: zdieľania+uloženia (log, TikTok+IG) | 0,00 (zmenšený, w = 0,70) |  | 7 kreatív | empirický Bayes k = 3; permutačný test skupina vs. ostatné, p = netestované (n < 5 kreatív) |
+| strih (jeden/dva/rytmus) ?: spoločné skóre (log, všetky platformy) | 0,05 (zmenšený, w = 0,70) |  | 7 kreatív | empirický Bayes k = 3; permutačný test skupina vs. ostatné, p = netestované (n < 5 kreatív) |
+| strih (jeden/dva/rytmus) ?: zdieľania+uloženia (log, TikTok+IG) | 0,00 (zmenšený, w = 0,70) |  | 7 kreatív | empirický Bayes k = 3; permutačný test skupina vs. ostatné, p = netestované (n < 5 kreatív) |
+| typ záberu (svetlo-pohyb) ?: spoločné skóre (log, všetky platformy) | 0,05 (zmenšený, w = 0,70) |  | 7 kreatív | empirický Bayes k = 3; permutačný test skupina vs. ostatné, p = netestované (n < 5 kreatív) |
+| typ záberu (svetlo-pohyb) ?: zdieľania+uloženia (log, TikTok+IG) | 0,00 (zmenšený, w = 0,70) |  | 7 kreatív | empirický Bayes k = 3; permutačný test skupina vs. ostatné, p = netestované (n < 5 kreatív) |
 <!-- AUTO:END -->
 
 ## Čo by zmenilo závery

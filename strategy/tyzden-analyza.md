@@ -8,14 +8,15 @@ Automaticky z `tools/analyza.py`. Tabuľky s odhadmi a intervalmi: `strategy/mod
 
 ## Čo je štatisticky významné
 
-- zatiaľ nie sú TikTok dáta, nie je čo testovať
+- žiadny rozdiel medzi háčikmi, formátmi, nikami, štýlmi popisu ani sadami hashtagov nie je významný (p < 0,05)
 
 ## Čo dáta nepodporia
 
 - Trend 1. týždňa: n = 5 vydaní, závery sú orientačné (nízka sila testu).
 - Konverzia fanúšikov a zdvih: n = 5 vydaní, len popis, bez intervalov.
-- TikTok/Reels/Shorts: zatiaľ žiadne metriky, parametre s, k, p čakajú na dáta.
-- Vynechaných 12 videí s podozrením na potlačený dosah (strategy/dosah-prehlad.md): nie sú výsledkom obsahu.
+- Platformy v dátach: tiktok. Vynechaných 0 záznamov pod 100 zhliadnutí; v spoločných skóre 7 kreatív.
+- Spoločné skóre = priemer log-normalizovaných metrík dostupných na všetkých platformách: views, likes; zdieľania+uloženia len tiktok. Dopozeranie sa použije, až ho vrátia všetky platformy.
+- Vynechaných 5 videí s podozrením na potlačený dosah (strategy/dosah-prehlad.md): nie sú výsledkom obsahu.
 - Príčinu rozdielu medzi piesňami (kvalita vs. zloženie publika) Spotify dáta neodlíšia.
 - R (organické) sa z týchto dát odhadnúť nedá bez zdrojov streamov podľa zdroja.
 

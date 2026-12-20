@@ -1,21 +1,21 @@
 # Denník – report
 
-_Automaticky z `dennik.py`, 2026-12-20 10:19. Zdroj: `strategy/dennik.csv`._
+_Automaticky z `dennik.py`, 2026-12-20 10:34. Zdroj: `strategy/dennik.csv`._
 
 ## Zdravie
 
-- ✅ Posledná dávka: 17.12. 14:55.
+- ✅ Posledná dávka: 20.12. 10:34.
 - ✅ Metriky naposledy: 20.12..
 - ❌ Neopravená chyba: Automatika: Týždenná dávka (2026-12-20 09:00): Niečo sa nepodarilo: ! účet tt-vnutro: Na tomto účte daj 2–3 dni pauzu, potom pokračuj pomalšie (1 video denne) a 1 týždeň nemeň nič iné, aby bolo vidno, či to 
 
 ## Posledných 7 dní
 
-- Záznamy za posledných 7 dní: 114, chyby: 13.
-- Projekt: 30×, naposledy 2026-12-18 12:48 – Synchronizácia s projektom (d59a1f1..cd4ed90 HEAD -> main)
-- Nastavenia: 8×, naposledy 2026-12-16 12:52 – Automatika: vypnutá Doplnenie Buffera
+- Záznamy za posledných 7 dní: 119, chyby: 13.
+- Projekt: 32×, naposledy 2026-12-20 10:20 – Automatika: Čistenie disku (Zmazané: 28 súborov, uvoľnené 592.4 MB)
+- Nastavenia: 9×, naposledy 2026-12-20 10:27 – Rytmus piesne uložený: spaky (BPM 104.0 · 1 ručných beatov)
 - Príprava na mobil: 32×, naposledy 2026-12-16 15:16 – Buffer (-> Buffer: 0 nových príspevkov naplánovaných. Vo fronte: tt-noc 0, tt-vnutro 0, tt-hudba 0.)
-- Dávky videí: 15×, naposledy 2026-12-20 09:00 – Automatika: Týždenná dávka (Niečo sa nepodarilo: ! účet tt-vnutro: Na tomto účte daj 2–3 dni pauzu, potom pokračuj pomalšie (1 video denne) a 1 týžd)
-- Zábery: 21×, naposledy 2026-12-20 10:19 – Import lokálnej knižnice (-> knižnica: 0 nových, 0 aktualizovaných, 0 preskočených z 0 klipov)
+- Dávky videí: 16×, naposledy 2026-12-20 10:34 – Týždenná dávka (-> dávka čaká na schválenie v ovládacom paneli · -> C:\Users\matej\Music\Marketing\lavide-video\strategy\model-prehlad.m)
+- Zábery: 22×, naposledy 2026-12-20 10:22 – Import lokálnej knižnice (-> knižnica: 77 nových, 0 aktualizovaných, 0 preskočených z 77 klipov)
 - Metriky: 7×, naposledy 2026-12-20 08:47 – Automatika: Metriky (! účet tt-vnutro: Na tomto účte daj 2–3 dni pauzu, potom pokračuj pomalšie (1 video denne) a 1 týždeň nemeň nič iné, aby)
 - Chyby: 1×, naposledy 2026-12-16 12:45 – Automatika: Doplnenie Buffera (Nespustila sa, 45 min bežalo: Náhrada za NIE. Skúsi sa nabudúce.)
 
@@ -23,6 +23,11 @@ _Automaticky z `dennik.py`, 2026-12-20 10:19. Zdroj: `strategy/dennik.csv`._
 
 | čas | typ | udalosť | výsledok | detail |
 |---|---|---|---|---|
+| 2026-12-20 10:34 | davka | Týždenná dávka | ok | -> dávka čaká na schválenie v ovládacom paneli · -> C:\Users\matej\Music\Marketing\lavide-video\strategy\model-prehlad.md · -> C:\Users\mate |
+| 2026-12-20 10:27 | nastavenie | Rytmus piesne uložený: spaky | info | BPM 104.0 · 1 ručných beatov |
+| 2026-12-20 10:22 | zabery | Import lokálnej knižnice | ok | -> knižnica: 77 nových, 0 aktualizovaných, 0 preskočených z 77 klipov |
+| 2026-12-20 10:20 | projekt | Automatika: Čistenie disku | ok | Zmazané: 28 súborov, uvoľnené 592.4 MB |
+| 2026-12-20 10:19 | projekt | Synchronizácia s projektom | ok | * [new branch] claude/project-thread-anj9b4 -> origin/claude/project-thread-anj9b4 · * [new branch] claude/project-thread-nissi4 -> origin/c |
 | 2026-12-20 10:19 | zabery | Import lokálnej knižnice | ok | -> knižnica: 0 nových, 0 aktualizovaných, 0 preskočených z 0 klipov |
 | 2026-12-20 09:00 | davka | Automatika: Týždenná dávka | chyba | Niečo sa nepodarilo: ! účet tt-vnutro: Na tomto účte daj 2–3 dni pauzu, potom pokračuj pomalšie (1 video denne) a 1 týždeň nemeň nič iné, ab |
 | 2026-12-20 08:47 | metriky | Automatika: Metriky | ok | ! účet tt-vnutro: Na tomto účte daj 2–3 dni pauzu, potom pokračuj pomalšie (1 video denne) a 1 týždeň nemeň nič iné, aby bolo vidno, či to p |
@@ -48,8 +53,3 @@ _Automaticky z `dennik.py`, 2026-12-20 10:19. Zdroj: `strategy/dennik.csv`._
 | 2026-12-17 14:09 | projekt | Náhrada za NIE | chyba | Prekročený čas (20 min), úloha sa ukončila a ide ďalšia. Limit zmeníš v karte Stav. ! spaky-SP-L3-d72f65: len 0 použiteľných záberov v katal |
 | 2026-12-17 13:49 | projekt | Náhrada za NIE | chyba | Prekročený čas (20 min), úloha sa ukončila a ide ďalšia. Limit zmeníš v karte Stav. ! spaky-SP-L1-9216b1: len 0 použiteľných záberov v katal |
 | 2026-12-17 13:17 | zabery | Hľadám nové zábery | ok | -> vlastné: 0 nových klipov z 9 videí · ! 202950_Home_Movie_001503: 500 Server Error: Internal Server Error for url: https://dn721206.ca.arc |
-| 2026-12-17 12:47 | zabery | Hľadám nové zábery | ok | -> vlastné: 0 nových klipov z 9 videí · -> Internet Archive: 24 nových klipov z 5 preskúmaných filmov · -> súbory z priečinkov, ktoré ešte n |
-| 2026-12-17 12:27 | davka | Skúšobné videá | ok | katalóg záberov: 3 videí, 0 s vlastným záberom, strihy {'rytmus': 3} · katalóg záberov: 1 videí, 0 s vlastným záberom, strihy {'rytmus': 1}  |
-| 2026-12-17 12:02 | zabery | Hľadám nové zábery | ok | -> vlastné: 0 nových klipov z 9 videí · -> Internet Archive: 24 nových klipov z 6 preskúmaných filmov · -> súbory z priečinkov, ktoré ešte n |
-| 2026-12-17 11:53 | projekt | Synchronizácia s projektom | ok | 0576535..2f91946 HEAD -> main |
-| 2026-12-17 11:47 | davka | Týždenná dávka | ok | -> dávka R10: 9 videí v C:\Users\matej\Music\Marketing\lavide-video\output\spaky (súbory R10_*.mp4) · -> dávka čaká na schválenie v ovládaco |
