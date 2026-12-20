@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Katalóg záberov LaVide: internet + vlastné videá -> hlasovanie ÁNO/NIE -> výber záberu pri generovaní.
+"""Katalóg záberov LaVide: lokálna knižnica + voliteľné externé zdroje -> výber pri generovaní.
 
-  python zabery.py                 # všetko naraz: import vlastných, sťahovanie kandidátov, otvorí hlasovanie v prehliadači
+  python zabery.py                 # zobrazí pomoc; nič nesťahuje ani nemení
   python zabery.py hlasuj          # len hlasovanie (http://127.0.0.1:8765), jednou rukou vľavo: D = áno, A = nie, S = preskočiť, W = späť, Q = znova (šípky tiež)
-  python zabery.py import          # nareže videá z footage/vlastne/ na krátke klipy a otaguje ich
+  python zabery.py import          # nareže dlhé videá z footage/vlastne/ na krátke klipy
+  python zabery.py library-import  # zaeviduje hotové klipy z footage/library/ bez úpravy súborov
   python zabery.py archive         # hlavný zdroj: Internet Archive (verejná doména), viď iarchiv.py
   python zabery.py stiahni -n 40   # ZÁLOHA: kandidáti z Pixabay / Pexels cez oficiálne API (priprav ich volá len keď Archive nestačí)
                                    # bez kľúčov: bezplatné archívy (Wikimedia Commons, len public domain / CC0)
@@ -11,9 +12,9 @@
   python zabery.py stav            # koľko čoho je, čo treba natočiť (zapíše footage/katalog/katalog.csv a CO-NATOCIT.md)
   python zabery.py vyber introvert -n 6   # ukážka, aké zábery by sa vybrali pre niku
 
-Katalóg je SQLite footage/katalog/katalog.sqlite (súbory videí nie sú v gite). lavide.py render ho použije
-automaticky, keď existuje: schválené a vlastné zábery majú prednosť, zamietnuté sa nikdy nepoužijú
-a každé 3. video v dávke má vlastný záber (ak nejaký je).
+Katalóg je SQLite footage/katalog/katalog.sqlite (súbory videí nie sú v Gite). Lokálna knižnica hotových klipov je v footage/library/. lavide.py render používa iba
+už zaevidované klipy: nikdy počas renderovania nesťahuje ani neimportuje nové assety. Každý import a každé
+sťahovanie sa spúšťajú samostatným, explicitným príkazom. Bez príkazu sa zobrazí iba pomoc. Zamietnuté klipy sa nepoužijú.
 """
 from __future__ import annotations
 
@@ -271,7 +272,7 @@ def clamp(x: float) -> float:
     return max(0.0, min(1.0, x))
 
 
-SOURCE_PRIOR = {"vlastne": 0.05, "archive": 0.4, "internet": 0.7, "stock": 0.75}
+SOURCE_PRIOR = {"vlastne": 0.05, "library": 0.08, "archive": 0.4, "internet": 0.7, "stock": 0.75}
 
 
 def stock_score(st: dict, zdroj: str, w: int, h: int, fps: float, text: str = "") -> float:
@@ -474,6 +475,70 @@ def cmd_import(con: sqlite3.Connection, clip_s: float = 6.0, max_per_file: int =
     return added
 
 
+def cmd_import_library(con: sqlite3.Connection, src_dir: Path | None = None, min_duration: float = 1.0) -> int:
+    """Zaeviduje hotové klipy z footage/library/ bez strihania, presúvania alebo prekódovania.
+
+    Každý súbor je samostatný asset so zdrojom `library` (nie `vlastne`). Import číta len metadáta cez ffprobe
+    a tagy odvodí z názvu podpriečinkov/súboru; nevykonáva obrazovú ani CLIP analýzu. Opakované spustenie nemení
+    nezmenené súbory a existujúce ručné hlasovania zachová.
+    """
+    src_dir = Path(src_dir or (ROOT / "footage" / "library"))
+    if not src_dir.exists():
+        print(f"  knižnica zatiaľ neexistuje: {src_dir}")
+        return 0
+
+    files = [f for f in sorted(src_dir.rglob("*")) if f.is_file() and f.suffix.lower() in VIDEO_EXT]
+    added = updated = skipped = 0
+    for f in files:
+        try:
+            rel_key = f.resolve().relative_to(src_dir.resolve()).as_posix()
+            stat = f.stat()
+        except (OSError, ValueError) as e:
+            print(f"  ! {f}: neviem prečítať súbor ({e})")
+            skipped += 1
+            continue
+
+        fingerprint_key = f"library:{rel_key}"
+        old = con.execute("SELECT velkost, mtime FROM surove WHERE cesta=?", (fingerprint_key,)).fetchone()
+        if old and old["velkost"] == stat.st_size and abs(old["mtime"] - stat.st_mtime) < 1:
+            continue
+
+        try:
+            # Knižnica je už kurátorovaná používateľom: import potrebuje iba technické metadáta.
+            # Nedekódujeme 15 sekúnd každého súboru kvôli CLIP/obrazu; stovky klipov sa tak zaevidujú rýchlo.
+            pr = probe(f)
+        except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as e:
+            print(f"  ! {rel_key}: ffprobe zlyhal ({e})")
+            skipped += 1
+            continue
+        if pr.get("dur", 0) < min_duration or not pr.get("w") or not pr.get("h"):
+            print(f"  ! {rel_key}: neplatné video alebo kratšie než {min_duration:g} s")
+            skipped += 1
+            continue
+
+        hint = " ".join(Path(rel_key).with_suffix("").parts)
+        text = f" {norm(hint)} "
+        niches = [n for n, (words, _moods) in NICHE_RULES.items()
+                  if f" {norm(n)} " in text or words_in(text.strip(), words)]
+        cid = "lib-" + hashlib.sha1(rel_key.encode("utf-8")).hexdigest()[:12]
+        existed = con.execute("SELECT 1 FROM klipy WHERE id=?", (cid,)).fetchone() is not None
+        upsert(con, {"id": cid, "subor": rel(f), "zdroj": "library", "poskytovatel": "local-library",
+                     "licencia": "", "rodic": "", "od_s": 0.0, "dlzka_s": round(pr["dur"], 2),
+                     "sirka": pr["w"], "vyska": pr["h"], "fps": pr["fps"],
+                     "stock_skore": 0.5, "nalady": "", "niky": ",".join(niches),
+                     "tagy": norm(hint), "hladanie": ""})
+        con.execute("INSERT OR REPLACE INTO surove VALUES(?,?,?,?)",
+                    (fingerprint_key, stat.st_size, stat.st_mtime, dt.datetime.now().isoformat()))
+        con.commit()
+        if existed:
+            updated += 1
+        else:
+            added += 1
+
+    print(f"  -> knižnica: {added} nových, {updated} aktualizovaných, {skipped} preskočených z {len(files)} klipov")
+    return added + updated
+
+
 # --------------------------------------------------------------------------- vstup: dlhé video -> klipy 5–10 s na výšku
 
 IN_DIR = ROOT / "footage" / "vstup"
@@ -570,7 +635,7 @@ def cmd_vstup(con: sqlite3.Connection, cfg: dict | None = None, src_dir: Path | 
 
 
 def auto_vstup(cfg: dict) -> int:
-    """Volá lavide.py (pred výberom záberov): ak je vo footage/vstup nejaké video, spracuje ho. Chyba nikdy nezastaví render."""
+    """Spracuje videá vo footage/vstup. Volá sa iba pri explicitnom importe, nie počas renderovania."""
     base = Path(cfg.get("_dir", ROOT))
     d = base / "footage" / "vstup"
     if not d.exists() or not any(f.suffix.lower() in VIDEO_EXT for f in d.rglob("*") if "spracovane" not in f.parts):
@@ -1070,7 +1135,7 @@ def s_ludmi(con: sqlite3.Connection, prah: float = LUDIA_MAX) -> set[str]:
     nehodnotený novým tagovaním) sa tu posudzuje ako nehodnotený a nevyberie sa, kým ho CLIP neohodnotí."""
     out: set[str] = set()
     try:
-        for r in con.execute("SELECT id, subor, ext_json FROM klipy WHERE zdroj!='vlastne' AND ext_json!='' AND ext_json IS NOT NULL"):
+        for r in con.execute("SELECT id, subor, ext_json FROM klipy WHERE zdroj NOT IN ('vlastne','library') AND ext_json!='' AND ext_json IS NOT NULL"):
             try:
                 f = json.loads(r[2])
             except ValueError:
@@ -1105,7 +1170,7 @@ def zamietnute_z_db(db: Path, ludia_max: float = 0.0) -> set[str]:
 # Tvrdý filter na zdroj. Predvolene sú povolené len vlastné zábery kapely a Internet Archive (Wikimedia = archive).
 # Stock (Pixabay/Pexels = zdroj internet/stock) je VYPNUTÝ prepínačom zabery.stock: false v config.yaml; údaje ani kód sa nemažú.
 # Po zapnutí (zabery.stock: true) sa stock použije len ak ho CLIP ohodnotil a nie sú v ňom ľudia (viď s_ludmi, stock_bez_ohodnotenia).
-ZDROJE_ZAKLAD = ("vlastne", "archive")
+ZDROJE_ZAKLAD = ("vlastne", "archive", "library")
 ZDROJE_STOCK = ("internet", "stock")
 
 
@@ -1116,8 +1181,8 @@ def len_archiv(cfg: dict) -> dict:
     """Režim skúšobných videí len zo záberov Internet Archive: bez Pixabay/Pexels a bez vlastných záberov,
     klipy z jedného filmu, letterbox 16:9 s čiernymi pásmi (bez orezu), rýchly strih ~1,2 až 1,7 s na dobe.
     Vráti kópiu configu; súbor config.yaml sa nemení. Sťahuje sa len to, čo už robí bežný beh (Internet Archive)."""
-    zc = {**(cfg.get("zabery") or {}), "stock": False, "stock_podiel": 0.0, "vlastne": False, "vlastne_podiel": 0.0,
-          "jeden_film": True}
+    zc = {**(cfg.get("zabery") or {}), "stock": False, "stock_podiel": 0.0, "vlastne": False,
+          "vlastne_podiel": 0.0, "kniznica": False, "kniznica_podiel": 0.0, "jeden_film": True}
     rc = dict(cfg.get("render") or {})
     rc["footage_mix"] = {"archive": 1.0}
     rc["letterbox"] = {**(rc.get("letterbox") or {}), "enabled": True}
@@ -1134,14 +1199,26 @@ def stock_zapnuty(cfg: dict | None = None) -> bool:
 
 
 def vlastne_zapnute(cfg: dict | None = None) -> bool:
-    """zabery.vlastne: false (2026-12-16, pokyn používateľa) = vlastné zábery sa do videí nedávajú vôbec, len archív a stock."""
+    """Prepína iba starý import dlhých vlastných videí; kurátorovaná footage/library/ je samostatný zdroj."""
     cfg = cfg if cfg is not None else _cfg()
     return bool((cfg.get("zabery") or {}).get("vlastne", True))
 
 
+def kniznica_zapnuta(cfg: dict | None = None) -> bool:
+    """Lokálna kurátorovaná knižnica je samostatný zdroj, oddelený od vlastných natočených videí."""
+    cfg = cfg if cfg is not None else _cfg()
+    return bool((cfg.get("zabery") or {}).get("kniznica", True))
+
+
 def povolene_zdroje(cfg: dict | None = None) -> tuple[str, ...]:
-    zakl = ZDROJE_ZAKLAD if vlastne_zapnute(cfg) else tuple(z for z in ZDROJE_ZAKLAD if z != "vlastne")
-    return zakl + (ZDROJE_STOCK if stock_zapnuty(cfg) else ())
+    zdroje = ["archive"]
+    if vlastne_zapnute(cfg):
+        zdroje.append("vlastne")
+    if kniznica_zapnuta(cfg):
+        zdroje.append("library")
+    if stock_zapnuty(cfg):
+        zdroje.extend(ZDROJE_STOCK)
+    return tuple(zdroje)
 
 
 def zdroj_sql(cfg: dict | None = None) -> str:
@@ -1250,10 +1327,26 @@ def kompatibilne(ref, r, volnost: int = 0) -> bool:
     # rovnaký formát) a iný film stačí s rovnakou témou; 2 = ktorýkoľvek klip rovnakého druhu zdroja (farbu dorovná zostrih)
     if (ref["zdroj"] in ZDROJE_STOCK) != (r["zdroj"] in ZDROJE_STOCK):
         return False
+    if "library" in (ref["zdroj"], r["zdroj"]) and ref["zdroj"] != r["zdroj"]:
+        return False  # kurátorovaná knižnica sa v jednom videu nemieša s iným zdrojom
     if volnost >= 2:
         return True
     if volnost < 1 and pomer(ref) != pomer(r):
         return False
+    if ref["zdroj"] == r["zdroj"] == "library":
+        # Pri ručne kurátorovaných klipoch sú rozhodujúce tagy z priečinkov, nie CLIP/Internet Archive témy.
+        na = set(filter(None, (ref["niky"] or "").split(",")))
+        nb = set(filter(None, (r["niky"] or "").split(",")))
+        if na & nb:
+            return True
+        ma = set(filter(None, (ref["nalady"] or "").split(",")))
+        mb = set(filter(None, (r["nalady"] or "").split(",")))
+        if ma & mb:
+            return True
+        stop = {"clip", "video", "footage", "library", "stock", "zaber", "zabery"}
+        ta = set(norm(ref["tagy"] or "").split()) - stop
+        tb = set(norm(r["tagy"] or "").split()) - stop
+        return bool(ta & tb)
     if ref["rodic"] and ref["rodic"] == r["rodic"]:
         return True
     t1, t2 = tema_klipu(ref), tema_klipu(r)
@@ -1266,15 +1359,15 @@ def kompatibilne(ref, r, volnost: int = 0) -> bool:
 
 
 class Picker:
-    """Výber záberu pre dávku videí.
-    Pravidlá: hlas NIE = nikdy; hlas ÁNO a vlastné majú prednosť; neodhlasovaný klip, ktorý prešiel filtrom, je použiteľný hneď
-    (model P(áno) ho len radí; zabery.min_p > 0 by ho vyradil, predvolene 0 = jedna vrstva filtra);
-    v každom okne 3 videí aspoň 1 vlastný záber (ak existuje); ten istý záber v dávke až keď sa minú ostatné;
-    nedávno použité (pouzitia) sú penalizované; dva po sebe nie z toho istého surového videa."""
+    """Výber záberov pre dávku videí.
+    Hlas NIE = nikdy; kurátorovaná lokálna knižnica má predvolenú prioritu a v jednom videu sa nemieša s inými zdrojmi.
+    Staré vlastné/externé zdroje zostávajú samostatne nastaviteľné. Neodhlasovaný lokálny klip je použiteľný hneď;
+    nedávno použité zábery sú penalizované a ten istý klip sa v jednom zostrihu neopakuje, ak existuje alternatíva."""
 
     def __init__(self, con: sqlite3.Connection, seed: str = "", min_p: float = 0.0, exclude: set[str] | None = None,
                  today: dt.date | None = None, potvrdit: list[str] | None = None, vlastne_podiel: float = 1 / OWN_EVERY,
-                 kapelove_niky: list[str] | None = None, zaloha_penalta: float = 0.8, stock_podiel: float = 0.2, jeden_film: bool = True, film_prieskum: float = 0.15):
+                 kapelove_niky: list[str] | None = None, zaloha_penalta: float = 0.8, stock_podiel: float = 0.2,
+                 jeden_film: bool = True, film_prieskum: float = 0.15, kniznica_podiel: float = 1.0):
         self.con, self.rng, self.min_p = con, random.Random(seed), min_p
         self.jeden_film = jeden_film
         self.film_prieskum, self.prieskum = film_prieskum, False
@@ -1286,6 +1379,7 @@ class Picker:
         self.kap_niky = set(KAPELOVE_NIKY if kapelove_niky is None else kapelove_niky)
         self.niche_now = ""
         self.share = max(0.0, min(1.0, vlastne_podiel))
+        self.library_share = max(0.0, min(1.0, kniznica_podiel))
         pot = [x.lower() for x in potvrdit or []]
         rows = all_clips(con, exclude)
         self.model = Skore(con, rows)
@@ -1311,7 +1405,7 @@ class Picker:
         # Internet Archive je hlavný zdroj; Pixabay/Pexels (zdroj internet/stock) len ako záloha, keď archívnych klipov nestačí
         self.mame_archiv = any(r["zdroj"] == "archive" for r, _ in self.clips)
         self.batch: dict[str, int] = {}
-        self.count = self.own = 0
+        self.count = self.own = self.library_n = 0
         self.last_parent = None
 
     @staticmethod
@@ -1399,7 +1493,7 @@ class Picker:
         return r, film
 
     def _one(self, niche: str, force_own: bool, look: str = "", avoid: set[str] | None = None, force_stock: bool = False,
-             filmy: set[str] | None = None, ref=None):
+             filmy: set[str] | None = None, ref=None, force_library: bool = False):
         allc = self._avail(niche)
         if ref is not None:   # ďalší záber videa: len klip, ktorý k prvému patrí (pomer strán, zdroj, téma)
             allc = [c for c in allc if kompatibilne(ref, c[0], self.volnost) and skupina(c[0]["id"]) not in {skupina(a) for a in avoid or ()}]
@@ -1411,7 +1505,11 @@ class Picker:
         stk = [c for c in allc if c[0]["zdroj"] in ZDROJE_STOCK]
         own = [c for c in allc if c[0]["zdroj"] == "vlastne"]
         own_fit = [c for c in own if niche in self._niches(c[0])] if niche else []
-        if force_stock and stk:
+        library = [c for c in allc if c[0]["zdroj"] == "library"]
+        library_fit = [c for c in library if niche in self._niches(c[0])] if niche else []
+        if force_library and library:
+            pool = library_fit or library
+        elif force_stock and stk:
             pool = [c for c in stk if niche in self._niches(c[0])] or stk   # kvóta stocku (zabery.stock_podiel)
         elif own_fit and min(self.batch.get(c[0]["id"], 0) for c in own_fit) == 0:
             pool = own_fit                       # vlastný záber k nike = vždy prednosť, kým sa neopakuje
@@ -1429,23 +1527,27 @@ class Picker:
         return r
 
     def pick_video(self, niche: str = "", k: int = 1) -> list:
-        """k záberov pre jedno video. Prvý určí typ záberu, ďalšie preferujú rovnaký vzhľad (jednotná nálada).
-        Kvóta vlastných sa ráta na videá: v každých 3 videách aspoň jedno s vlastným záberom."""
+        """k záberov pre jedno video. Prvý určí typ a pomer strán, ďalšie majú kompatibilný zdroj a tému.
+        Kvóta lokálnej knižnice sa ráta na celé videá, nie na jednotlivé prestrihy."""
         if not self.clips:
             return []
         self.zvisly = None
         need_own = self.own < int((self.count + 1) * self.share + 1e-9)
-        # stock len na zabery.stock_podiel videí (predvolene 20 %), zvyšok Archive a vlastné; stock je vždy po CLIP kontrole bez ľudí
+        need_library = self.library_n < int((self.count + 1) * self.library_share + 1e-9)
+        has_library = any(c[0]["zdroj"] == "library" for c in self.clips)
+        force_library = need_library and has_library
+        # stock je len voliteľná kvóta; pri dostupnej knižnici má prednosť knižnica
         self.stock_flag = (self.stock_n < int((self.count + 1) * self.stock_podiel + 1e-9)
-                           and not (need_own and any(c[0]["zdroj"] == "vlastne" for c in self.clips)))
+                           and not (need_own and any(c[0]["zdroj"] == "vlastne" for c in self.clips))
+                           and not force_library)
         self.prieskum = self.rng.random() < self.film_prieskum
         filmy = None
         if self.jeden_film and k > 1:   # prvý záber z filmu s najviac klipmi (aspoň 6 alebo k), nech video drží jeden film
             filmy = self._filmy_s_dostatkom(niche, min(k, 6)) or self._filmy_s_dostatkom(niche, 3)
-        first = self._one(niche, need_own, force_stock=self.stock_flag, filmy=filmy)
+        first = self._one(niche, need_own, force_stock=self.stock_flag, filmy=filmy, force_library=force_library)
         if first is None and self.stock_flag:
             self.stock_flag = False
-            first = self._one(niche, need_own, filmy=filmy)
+            first = self._one(niche, need_own, filmy=filmy, force_library=force_library)
         if first is None:
             return []
         self.zvisly = bool(first["vyska"] and first["sirka"] and first["vyska"] > first["sirka"])   # celé video z jedného pomeru strán
@@ -1463,6 +1565,7 @@ class Picker:
             rows.append(nxt)
         self.count += 1
         self.own += any(r["zdroj"] == "vlastne" for r in rows)
+        self.library_n += any(r["zdroj"] == "library" for r in rows)
         self.stock_n += first["zdroj"] in ZDROJE_STOCK
         self.stock_flag = False
         return rows
@@ -1522,8 +1625,8 @@ def nekvalitne_klipy(cfg: dict, con: sqlite3.Connection) -> set[str]:
         cf = Path(cfg.get("_dir", ROOT)) / "output" / ".kvalita-klipov.json"
         cache = kamera.nacitaj_cache(cf)
         n0 = len(cache)
-        for r in con.execute("SELECT id, subor, sirka, vyska FROM klipy WHERE zdroj != 'vlastne'"):
-            if zvisly(r):   # zvislé smú byť len vlastné zábery (archív, Commons, Pixabay: len 16:9 alebo 4:3)
+        for r in con.execute("SELECT id, subor, sirka, vyska FROM klipy WHERE zdroj NOT IN ('vlastne','library')"):
+            if zvisly(r):   # zvislé smú byť len lokálne/vlastné zábery (archív, Commons, Pixabay: len 16:9 alebo 4:3)
                 out.add(r["id"].lower())
                 continue
             f = absf(r["subor"])
@@ -1533,7 +1636,7 @@ def nekvalitne_klipy(cfg: dict, con: sqlite3.Connection) -> set[str]:
             kamera.uloz_cache(cf, cache)
         con.execute("CREATE TABLE IF NOT EXISTS kvalita_zmerane(id TEXT PRIMARY KEY)")
         con.execute("DELETE FROM kvalita_zmerane")
-        con.execute("INSERT OR IGNORE INTO kvalita_zmerane SELECT lower(id) FROM klipy WHERE zdroj != 'vlastne'")
+        con.execute("INSERT OR IGNORE INTO kvalita_zmerane SELECT lower(id) FROM klipy WHERE zdroj NOT IN ('vlastne','library')")
         con.execute("CREATE TABLE IF NOT EXISTS kvalita_vyradene(id TEXT PRIMARY KEY)")
         con.execute("DELETE FROM kvalita_vyradene")
         con.executemany("INSERT OR IGNORE INTO kvalita_vyradene VALUES(?)", [(i,) for i in out])
@@ -1544,11 +1647,13 @@ def nekvalitne_klipy(cfg: dict, con: sqlite3.Connection) -> set[str]:
 
 
 def klipy_so_strihom(con: sqlite3.Connection, max_klipov: int = 400) -> set[str]:
-    """Spätná kontrola VŠETKÝCH klipov katalógu (vlastné aj archív, stock): klip s prestrihom alebo bliknutím vnútri sa nepoužije.
-    Každý klip sa meria raz (tabuľka strihy_zmerane), najviac max_klipov na volanie, zvyšok pri ďalšom."""
+    """Spätná kontrola automaticky získaných klipov: klip s prestrihom alebo bliknutím vnútri sa nepoužije.
+    Lokálna knižnica sa preskakuje (je ručne kurátorovaná) a nie je predmetom drahého scene-scan.
+    Každý ostatný klip sa meria raz, najviac max_klipov na volanie."""
     con.execute("CREATE TABLE IF NOT EXISTS strihy_zmerane(id TEXT PRIMARY KEY, n INTEGER)")
     done = {r[0] for r in con.execute("SELECT id FROM strihy_zmerane")}
-    todo = [r for r in con.execute("SELECT id, subor FROM klipy") if r["id"].lower() not in done][:max_klipov]
+    # Hotové klipy z lokálnej knižnice sú používateľom vybrané; neopakuj na nich drahý scene-scan pri každom renderi.
+    todo = [r for r in con.execute("SELECT id, subor FROM klipy WHERE zdroj != 'library'") if r["id"].lower() not in done][:max_klipov]
     for r in todo:
         f = absf(r["subor"])
         if not f.exists():
@@ -1572,9 +1677,9 @@ def nezmerane(con: sqlite3.Connection) -> set[str]:
     except sqlite3.Error:
         return set()
     out = {r[0].lower() for r in con.execute(
-        "SELECT id FROM klipy WHERE zdroj != 'vlastne' AND lower(id) NOT IN (SELECT id FROM kvalita_zmerane)")}
+        "SELECT id FROM klipy WHERE zdroj NOT IN ('vlastne','library') AND lower(id) NOT IN (SELECT id FROM kvalita_zmerane)")}
     out |= {r[0].lower() for r in con.execute(
-        "SELECT id FROM klipy WHERE zdroj != 'vlastne' AND (ext_json IS NULL OR ext_json = '')")}
+        "SELECT id FROM klipy WHERE zdroj NOT IN ('vlastne','library') AND (ext_json IS NULL OR ext_json = '')")}
     return out
 
 
@@ -1598,11 +1703,34 @@ def _lb_aktivne(cfg: dict) -> bool:
 
 
 def _audio_piesne(cfg: dict, song: str) -> Path | None:
+    """Find the song audio using the same rules as the Beat Editor.
+
+    Older code only recognized audio.wav/audio.mp3/...; the editor also supports
+    files with descriptive names. Keep render-time beat detection consistent.
+    """
+    try:
+        import beat_editor
+    except ImportError:
+        return None
+    try:
+        return beat_editor.audio_path(Path(cfg.get("_dir", ROOT)), cfg, song)
+    except (beat_editor.BeatEditorError, OSError, ValueError):
+        return None
+
+
+def _song_meta_for_beats(cfg: dict, song: str) -> dict:
+    """Načíta len rytmické polia song.yaml; bez závislosti na hlavnom render module."""
     d = Path(cfg.get("_dir", ROOT)) / ((cfg.get("paths") or {}).get("songs") or "songs") / song
-    for ext in ("wav", "mp3", "m4a", "flac"):
-        if (d / f"audio.{ext}").exists():
-            return d / f"audio.{ext}"
-    return None
+    f = d / "song.yaml"
+    if not f.is_file():
+        return {}
+    try:
+        import yaml
+        data = yaml.safe_load(f.read_text(encoding="utf-8-sig")) or {}
+        return data if isinstance(data, dict) else {}
+    except Exception as exc:  # noqa: BLE001
+        print(f"  ! {song}: song.yaml sa nedá načítať pre beat grid ({exc}); použijem auto-detekciu")
+        return {}
 
 
 def _zostrih_variantu(cfg: dict, con: sqlite3.Connection, pk: "Picker", v: dict, niche: str, dur: float, base: Path,
@@ -1615,7 +1743,17 @@ def _zostrih_variantu(cfg: dict, con: sqlite3.Connection, pk: "Picker", v: dict,
     zn = ZS.nastavenie(cfg)
     vid = v.get("video_id", "?")
     zaber_s = float((v.get("style") or {}).get("strih_s") or zn["zaber_s"])
-    doby = ZS.doby_hudby(_audio_piesne(cfg, v.get("song", "")), float(v.get("start", 0)), dur) if build else None
+    beat_meta = _song_meta_for_beats(cfg, v.get("song", ""))
+    beat_start = float(v.get("start", 0))
+    doby = ZS.doby_hudby(_audio_piesne(cfg, v.get("song", "")), beat_start, dur, beat_meta) if build else None
+    if build and doby:
+        import beats as _beats
+        manual_in_excerpt = _beats.grid_from_markers(beat_meta.get("manual_beat_markers_s"), beat_start, dur)
+        has_bpm_anchor = bool(float(beat_meta.get("bpm") or 0) > 0 and
+                              beat_meta.get("prvy_doch_s", beat_meta.get("first_beat_s")) is not None)
+        beat_source = ("ručné markery" if len(manual_in_excerpt) >= 3 else
+                       "BPM + prvý beat" if has_bpm_anchor else "automatická detekcia")
+        print(f"  · {vid}: beat grid {beat_source}, {len(doby)} dôb v úryvku")
     plan = ZS.plan_strihov(dur, zaber_s, zn["prvy_s"], doby, zn["max_zaberov"])
     potreba = len(plan) + 2
     if zostava > 1:   # malý katalóg: každé video z dávky dostane svoj diel (zvyšok strihov dajú druhé výrezy klipov)
@@ -1759,10 +1897,12 @@ ZLOG_FIELDS = ["video_id", "datum", "nika", "strih", "zaber_typ", "pocet_zaberov
 
 def apply_to_variants(cfg: dict, variants: list[dict], record: bool = True, db: Path | None = None,
                       log_csv: Path | None = None, build: bool = True, uz_v_davke: list[dict] | None = None) -> list[dict]:
-    """Volá lavide.py render: zábery variantov nahradí výberom z katalógu (podľa niky riadku captions.csv).
-    Strih (jeden / dva / rytmus) sa strieda po variantoch; viac záberov sa spojí do jedného videa (montáž), ktoré
-    lavide.py použije ako klip. Do variantu aj do strategy/zabery-log.csv sa zapíše strih, typ záberu a použité klipy.
-    Bez katalógu alebo bez použiteľných klipov vráti varianty bez zmeny."""
+    """Vyberie zábery výhradne z už existujúceho katalógu a prípadne z nich zostaví montáže.
+
+    Táto funkcia je súčasť renderovania a zámerne nikdy nesťahuje ani neimportuje assety.
+    Získavanie záberov patrí do samostatných príkazov (library-import, import, priprav, archive, stiahni).
+    Bez katalógu alebo bez použiteľných klipov vráti varianty bez zmeny.
+    """
     base = Path(cfg.get("_dir", ROOT))
     dbp = db or (base / "footage" / "katalog" / "katalog.sqlite")
     if not variants:
@@ -1778,7 +1918,7 @@ def apply_to_variants(cfg: dict, variants: list[dict], record: bool = True, db: 
     except Exception as e:  # noqa: BLE001  kontrola nesmie zhodiť render
         print(f"  ! kontrola strihov zlyhala ({e})")   # ľudia v zábere: nikdy (len ambientné zábery)
     if _lb_aktivne(cfg):   # letterbox potrebuje celý zdroj: klipy už orezané na 9:16 sa nepoužijú (vlastné zvislé idú s pruhmi)
-        excl |= {r[0].lower() for r in con.execute("SELECT id FROM klipy WHERE vyska > sirka AND zdroj != 'vlastne'")}
+        excl |= {r[0].lower() for r in con.execute("SELECT id FROM klipy WHERE vyska > sirka AND zdroj NOT IN ('vlastne','library')")}
         excl |= nekvalitne_klipy(cfg, con) - schvalene_ano(con)   # tá istá (jediná) kontrola kvality ako pri sťahovaní; ÁNO ju prebije
 
     def make_picker() -> Picker:
@@ -1786,35 +1926,10 @@ def apply_to_variants(cfg: dict, variants: list[dict], record: bool = True, db: 
                       potvrdit=zc.get("potvrdit_zdroje") or [], vlastne_podiel=float(zc.get("vlastne_podiel", 1 / OWN_EVERY)),
                       kapelove_niky=zc.get("kapelove_niky"), zaloha_penalta=float(zc.get("zaloha_penalta", 0.8)),
                       stock_podiel=float(zc.get("stock_podiel", 0.2)), jeden_film=bool(zc.get("jeden_film", True)),
-                      film_prieskum=float(zc.get("film_prieskum", 0.15)))
+                      film_prieskum=float(zc.get("film_prieskum", 0.15)),
+                      kniznica_podiel=float(zc.get("kniznica_podiel", 1.0)))
     pk = make_picker()
     odstup = int(zc.get("ucet_znovu_po_dni", 0))   # 0 = ten istý kúsok na tom istom účte nikdy znova
-    if build and zc.get("dopln_stock", True):
-        need: dict[str, int] = {}
-        for v in variants:
-            u = ucet_pre_niku(cfg, (v.get("caption_row") or {}).get("niche", "") or "")
-            st = v.get("style") or {}
-            nk0 = int(st.get("strih_klipy", 1) or 1)
-            if nk0 > 1:   # zostrih: ~1 záber na strih_s sekúnd + rezerva
-                d0 = max(0.5, float(v.get("end", 0)) - float(v.get("start", 0))) if "end" in v else 13.0
-                nk0 = round(d0 / float(st.get("strih_s") or 1.4)) + 2
-            need[u] = need.get(u, 0) + nk0
-        fresh = cerstve_na_ucet(cfg, con)
-        short = max([n - fresh.get(u, n) for u, n in need.items()] + [0])
-        if short > 0:  # čerstvé stock klipy cez oficiálne API (Pixabay/Pexels), len ak je kľúč; inak ostáva zásoba
-            try:
-                print(f"  málo čerstvých záberov (chýba ~{short}), sťahujem nové (najprv Internet Archive)")
-                nove = 0
-                try:
-                    import iarchiv
-                    nove = iarchiv.cmd_ia(con, pridaj=max(12, short + 6))
-                except Exception as e:  # noqa: BLE001
-                    print(f"  ! Internet Archive: {e}")
-                if nove or cmd_zaloha(con, min(60, short + 6)):
-                    cmd_sync(con)
-                    pk = make_picker()
-            except Exception as e:  # noqa: BLE001  sťahovanie nikdy nezhodí render
-                print(f"  ! sťahovanie nových záberov zlyhalo: {e}")
     if not pk.clips:   # katalóg nemá nič použiteľné: ostanú pôvodné zábery, ale zamietnuté nikdy
         veto = zamietnute(con) | {x.lower() for x in excl}
         return [v for v in variants if Path(str(v.get("clip", ""))).stem.lower() not in veto]
@@ -2063,7 +2178,7 @@ def schvalene(con: sqlite3.Connection, zdroj: str = "", nika: str = "", limit: i
     """Prehľad schválených záberov (hlas ÁNO) pre panel: zoznam s filtrom podľa zdroja a niky + počty podľa zdroja
     (ÁNO / NIE / čaká), aby bolo vidieť, odkiaľ zábery v hlasovaní pochádzajú."""
     rows = [r for r in con.execute(f"SELECT * FROM klipy WHERE hlas=1 AND {zdroj_sql()} ORDER BY hlas_cas DESC")]
-    druh = lambda r: "vlastne" if r["zdroj"] == "vlastne" else ("archive" if r["zdroj"] == "archive" else "stock")  # noqa: E731
+    druh = lambda r: r["zdroj"] if r["zdroj"] in ("vlastne", "archive", "library") else "stock"  # noqa: E731
     out = [{"id": r["id"], "druh": druh(r), "zdroj": r["zdroj"], "poskytovatel": r["poskytovatel"] or "",
             "niky": sorted(all_niches(r)), "film": r["rodic"] or "", "cas": r["hlas_cas"] or "",
             "rozmer": f"{r['sirka']}x{r['vyska']}"} for r in rows]
@@ -2080,70 +2195,129 @@ def schvalene(con: sqlite3.Connection, zdroj: str = "", nika: str = "", limit: i
 
 
 def counts(con: sqlite3.Connection) -> dict:
-    r = con.execute("SELECT COUNT(*) n, SUM(hlas=1) a, SUM(hlas=0) nie, SUM(hlas IS NULL) z, SUM(zdroj='vlastne') v FROM klipy "
-                      f"WHERE {zdroj_sql()}").fetchone()
+    r = con.execute("SELECT COUNT(*) n, SUM(hlas=1) a, SUM(hlas=0) nie, SUM(hlas IS NULL) z, "
+                    "SUM(zdroj='vlastne') v, SUM(zdroj='library') l FROM klipy "
+                    f"WHERE {zdroj_sql()}").fetchone()
     # „zostáva“ = len to, čo sa naozaj ukáže v hlasovaní (bez klipov vyradených filtrom kvality, farby, ľudí a obsahu)
     try:
         zostava = sum(1 for c in all_clips(con) if c["hlas"] is None)
     except sqlite3.Error:
         zostava = r["z"] or 0
-    return {"spolu": r["n"] or 0, "ano": r["a"] or 0, "nie": r["nie"] or 0, "zostava": zostava, "vlastne": r["v"] or 0}
+    return {"spolu": r["n"] or 0, "ano": r["a"] or 0, "nie": r["nie"] or 0, "zostava": zostava,
+            "vlastne": r["v"] or 0, "kniznica": r["l"] or 0}
 
 
-PAGE = """<!doctype html><html lang="sk"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>LaVide – zábery</title><style>
-body{margin:0;background:#111;color:#eee;font:15px system-ui,sans-serif;display:flex;flex-direction:column;align-items:center}
-#top{padding:10px;opacity:.8}#wrap{position:relative;height:72vh;max-width:96vw;aspect-ratio:9/16;background:#000;border-radius:12px;overflow:hidden}
-video{width:100%;height:100%;object-fit:contain;background:#000}#info{max-width:560px;text-align:center;padding:8px;font-size:13px;opacity:.75}
-#btns{display:flex;gap:14px;margin:8px}button{font-size:20px;padding:14px 30px;border:0;border-radius:10px;cursor:pointer}
-#no{background:#c0392b;color:#fff}#yes{background:#27ae60;color:#fff}#undo{background:#444;color:#ddd;font-size:15px}
-#keys{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;max-width:680px;padding:0 8px 6px;font-size:13px}.k{background:#222;border-radius:6px;padding:4px 9px}.k b{color:#fff;background:#444;border-radius:4px;padding:1px 6px}.k.y b{background:#27ae60}.k.n b{background:#c0392b}
-#wrap.fy{box-shadow:0 0 0 6px #27ae60}#wrap.fn{box-shadow:0 0 0 6px #c0392b}#wrap.fs{box-shadow:0 0 0 6px #888}
-#chips{display:flex;flex-wrap:wrap;gap:6px;justify-content:center;max-width:620px}.chip{padding:5px 10px;border-radius:14px;background:#333;cursor:pointer;font-size:13px}
-.chip.on{background:#2980b9}#done{display:none;padding:40px;text-align:center}</style>
-<div id="top"><span id="cnt"></span> · <span id="rate"></span></div>
-<div id="keys"><span class="k y"><b>D</b> ÁNO</span><span class="k n"><b>A</b> NIE</span><span class="k"><b>S</b> preskočiť</span><span class="k"><b>W</b> späť</span><span class="k"><b>Q</b> znova</span><span class="k"><b>E</b>/medzerník pauza</span><span class="k"><b>1–9</b> niky</span><span class="k">(šípky: → áno, ← nie)</span></div>
-<div id="wrap"><video id="v" autoplay muted loop playsinline></video></div>
-<div id="zdrojb" style="font-weight:700;font-size:15px;padding:4px 12px;border-radius:12px;margin-top:6px"></div><div id="info"></div><div id="chips"></div>
-<div id="btns"><button id="no">✗ NIE</button><button id="undo">↶</button><button id="yes">✓ ÁNO</button></div>
-<div id="done"><p id="dmsg" style="font-size:18px">Zatiaľ nič na hlasovanie.</p>
-<button id="najdi" style="font-size:18px;padding:14px 26px;border:0;border-radius:10px;cursor:pointer;background:#2980b9;color:#fff">Nájsť nové zábery</button>
-<p class="sub" style="color:#999">Stiahne nových kandidátov (Internet Archive, Wikimedia Commons) a nareže tvoje videá. Trvá pár minút, potom sa tu objavia samé.</p></div>
+PAGE = """<!doctype html><html lang="sk"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>LaVide – kontrola záberov</title><style>
+:root{color-scheme:dark;--bg:#111417;--panel:#1c2025;--line:#303740;--muted:#9ba6b3;--text:#eef3f8;--blue:#2980b9;--green:#27ae60;--red:#c0392b}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 Inter,system-ui,Segoe UI,sans-serif}
+button,input{font:inherit}button{border:1px solid var(--line);border-radius:9px;padding:9px 13px;background:#222a34;color:var(--text);cursor:pointer}button:hover{border-color:#6b88a5;background:#2a3542}button:focus-visible,input:focus-visible{outline:2px solid #78bdf1;outline-offset:2px}
+#workspace{min-height:100vh;width:100%;max-width:1600px;margin:0 auto;display:flex;flex-direction:column}
+.topbar{display:flex;align-items:center;gap:12px;padding:13px 18px;border-bottom:1px solid var(--line);background:#12161c;min-height:62px}
+.brand{min-width:190px}.brand strong{display:block;font-size:16px;letter-spacing:-.02em}.brand small{display:block;color:var(--muted);font-size:11px}
+#cnt{font-weight:700;font-size:13px}.top-spacer{flex:1}.top-actions{display:flex;align-items:center;gap:7px;flex-wrap:wrap}.top-actions button{font-size:12px}
+#layout{display:grid;grid-template-columns:minmax(0,1.45fr) minmax(330px,.75fr);gap:14px;padding:14px;align-items:stretch;flex:1;min-height:0}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:13px;min-width:0;overflow:hidden}
+#review-panel{display:flex;flex-direction:column;padding:13px;gap:10px;min-height:0}
+.media-head{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}.media-meta{min-width:0}.source-badge{display:inline-flex;align-items:center;border-radius:20px;padding:4px 9px;font-weight:750;font-size:11px;background:#33475d;margin-bottom:5px}.media-info{color:var(--muted);font-size:11px;line-height:1.45;overflow-wrap:anywhere;max-width:920px}
+#wrap{position:relative;width:100%;height:min(66vh,760px);min-height:210px;display:grid;place-items:center;background:#080a0d;border:1px solid #252b34;border-radius:11px;overflow:hidden;transition:box-shadow .12s}
+#v{display:block;width:auto;height:auto;max-width:100%;max-height:100%;object-fit:contain;background:#000;border-radius:5px}
+#wrap.fy{box-shadow:inset 0 0 0 5px #25834d}#wrap.fn{box-shadow:inset 0 0 0 5px #a83c3c}#wrap.fs{box-shadow:inset 0 0 0 5px #718096}
+.media-controls{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.media-controls button{font-size:12px}.media-controls .hint{color:var(--muted);font-size:11px;margin-left:auto}
+#decision-panel{padding:16px;display:flex;flex-direction:column;gap:12px}.decision-heading h1{font-size:19px;margin:0 0 3px}.decision-heading p{color:var(--muted);font-size:12px;margin:0}.decision-actions{display:grid;grid-template-columns:1fr 1fr;gap:8px}.decision-actions button{min-height:48px;font-size:14px;font-weight:750}.decision-actions #yes{background:#1b5838;border-color:#2a8350}.decision-actions #no{background:#642828;border-color:#a34343}.decision-actions #skip{grid-column:1/-1;background:#202733}
+#undo{background:#34302a}.tag-head{display:flex;justify-content:space-between;align-items:center;gap:8px}.tag-head b{font-size:13px}.tag-head small{color:var(--muted);font-size:11px}#tagcount{color:#8fc7f5;font-weight:700;font-size:11px}
+#tagsearch{width:100%;padding:9px 10px;border:1px solid var(--line);border-radius:8px;background:#0d1116;color:var(--text)}
+.group-tabs{display:flex;gap:6px;flex-wrap:wrap}.group-tabs button{font-size:11px;padding:6px 9px}.group-tabs button.active{background:#1b3d58;border-color:#4c85b5}
+#chips{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;max-height:270px;overflow:auto;padding-right:3px}.chip{display:flex;align-items:center;gap:7px;text-align:left;min-width:0;padding:8px 9px;font-size:12px;background:#202630;border:1px solid #343d49}.chip kbd{font-size:10px;min-width:17px;text-align:center;padding:1px 3px;border-radius:4px;background:#0e141b;color:#aab8c7}.chip.on{background:#173b5b;border-color:#64a7d8;color:#fff}.chip .label{min-width:0}.tag-help{color:var(--muted);font-size:11px;line-height:1.5}.key-help{margin:0 14px 14px;color:var(--muted);font-size:11px}.key-help summary{cursor:pointer;padding:9px 0}.key-help div{padding:0 0 8px;line-height:1.8}
+#done{display:none;margin:14px;padding:26px;text-align:center;background:var(--panel);border:1px solid var(--line);border-radius:13px}#done h2{margin:0 0 6px}#done p{color:var(--muted)}#najdi{background:#215d8b;border-color:#3a83b9}
+#workspace:fullscreen{width:100vw;height:100dvh;max-width:none;background:var(--bg)}#workspace:fullscreen #layout{height:calc(100dvh - 72px);min-height:0}#workspace:fullscreen #wrap{height:100%;min-height:0}
+@media(max-width:980px){#layout{grid-template-columns:minmax(0,1fr) minmax(300px,.8fr)}#chips{grid-template-columns:1fr 1fr}}
+@media(max-width:760px){.topbar{padding:10px;flex-wrap:wrap}.brand{min-width:0;flex:1}.top-actions{width:100%;justify-content:flex-end}.top-spacer{display:none}#layout{grid-template-columns:1fr;padding:9px;gap:9px}#review-panel{padding:9px}#wrap{height:min(55vh,620px);min-height:180px}#decision-panel{padding:12px}#chips{max-height:220px}#workspace:fullscreen #layout{display:flex;flex-direction:column;height:calc(100dvh - 100px)}#workspace:fullscreen #review-panel{flex:1;min-height:0}#workspace:fullscreen #wrap{flex:1;height:auto}#workspace:fullscreen #decision-panel{flex:0 0 auto;max-height:42vh;overflow:auto}}
+</style></head><body>
+<div id="workspace">
+<header class="topbar"><div class="brand"><strong>LaVide · Kontrola záberov</strong><small>Lokálna knižnica · hlasovanie a tematické štítky</small></div><div id="cnt">Načítavam…</div><div class="top-spacer"></div><div class="top-actions"><button id="audio" type="button" onclick="toggleMute()" aria-pressed="true">Zvuk vypnutý</button><button id="fullscreen" type="button" onclick="toggleFullscreen()">⛶ Celá obrazovka</button></div></header>
+<div id="layout">
+<section id="review-panel" class="panel">
+ <div class="media-head"><div class="media-meta"><div id="zdrojb" class="source-badge">Zdroj klipu</div><div id="info" class="media-info"></div></div><div id="progress" class="media-info"></div></div>
+ <div id="wrap"><video id="v" autoplay muted loop playsinline controls preload="metadata"></video></div>
+ <div class="media-controls"><button type="button" id="playpause" onclick="togglePlayback()">⏸ Pauza</button><button type="button" onclick="restartClip()">↺ Od začiatku</button><button type="button" id="audio-inline" onclick="toggleMute()" aria-pressed="true">Zvuk vypnutý</button><span class="hint">Nastavenie zvuku platí pre všetky ďalšie klipy aj ďalšie otvorenia hlasovania.</span></div>
+</section>
+<aside id="decision-panel" class="panel">
+ <div class="decision-heading"><h1>Je tento záber použiteľný?</h1><p>Hodnoť obsah a náladu klipu, nie iba technickú kvalitu. Ak si nie si istý, preskoč ho.</p></div>
+ <div class="decision-actions"><button id="no" type="button">✕ NIE · nevhodný</button><button id="yes" type="button">✓ ÁNO · použiť</button><button id="undo" type="button">↶ Vrátiť posledné rozhodnutie</button><button id="skip" type="button">Preskočiť bez hlasu · S</button></div>
+ <div class="tag-head"><b>Tematické štítky</b><span id="tagcount">0 vybraných</span></div>
+ <p class="tag-help">Vyber iba témy, ktoré záber naozaj vystihujú. Štítky pomáhajú autocutu nájsť vhodné zábery; ÁNO/NIE hodnotí celkovú použiteľnosť.</p>
+ <input id="tagsearch" type="search" placeholder="Filtrovať štítky…" autocomplete="off" aria-label="Filtrovať tematické štítky">
+ <div class="group-tabs"><button type="button" class="active" data-group="all">Všetky</button><button type="button" data-group="life">Každodennosť</button><button type="button" data-group="mood">Nálada</button><button type="button" data-group="music">Hudba</button></div>
+ <div id="chips" aria-label="Tematické štítky"></div>
+ <div class="tag-help">Klávesy: D = ÁNO · A = NIE · S = preskočiť · W = späť · 1–9 / 0 = štítky.</div>
+</aside>
+</div>
+<details class="key-help"><summary>Všetky klávesové skratky a pravidlá hlasovania</summary><div><b>D / →</b> ÁNO · <b>A / ←</b> NIE · <b>S</b> preskočiť bez uloženia hlasu · <b>W / U</b> vrátiť rozhodnutie · <b>Q</b> od začiatku · <b>E / medzerník</b> pauza · <b>M</b> zvuk zapnúť/vypnúť · <b>F</b> celá obrazovka · <b>1–9, 0</b> tematické štítky · <b>Esc</b> ukončí fullscreen. Klip sa predvolene prehráva potichu; zvuk sa zapne iba po vedomom stlačení tlačidla.</div></details>
+<div id="done"><h2>Všetky dostupné zábery sú skontrolované</h2><p id="dmsg">Zatiaľ nič na hlasovanie.</p><div style="display:flex;justify-content:center;gap:8px;flex-wrap:wrap"><button id="reload" type="button">Znova načítať čakajúce zábery</button><button id="najdi" type="button">Importovať / obnoviť lokálnu knižnicu</button></div><p class="tag-help">Preskočené klipy ostávajú bez hlasu a zobrazia sa pri ďalšom načítaní. Import iba zaeviduje hotové klipy z footage/library; nič nesťahuje, nestrihá ani neprekóduje.</p></div>
+</div>
 <script>
-const NIKY=__NIKY__;let q=[],cur=null,hist=[],sel=new Set(),t0=0,done=0,start=Date.now();
+const NIKY=__NIKY__;
+const LABELS=__NIKY_LABELS__;
+const GROUPS={introvert:'life',rano_po:'life',piatok_vecer:'life',situationship:'life',red_flags:'life',skuskove:'life',zly_den:'mood',silvester:'mood',muzikanti:'music',sk_cz_hudba:'music'};
+let q=[],cur=null,hist=[],sel=new Set(),t0=0,done=0,skipped=0,failedMedia=0,activeGroup='all';
+const AUDIO_PREF_KEY='lavide.review.audio-enabled.v1';
+const LEGACY_AUDIO_PREF_KEY='lavide.footage-review.muted.v1';
+let audioMuted=true;
+try{const shared=localStorage.getItem(AUDIO_PREF_KEY);audioMuted=shared!==null?shared!=='true':localStorage.getItem(LEGACY_AUDIO_PREF_KEY)!=='false'}catch(e){}
 const $=id=>document.getElementById(id);
-NIKY.forEach((n,i)=>{const c=document.createElement('span');c.className='chip';c.textContent=(i<9?(i+1)+' ':'')+n;c.onclick=()=>tog(n,c);c.dataset.n=n;$('chips').appendChild(c)});
-function tog(n,c){sel.has(n)?sel.delete(n):sel.add(n);c.classList.toggle('on');if(cur)cur.sel=[...sel]}
-async function load(){const r=await fetch('/api/front');const j=await r.json();q=j.front;stav=j.stav;$('cnt').textContent=`${j.stav.ano} áno · ${j.stav.nie} nie · ${j.stav.zostava} čaká`;next()}
+function renderChips(){const term=$('tagsearch').value.trim().toLocaleLowerCase('sk');const items=NIKY.filter(n=>(activeGroup==='all'||GROUPS[n]===activeGroup)&&(!term||n.toLocaleLowerCase('sk').includes(term)||(LABELS[n]||'').toLocaleLowerCase('sk').includes(term)));
+ $('chips').innerHTML=items.map(n=>{const i=NIKY.indexOf(n),key=i===9?'0':String(i+1);return `<button type="button" class="chip ${sel.has(n)?'on':''}" data-n="${n}" aria-pressed="${sel.has(n)}" onclick="toggleTag('${n}')"><kbd>${key}</kbd><span class="label">${LABELS[n]||n}</span></button>`}).join('')||'<p class="tag-help">Nenašli sa žiadne štítky.</p>';
+ $('tagcount').textContent=sel.size+' vybraných';}
+function toggleTag(n){if(!cur)return;sel.has(n)?sel.delete(n):sel.add(n);cur.sel=[...sel];cur.niky=[...sel].join(',');renderChips()}
+$('tagsearch').addEventListener('input',renderChips);
+document.querySelectorAll('[data-group]').forEach(b=>b.addEventListener('click',()=>{activeGroup=b.dataset.group;document.querySelectorAll('[data-group]').forEach(x=>x.classList.toggle('active',x===b));renderChips()}));
+function applyAudioPreference(){const v=$('v'),label=audioMuted?'Zvuk vypnutý':'Zvuk zapnutý';v.muted=audioMuted;v.defaultMuted=audioMuted;['audio','audio-inline'].forEach(id=>{const b=$(id);if(b){b.textContent=label;b.setAttribute('aria-pressed',String(audioMuted))}})}
+function saveAudioPreference(){try{localStorage.setItem(AUDIO_PREF_KEY,String(!audioMuted));localStorage.setItem(LEGACY_AUDIO_PREF_KEY,String(audioMuted))}catch(e){}}
+function toggleMute(){audioMuted=!audioMuted;saveAudioPreference();applyAudioPreference();}
+function setAudioMuted(muted,persist=true){audioMuted=!!muted;if(persist)saveAudioPreference();applyAudioPreference()}
+window.addEventListener('storage',e=>{if(e.key===AUDIO_PREF_KEY){audioMuted=e.newValue!=='true';applyAudioPreference()}});
+window.addEventListener('focus',()=>{try{const shared=localStorage.getItem(AUDIO_PREF_KEY);if(shared!==null){audioMuted=shared!=='true';applyAudioPreference()}}catch(e){}});
+let parentPaused=false;
+function pauseForParentReview(){parentPaused=true;const v=$('v');if(v)v.pause()}
+function resumeForParentReview(){parentPaused=false;const v=$('v');if(!v||!cur||document.hidden||!document.hasFocus())return;applyAudioPreference();v.play().catch(()=>{$('info').textContent='Prehrávanie sa nepodarilo obnoviť. Stlač Prehrať.';syncPlaybackButton()})}
+function resumeQueueFromParent(){parentPaused=false;load()}
+// Also persist changes made through the video's native controls, not only our button.
+$('v').addEventListener('volumechange',()=>{const nextMuted=!!$('v').muted;if(nextMuted!==audioMuted){audioMuted=nextMuted;saveAudioPreference();applyAudioPreference();}});
+async function toggleFullscreen(){const el=$('workspace');try{if(document.fullscreenElement)await document.exitFullscreen();else if(el.requestFullscreen)await el.requestFullscreen();else alert('Celá obrazovka nie je v tomto prehliadači podporovaná.')}catch(e){$('info').textContent='Fullscreen sa nepodaril: '+e.message}}
+document.addEventListener('fullscreenchange',()=>{$('fullscreen').textContent=document.fullscreenElement?'⛶ Ukončiť fullscreen':'⛶ Celá obrazovka'});
+function syncPlaybackButton(){const v=$('v'),b=$('playpause');if(b)b.textContent=v.paused?'▶ Prehrať':'⏸ Pauza'}
+$('v').addEventListener('play',syncPlaybackButton);$('v').addEventListener('pause',syncPlaybackButton);$('v').addEventListener('ended',syncPlaybackButton);
+function togglePlayback(){const v=$('v');if(v.paused){v.play().then(syncPlaybackButton).catch(()=>{$('info').textContent='Prehrávanie zablokoval prehliadač. Stlač Prehrať ešte raz.';syncPlaybackButton()})}else{v.pause();syncPlaybackButton()}}
+function restartClip(){const v=$('v');v.currentTime=0;v.play().then(syncPlaybackButton).catch(()=>{$('info').textContent='Prehrávanie zablokoval prehliadač. Stlač Prehrať.';syncPlaybackButton()})}
+async function load(){try{const r=await fetch('/api/front');if(!r.ok)throw new Error('HTTP '+r.status);const j=await r.json();q=j.front||[];stav=j.stav||{ano:0,nie:0,zostava:0};$('cnt').textContent=`${stav.ano} áno · ${stav.nie} nie · ${stav.zostava} čaká`;next()}catch(e){$('cnt').textContent='Nepodarilo sa načítať frontu';$('info').textContent=e.message}}
 let stav={ano:0,nie:0};
-$('najdi').onclick=()=>{if(parent!==window&&parent.run){parent.run('zabery');$('dmsg').textContent='Hľadám nové zábery … (priebeh vpravo dole)'}else alert('Spusti zabery.bat alebo tlačidlo v ovládacom paneli.')};
-function flash(c){const w=$('wrap');w.className=c;setTimeout(()=>w.className='',160)}
-function rate(){const m=(Date.now()-start)/60000;$('rate').textContent=done?`${done} hlasov · ${(done/Math.max(m,.2)).toFixed(0)}/min`:''}
-function zdrojOdznak(c){const z=c.zdroj==='vlastne'?['Vlastný záber','#2e7d32']:c.zdroj==='archive'?['Archív (Internet Archive)','#1565c0']:['Stock: '+(c.poskytovatel||c.zdroj),'#c62828'];const b=$('zdrojb');b.textContent=z[0];b.style.background=z[1]}
-function next(){cur=q.shift();t0=Date.now();if(!cur){$('wrap').style.display='none';$('btns').style.display='none';$('done').style.display='block';
- $('dmsg').textContent=(stav.ano+stav.nie)?`Všetko odhlasované (${stav.ano} áno, ${stav.nie} nie). Ďalšie nájdeš tlačidlom nižšie.`:'Zatiaľ nič na hlasovanie.';return}
- $('wrap').style.display='';$('btns').style.display='';$('done').style.display='none';
- $('v').onloadedmetadata=()=>{const v=$('v');if(v.videoWidth&&v.videoHeight)$('wrap').style.aspectRatio=v.videoWidth+'/'+v.videoHeight};$('v').onerror=()=>{if(cur){const c=cur;cur=null;seen.add(c.id);next()}};$('v').src='/video/'+encodeURIComponent(cur.id);$('v').load();sel=new Set((cur.niky||'').split(',').filter(Boolean));cur.sel=[...sel];
- document.querySelectorAll('.chip').forEach(c=>c.classList.toggle('on',sel.has(c.dataset.n)));
- zdrojOdznak(cur);$('info').textContent=`${cur.id} · ${cur.zdroj}/${cur.poskytovatel||''} · hľadanie: ${cur.hladanie||'-'} · model P(áno) ${Math.round(cur.p*100)} % · stock ${cur.stock}${cur.film?` · film ${cur.film} skóre ${Math.round(cur.film_skore*100)} % (${cur.film_hlasov} hlasov)`:''} · ${cur.licencia||''} ${cur.autor||''}`}
+$('najdi').onclick=()=>{if(parent!==window&&parent.run){parent.run('library-import');$('dmsg').textContent='Importujem lokálnu knižnicu… (priebeh v Pipeline)'}else alert('Spusti: python zabery.py library-import')};
+$('reload').onclick=()=>{seen.clear();skipped=0;done=0;load()};
+function flash(c){const w=$('wrap');w.className=c;setTimeout(()=>w.className='',180)}
+function zdrojOdznak(c){const z=c.zdroj==='library'?['Lokálna knižnica','#6c5ce7']:c.zdroj==='vlastne'?['Vlastný záber','#2e7d32']:c.zdroj==='archive'?['Archív','#1565c0']:['Stock: '+(c.poskytovatel||c.zdroj),'#a35432'];$('zdrojb').textContent=z[0];$('zdrojb').style.background=z[1]}
+function next(){const v=$('v');v.pause();applyAudioPreference();
+ cur=q.shift();t0=Date.now();if(!cur){v.removeAttribute('src');v.load();$('layout').style.display='none';$('done').style.display='block';$('dmsg').textContent=((stav.ano+stav.nie)?`Všetky dostupné zábery sú odhlasované (${stav.ano} áno, ${stav.nie} nie).`:'Zatiaľ nie sú zábery na hlasovanie.')+(skipped?` Preskočené bez hlasu: ${skipped}; pri ďalšom načítaní sa vrátia do fronty.`:'')+(failedMedia?` Nepodarilo sa prehrať ${failedMedia} klipov; v tejto relácii sa znova nevrátia.`:'');return}
+ $('layout').style.display='grid';$('done').style.display='none';$('playpause').textContent='⏸ Pauza';
+ v.onloadedmetadata=()=>{applyAudioPreference();if(!parentPaused&&!document.hidden&&document.hasFocus())v.play().then(syncPlaybackButton).catch(()=>{$('info').textContent+=' · Prehrávanie zablokoval prehliadač; stlač Prehrať.';syncPlaybackButton()})};v.onerror=()=>{if(cur){const c=cur;cur=null;seen.add(c.id);failedMedia++;done++;next();$('progress').textContent=`V tejto relácii: ${done} rozhodnutí · neprehrateľné: ${failedMedia}`}};
+ sel=new Set((cur.niky||'').split(',').filter(Boolean));cur.sel=[...sel];activeGroup='all';$('tagsearch').value='';document.querySelectorAll('[data-group]').forEach(x=>x.classList.toggle('active',x.dataset.group==='all'));renderChips();
+ v.src='/video/'+encodeURIComponent(cur.id);v.load();zdrojOdznak(cur);
+ $('info').textContent=`${cur.id} · ${cur.zdroj}${cur.poskytovatel?' / '+cur.poskytovatel:''} · hľadanie: ${cur.hladanie||'–'} · odhad vhodnosti: ${Math.round(cur.p*100)} %${cur.film?' · kolekcia '+cur.film:''} · ${cur.licencia||''} ${cur.autor||''}`;
+ $('progress').textContent=`V tejto relácii: ${done} rozhodnutí${failedMedia?` · neprehrateľné: ${failedMedia}`:''}`;}
 const seen=new Set();
-async function refill(){const r2=await fetch('/api/front');const f=(await r2.json()).front;q=q.concat(f.filter(x=>x.id!==cur?.id&&!seen.has(x.id)&&!q.some(y=>y.id===x.id)))}
-async function send(h,skip){if(!cur)return;const c=cur;const ms=Date.now()-t0;
- flash(skip?'fs':h?'fy':'fn');cur=null;
- if(skip){q.push(c);fetch('/api/hlas',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:c.id,preskoc:true,ms,p:c.p})});next();return}
- hist.push(c);seen.add(c.id);done++;rate();next();
- const r=await fetch('/api/hlas',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:c.id,hlas:h,niky:c.sel||[],ms,p:c.p})});
- const j=await r.json();$('cnt').textContent=`${j.ano} áno · ${j.nie} nie · ${j.zostava} čaká`;if(q.length<5)refill().then(()=>{if(!cur&&q.length)next()})}
-async function undo(){const c=hist.pop();if(!c)return;done=Math.max(0,done-1);rate();await fetch('/api/hlas',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:c.id,hlas:null})});
- seen.delete(c.id);if(cur)q.unshift(cur);cur=null;q.unshift(c);$('wrap').style.display='';$('btns').style.display='';$('done').style.display='none';next()}
-$('yes').onclick=()=>send(1);$('no').onclick=()=>send(0);$('undo').onclick=undo;
-document.onkeydown=e=>{if(e.ctrlKey||e.metaKey||e.altKey)return;const k=e.key.toLowerCase();
- if(k==='d'||k==='arrowright')send(1);else if(k==='a'||k==='arrowleft')send(0);else if(k==='s')send(null,true);
- else if(k==='w'||k==='u')undo();else if(k==='q'){const v=$('v');v.currentTime=0;v.play()}
- else if(k==='e'||k===' '){const v=$('v');v.paused?v.play():v.pause();e.preventDefault()}
- else if(/^[1-9]$/.test(k)){const c=document.querySelectorAll('.chip')[+k-1];if(c)tog(c.dataset.n,c)}};
+async function refill(){const r2=await fetch('/api/front');const f=(await r2.json()).front||[];q=q.concat(f.filter(x=>x.id!==cur?.id&&!seen.has(x.id)&&!q.some(y=>y.id===x.id)))}
+async function send(h,skip){if(!cur)return;const c=cur,ms=Date.now()-t0;flash(skip?'fs':h?'fy':'fn');cur=null;
+ if(skip){seen.add(c.id);skipped++;done++;fetch('/api/hlas',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:c.id,preskoc:true,ms,p:c.p})}).catch(()=>{});next();if(q.length<5)refill().then(()=>{if(!cur&&q.length)next()});return}
+ hist.push(c);seen.add(c.id);done++;next();
+ try{const r=await fetch('/api/hlas',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:c.id,hlas:h,niky:c.sel||[],ms,p:c.p})});const j=await r.json();stav=j;$('cnt').textContent=`${j.ano} áno · ${j.nie} nie · ${j.zostava} čaká`;if(q.length<5)refill().then(()=>{if(!cur&&q.length)next()})}catch(e){$('info').textContent='Uloženie hlasu zlyhalo: '+e.message}}
+async function undo(){const c=hist.pop();if(!c)return;done=Math.max(0,done-1);try{await fetch('/api/hlas',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:c.id,hlas:null})})}catch(e){}
+ seen.delete(c.id);if(cur)q.unshift(cur);cur=null;q.unshift(c);next()}
+$('yes').onclick=()=>send(1);$('no').onclick=()=>send(0);$('skip').onclick=()=>send(null,true);$('undo').onclick=undo;
+document.onkeydown=e=>{if(e.ctrlKey||e.metaKey||e.altKey)return;const target=e.target;if(target&&(/INPUT|TEXTAREA|SELECT/.test(target.tagName)||target.isContentEditable))return;const k=e.key.toLowerCase();
+ if(k==='d'||k==='arrowright')send(1);else if(k==='a'||k==='arrowleft')send(0);else if(k==='s')send(null,true);else if(k==='w'||k==='u')undo();else if(k==='q')restartClip();else if(k==='e'||k===' '){togglePlayback();e.preventDefault()}else if(k==='m')toggleMute();else if(k==='f')toggleFullscreen();else if(/^[1-9]$/.test(k))toggleTag(NIKY[+k-1]);else if(k==='0')toggleTag(NIKY[9])};
+document.addEventListener('visibilitychange',()=>{if(document.hidden)$('v').pause()});window.addEventListener('blur',()=>$('v').pause());
 load();
-</script></html>"""
+</script></body></html>"""
 
 
 def send_file(h, f: Path, ctype: str = "video/mp4") -> None:
@@ -2178,8 +2352,43 @@ def send_json(h, obj, code: int = 200) -> None:
     h.send_header("Content-Length", str(len(b))); h.end_headers(); h.wfile.write(b)
 
 
-def page_html() -> bytes:
-    return PAGE.replace("__NIKY__", json.dumps(list(NICHE_RULES))).encode()
+def page_html(embedded: bool = False) -> bytes:
+    labels = {
+        "introvert": "Samota / introvert", "rano_po": "Ráno po", "piatok_vecer": "Piatkový večer",
+        "situationship": "Vzťahy", "red_flags": "Správy / red flags", "zly_den": "Daždivý alebo zlý deň",
+        "skuskove": "Škola / skúškové", "silvester": "Silvester", "muzikanti": "Hudobníci a nástroje",
+        "sk_cz_hudba": "SK/CZ hudobná scéna",
+    }
+    page = PAGE.replace("__NIKY__", json.dumps(list(NICHE_RULES), ensure_ascii=False)).replace(
+        "__NIKY_LABELS__", json.dumps(labels, ensure_ascii=False)
+    )
+    if embedded:
+        embedded_css = """
+/* Embedded in LaVide workspace: use host palette and remove duplicate outer app chrome. */
+body.embedded{background:transparent;color:var(--text);font-family:Inter,system-ui,Segoe UI,sans-serif}
+body.embedded #workspace{max-width:none;min-height:0}
+body.embedded .topbar{display:none}
+body.embedded #layout{grid-template-columns:minmax(0,1.48fr) minmax(270px,.72fr);padding:0;gap:12px}
+body.embedded #wrap{height:min(62vh,680px);min-height:250px}
+body.embedded .key-help{display:none}
+body.embedded #done{margin:0}
+body.embedded .panel{border-color:#303b47;background:#171d24;box-shadow:0 10px 24px #0002}
+body.embedded button{border-radius:9px;font-weight:650;transition:filter .14s,border-color .14s}
+body.embedded button:hover{filter:brightness(1.09)}
+body.embedded button:focus-visible,input:focus-visible{outline:2px solid #8cc9ff;outline-offset:2px}
+body.embedded .chip{background:#202832;border-color:#354252}
+body.embedded .chip.on{background:#173b5b;border-color:#65aeea}
+body.embedded #tagsearch{background:#10151b;border-color:#3a4653}
+body.embedded .group-tabs button.active{background:#263e54;border-color:#5a8eb8}
+body.embedded #audio[aria-pressed="false"],body.embedded #audio-inline[aria-pressed="false"]{background:#164f38;border-color:#287b55}
+body.embedded #audio[aria-pressed="true"],body.embedded #audio-inline[aria-pressed="true"]{background:#26323e;border-color:#3a4653}
+body.embedded .decision-actions #yes{background:#164f38;border-color:#287b55}
+body.embedded .decision-actions #no{background:#5b292d;border-color:#8a4148}
+@media(max-width:760px){body.embedded #layout{grid-template-columns:1fr;padding:0;gap:9px}body.embedded #wrap{height:min(55vh,600px);min-height:190px}}
+"""
+        page = page.replace("</style>", embedded_css + "</style>", 1)
+        page = page.replace("<body>", '<body class="embedded">', 1)
+    return page.encode()
 
 
 def handle_get(h, path: str, db: Path | None = None) -> bool:
@@ -2347,12 +2556,13 @@ TARGET_OWN = 8
 def cmd_stav(con: sqlite3.Connection) -> str:
     rows = all_clips(con)
     m = Skore(con, rows)
-    lines = ["nika            vlastné  schválené  čaká  spolu"]
+    lines = ["nika            vlastné  knižnica  schválené  čaká  spolu"]
     gaps = []
     for niche in NICHE_RULES:
         rs = [r for r in rows if niche in (r["niky"] or "").split(",") and r["hlas"] != 0]
         own = sum(r["zdroj"] == "vlastne" for r in rs)
-        lines.append(f"{niche:15s} {own:7d} {sum(r['hlas'] == 1 for r in rs):10d} {sum(r['hlas'] is None for r in rs):5d} {len(rs):6d}")
+        library = sum(r["zdroj"] == "library" for r in rs)
+        lines.append(f"{niche:15s} {own:7d} {library:9d} {sum(r['hlas'] == 1 for r in rs):10d} {sum(r['hlas'] is None for r in rs):5d} {len(rs):6d}")
         if own < TARGET_OWN:
             gaps.append((niche, own))
     c = counts(con)
@@ -2364,7 +2574,7 @@ def cmd_stav(con: sqlite3.Connection) -> str:
     txt = head + "\n\n" + "\n".join(lines)
     md = ["# Čo natočiť (vlastné zábery majú prednosť a najmenej pôsobia ako stock)", "",
           f"Cieľ: aspoň {TARGET_OWN} vlastných klipov na niku. Natoč mobilom na výšku, 10–60 s na záber, kľudne viac záberov v jednom videe",
-          "(skript ich sám nareže). Hoď do `footage/vlastne/<nika>/` a spusti `python zabery.py`.", "",
+          "(skript ich sám nareže). Hoď do `footage/vlastne/<nika>/` a spusti `python zabery.py import`.", "",
           "Pravidlá: bez cudzích rozpoznateľných tvárí (alebo len so súhlasom), bez fajčenia a alkoholu zblízka, bez značiek v popredí.", ""]
     for niche, own in sorted(gaps, key=lambda g: g[1]):
         md.append(f"- **{niche}** ({own}/{TARGET_OWN}): {SHOTS.get(niche, '')}")
@@ -2412,15 +2622,12 @@ def auto_tag(con: sqlite3.Connection, limit: int = 60) -> int:
 
 def main() -> None:
     cmd = sys.argv[1] if len(sys.argv) > 1 and not sys.argv[1].startswith("-") else ""
-    faza, nazov = {"import": ("rezanie", "Rezanie záberov"), "stiahni": ("stahovanie", "Sťahovanie klipov"),
+    faza, nazov = {"import": ("rezanie", "Rezanie záberov"), "library-import": ("tagovanie", "Import hotovej knižnice"),
+                   "stiahni": ("stahovanie", "Sťahovanie klipov"),
                    "archive": ("stahovanie", "Sťahovanie klipov (Internet Archive)"), "sync": ("tagovanie", "Synchronizácia katalógu"),
-                   "priprav": ("stahovanie", "Príprava záberov"), "": ("stahovanie", "Zábery (všetko)")}.get(cmd, (None, None))
+                   "priprav": ("stahovanie", "Príprava záberov")}.get(cmd, (None, None))
     if not faza:   # snimky, hodnotenie, stav, hlasuj, vyber ... nie sú dlhé behy
         return _main()
-    if cmd == "":   # všetko naraz: zámok na databázu si berie _main sám a pred hlasovaním (dlho otvorený server) ho pustí
-        with beh.beh(faza, nazov):
-            _main()
-        return
     with beh.beh(faza, nazov), fronta.db_zamok(nazov):   # spoločný zámok na databázu (panel aj príkazový riadok)
         _main()
 
@@ -2434,6 +2641,9 @@ def _main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd")
     i = sub.add_parser("import"); i.add_argument("--dlzka", type=float, default=6.0, help="dĺžka klipu v s")
+    li = sub.add_parser("library-import", help="zaeviduje hotové klipy z footage/library bez úprav videí")
+    li.add_argument("--dir", type=Path, default=ROOT / "footage" / "library", help="priečinok s hotovými klipmi")
+    li.add_argument("--min-duration", type=float, default=1.0, help="minimálna dĺžka platného videa v sekundách")
     s = sub.add_parser("stiahni"); s.add_argument("-n", type=int, default=30); s.add_argument("--niky", nargs="*")
     s.add_argument("--pauza", type=float, default=2.0)
     sub.add_parser("sync"); sub.add_parser("stav")
@@ -2446,10 +2656,13 @@ def _main() -> None:
     v = sub.add_parser("vyber"); v.add_argument("nika", nargs="?", default=""); v.add_argument("-n", type=int, default=6)
     a = ap.parse_args()
     if not a.cmd:
-        fronta.zamkni("Zábery (všetko)")
+        ap.print_help()
+        return  # bezpečný default: bez explicitného príkazu sa nič nesťahuje, neimportuje ani nespúšťa
     con = connect()
     if a.cmd == "import":
         cmd_vstup(con, _cfg()); cmd_import(con, a.dlzka)
+    elif a.cmd == "library-import":
+        cmd_import_library(con, a.dir, min_duration=max(0.0, a.min_duration))
     elif a.cmd == "stiahni":
         cmd_stiahni(con, a.n, a.pauza, a.niky)
     elif a.cmd == "archive":

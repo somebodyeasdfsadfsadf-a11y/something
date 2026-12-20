@@ -94,7 +94,7 @@ Polovica je zdroj (vlastné 0,05, Wikimedia 0,4, Pexels/Pixabay 0,7–0,75), pol
 
 ## Databáza
 
-`footage/katalog/katalog.sqlite` (v `.gitignore`, ostáva na PC). Tabuľka `klipy`: id, súbor, zdroj (vlastne / internet / stock / archive), poskytovateľ, url, autor, licencia, licencia_url, kredit (treba uviesť autora), rodič (surové video), od_s, dĺžka, rozmery, fps, jas, sýtosť, pohyb, chvenie, ostrosť, stock_skore, nálady, niky, tagy, hľadanie, hlas, ručne, vizual_skore/vizual_niky (snímky), ext_stock/ext_niky/ext_json (CLIP). Ďalej `pouzitia`, `hlasy_log`, `surove`. `stav` exportuje `katalog.csv`, ktorý môžeš nahrať do projektu na analýzu.
+`footage/katalog/katalog.sqlite` (v `.gitignore`, ostáva na PC). Tabuľka `klipy`: id, súbor, zdroj (vlastne / library / internet / stock / archive), poskytovateľ, url, autor, licencia, licencia_url, kredit (treba uviesť autora), rodič (surové video), od_s, dĺžka, rozmery, fps, jas, sýtosť, pohyb, chvenie, ostrosť, stock_skore, nálady, niky, tagy, hľadanie, hlas, ručne, vizual_skore/vizual_niky (snímky), ext_stock/ext_niky/ext_json (CLIP). Ďalej `pouzitia`, `hlasy_log`, `surove`. `stav` exportuje `katalog.csv`, ktorý môžeš nahrať do projektu na analýzu.
 
 ## Zdroje a licencie (overené 14. 12. 2026)
 
@@ -137,7 +137,7 @@ Ak je nainštalované `requirements-model.txt`, `zabery.bat` (aj tlačidlo v pan
 
 ## Zdroje, stock a film na video (2026-12-16)
 
-- Hlasovanie, katalóg aj výber berú len zdroje `vlastne`, `archive` a (ak `zabery.stock: true`) stock. Stock sa nikdy nepoužije bez CLIP kontroly a nikdy s ľuďmi/tvárou. `stock: false` ho vypne všade (údaje ostávajú).
+- Hlasovanie, katalóg aj výber poznajú zdroje `vlastne`, `library`, `archive` a (ak `zabery.stock: true`) stock. Kurátorovaná lokálna knižnica `library` sa importuje príkazom `python zabery.py library-import` a pri renderovaní sa používa bez CLIP skenovania. Stock sa nikdy nepoužije bez CLIP kontroly a nikdy s ľuďmi/tvárou. `stock: false` ho vypne všade (údaje ostávajú).
 - `zabery.stock_podiel: 0.2` = 20 % videí má stock záber, zvyšok Archive a vlastné.
 - Hľadania na Pixabay sa učia z hlasov: okrem hľadania samotného sa hodnotia aj jeho slová (slovo s ≥4 hlasmi a <20 % ÁNO vyradí všetky hľadania, ktoré ho obsahujú).
 - `zabery.jeden_film: true`: video z viacerých klipov sa strihá z jedného zdrojového filmu archívu (`rodic = ia:<id>`); ak film nemá dosť klipov, doplní sa z filmu s najpodobnejším jasom a sýtosťou. Stock má každý klip vlastný zdroj.

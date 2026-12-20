@@ -189,7 +189,8 @@ def niche_filter() -> set[str] | None:
     return fazy.active("nika", read(FAZY)) if FAZY.exists() else None
 
 
-def generate(song: str, n: int, seed: str = "", today: dt.date | None = None) -> list[dict]:
+def generate(song: str, n: int, seed: str = "", today: dt.date | None = None,
+             existing_rows: list[dict] | None = None) -> list[dict]:
     hooks = [h for h in read(HOOKS) if h.get("piesen") == song and (h.get("uryvok_text") or "").strip()
              and float(h.get("vaha") or 1) > 0]
     if not hooks:
@@ -198,7 +199,9 @@ def generate(song: str, n: int, seed: str = "", today: dt.date | None = None) ->
     tpl, styly, sady = read(TPL), read(STYLY), read(SADY)
     act_niche = niche_filter()
     ntag = {r["niche"]: r for r in read(NTAGY)}
-    caps = read(CAPS)
+    # `existing_rows` lets the moderation UI generate drafts without writing them into
+    # the active captions.csv. Approved captions remain the only rows used by the renderer.
+    caps = list(existing_rows) if existing_rows is not None else read(CAPS)
     used = {(c.get("on_screen_text"), c.get("caption")) for c in caps}
     niche_use = Counter(c.get("niche") for c in caps if c.get("song") == song)
     arm_use = Counter(c.get("caption_styl") for c in caps) + Counter(c.get("tag_set") for c in caps)

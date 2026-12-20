@@ -53,7 +53,8 @@ class TestRenderVzorkaAZvysok(unittest.TestCase):
                   mock.patch.object(lavide, "render_one", fake_render),
                   mock.patch.object(lavide, "register_batch", lambda *a: self.reg.append(a)),
                   mock.patch.object(lavide, "p", lambda cfg, k: Path(cfg["paths"][k])),
-                  mock.patch.dict(sys.modules, {"zabery": mock.Mock(auto_vstup=lambda c: None, apply_to_variants=lambda c, v, record=True: v)})]
+                  mock.patch.dict(sys.modules, {"zabery": mock.Mock(auto_vstup=mock.Mock(side_effect=AssertionError("render nesmie importovať")),
+                                                                       apply_to_variants=lambda c, v, record=True: v)})]
         (d / "build").mkdir()
         (d / "build" / "hooks.json").write_text(json.dumps([{"hook_id": "h0"}]), encoding="utf-8")
         for x in self.p:

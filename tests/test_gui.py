@@ -10,11 +10,15 @@ import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import beat_editor  # noqa: E402
 import dennik  # noqa: E402
 import dotazy  # noqa: E402
 import gui  # noqa: E402
 import lavide  # noqa: E402
+import pipeline_runs  # noqa: E402
 import zabery  # noqa: E402
+
+PROJECT = Path(__file__).resolve().parents[1]
 
 
 class TestRozober(unittest.TestCase):
@@ -157,16 +161,71 @@ class TestRadenieTem(unittest.TestCase):
             shutil.rmtree(d)
 
 
+class TestSongDiscovery(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.old_root, self.old_config = gui.ROOT, gui.CONFIG
+        gui.ROOT = self.tmp
+        gui.CONFIG = self.tmp / "config.yaml"
+
+    def tearDown(self):
+        gui.ROOT, gui.CONFIG = self.old_root, self.old_config
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_uses_configured_songs_path_and_named_audio_files(self):
+        songs_dir = self.tmp / "media" / "tracks"
+        song_dir = songs_dir / "demo"
+        song_dir.mkdir(parents=True)
+        (song_dir / "lyrics.txt").write_text("Text piesne", encoding="utf-8")
+        (song_dir / "demo-master.wav").write_bytes(b"audio")
+        (song_dir / "song.yaml").write_text("title: Demo Track\n", encoding="utf-8")
+        gui.CONFIG.write_text("paths:\n  songs: media/tracks\n", encoding="utf-8")
+
+        found = gui.songs()
+        self.assertEqual(len(found), 1)
+        self.assertEqual(found[0]["id"], "demo")
+        self.assertEqual(found[0]["nazov"], "Demo Track")
+        self.assertTrue(found[0]["audio"])
+        self.assertTrue(found[0]["lyrics"])
+        self.assertTrue(found[0]["ready"])
+        self.assertEqual(gui.song_catalog()["priecinok"], "media/tracks")
+
+    def test_audio_only_song_is_visible_with_missing_lyrics(self):
+        song_dir = self.tmp / "songs" / "without-lyrics"
+        song_dir.mkdir(parents=True)
+        (song_dir / "audio.mp3").write_bytes(b"audio")
+        gui.CONFIG.write_text("paths:\n  songs: songs\n", encoding="utf-8")
+
+        found = gui.songs()
+        self.assertEqual(len(found), 1)
+        self.assertTrue(found[0]["audio"])
+        self.assertFalse(found[0]["lyrics"])
+        self.assertFalse(found[0]["ready"])
+        self.assertIn("lyrics.txt", found[0]["missing"])
+
+    def test_empty_song_folder_returns_actionable_message(self):
+        (self.tmp / "songs").mkdir()
+        gui.CONFIG.write_text("paths:\n  songs: songs\n", encoding="utf-8")
+        info = gui.song_catalog()
+        self.assertEqual(info["piesne"], [])
+        self.assertIn("lyrics.txt", info["sprava"])
+
+
 class TestServer(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
         t = self.tmp
+        self.content_job_before = dict(gui.CONTENT_JOB)
+        with gui.CONTENT_JOB_LOCK:
+            gui.CONTENT_JOB.update({"running": False, "status": "idle", "song": "", "idea": "", "started_at": "",
+                                   "finished_at": "", "draft_id": "", "error": "", "message": ""})
         self.old = {m: {k: getattr(m, k) for k in ks} for m, ks in (
             (gui, ("ROOT", "S", "ENV", "CONFIG", "SCREENS")), (dennik, ("SUBOR", "REPORT")), (dotazy, ("SUBOR", "ODPOVEDE")),
-            (zabery, ("ROOT", "KAT", "OWN_DIR", "DB_PATH")))}
+            (pipeline_runs, ("RUNS_DIR",)), (zabery, ("ROOT", "KAT", "OWN_DIR", "DB_PATH")))}
         gui.ROOT, gui.S, gui.ENV, gui.CONFIG, gui.SCREENS = t, t / "strategy", t / ".env", t / "config.yaml", t / "strategy" / "shots"
         dennik.SUBOR, dennik.REPORT = t / "strategy" / "dennik.csv", t / "strategy" / "dennik-report.md"
         dotazy.SUBOR, dotazy.ODPOVEDE = t / "strategy" / "dotazy.csv", t / "strategy" / "odpovede"
+        pipeline_runs.RUNS_DIR = t / "pipeline-runs"
         zabery.ROOT, zabery.KAT = t, t / "footage" / "katalog"
         zabery.OWN_DIR, zabery.DB_PATH = t / "footage" / "vlastne", zabery.KAT / "katalog.sqlite"
         (t / "strategy").mkdir()
@@ -188,6 +247,8 @@ class TestServer(unittest.TestCase):
 
     def tearDown(self):
         self.srv.shutdown(); self.srv.server_close()
+        with gui.CONTENT_JOB_LOCK:
+            gui.CONTENT_JOB.update(self.content_job_before)
         for m, vals in self.old.items():
             for k, v in vals.items():
                 setattr(m, k, v)
@@ -203,11 +264,15 @@ class TestServer(unittest.TestCase):
 
     def test_pages_and_overview(self):
         html = urllib.request.urlopen(self.base + "/").read().decode()
-        for word in ("Čo potrebujem od teba", "Týždenná dávka", "Denník a postup", "Na mobil", "Metriky"):
+        for word in ("Čo potrebujem od teba", "Týždenná dávka", "Content Studio", "Denník a postup", "Na mobil", "Metriky"):
             self.assertIn(word, html)
         self.assertIn("ÁNO", urllib.request.urlopen(self.base + "/zabery").read().decode())
         o = self.get("/api/prehlad")
         self.assertEqual(o["piesne"][0]["nazov"], "Špaky")
+        catalog = self.get("/api/piesne")
+        self.assertEqual(catalog["piesne"][0]["id"], "spaky")
+        self.assertFalse(catalog["piesne"][0]["ready"])  # test fixture má iba lyrics.txt
+        self.assertIn("audio", catalog["piesne"][0]["missing"])
         self.assertTrue(o["model"]["vety"])
         self.assertIn("tiktok", o["nastavenia"])
         self.assertIn("Pripojiť TikTok", html)
@@ -216,6 +281,231 @@ class TestServer(unittest.TestCase):
         with self.assertRaises(ValueError):
             gui.job_steps("schranka", "../../etc/passwd")
         self.assertEqual(self.get("/api/front")["stav"]["spolu"], 0)
+
+    def test_beat_editor_api_audio_range_and_song_metadata(self):
+        from unittest import mock
+        audio = self.tmp / "songs" / "spaky" / "audio.wav"
+        audio.write_bytes(b"0123456789abcdef")
+        with mock.patch.object(beat_editor, "_duration", return_value=42.0), \
+             mock.patch.object(beat_editor, "_waveform", return_value=[0.1, 0.4, 0.8, 0.2]):
+            state = self.get("/api/beats?song=spaky")
+            self.assertEqual(state["duration_s"], 42.0)
+            self.assertEqual(state["waveform"], [0.1, 0.4, 0.8, 0.2])
+            saved = self.post("/api/beats/save", {
+                "song": "spaky", "bpm": 120.0, "first_beat_s": 6.25,
+                "manual_markers_s": [6.25, 6.75, 7.25, 7.75],
+            })
+            self.assertTrue(saved["ok"])
+            text = (self.tmp / "songs" / "spaky" / "song.yaml").read_text(encoding="utf-8")
+            self.assertIn("bpm: 120", text)
+            self.assertIn("prvy_doch_s: 6.25", text)
+            self.assertIn("manual_beat_markers_s:", text)
+
+        req = urllib.request.Request(self.base + "/audio?song=spaky", headers={"Range": "bytes=2-5"})
+        with urllib.request.urlopen(req) as response:
+            self.assertEqual(response.status, 206)
+            self.assertEqual(response.read(), b"2345")
+            self.assertIn("audio/", response.headers.get("Content-Type", ""))
+
+        html = urllib.request.urlopen(self.base + "/").read().decode()
+        self.assertIn("Audio & beat alignment", html)
+        self.assertIn("beatTap()", html)
+
+    def test_pixabay_is_optional_for_local_library_workflow(self):
+        status = gui.setup_status(gui.load_cfg())
+        pixabay = next(x for x in status["kroky"] if x["id"] == "pixabay")
+        self.assertTrue(pixabay["nepovinne"])
+        self.assertNotIn("pixabay", status["zostava"])
+        html = urllib.request.urlopen(self.base + "/").read().decode()
+        self.assertIn("Voliteľné: Pixabay / Pexels", html)
+        self.assertIn("autocut ani renderovanie", html)
+
+    def test_caption_generation_endpoint_runs_offline_and_records_pipeline(self):
+        import csv
+        import caption_review
+
+        source_strategy = PROJECT / "strategy"
+        for name in (
+            "hooky.csv", "caption-sablony.csv", "caption-styly.csv",
+            "hashtag-sady.csv", "hook-niky.csv", "niky-tagy.csv", "fazy.csv",
+        ):
+            shutil.copy2(source_strategy / name, self.tmp / "strategy" / name)
+        shutil.copytree(PROJECT / "tools", self.tmp / "tools")
+        with (self.tmp / "strategy" / "captions.csv").open("w", encoding="utf-8", newline="") as fh:
+            csv.writer(fh).writerow([
+                "song", "hook_id", "niche", "format", "on_screen_text", "caption", "hashtags",
+                "slot", "lyric_ref", "cta_type", "screen_tpl", "caption_tpl", "caption_styl", "tag_set",
+            ])
+
+        inhalujem_dir = self.tmp / "songs" / "inhalujem"
+        inhalujem_dir.mkdir(parents=True)
+        (inhalujem_dir / "lyrics.txt").write_text("Test lyrics", encoding="utf-8")
+        (inhalujem_dir / "song.yaml").write_text("title: Inhalujem\n", encoding="utf-8")
+
+        response = self.post("/api/captions/generate", {"song": "inhalujem", "count": 25})
+        self.assertTrue(response["ok"], response)
+        self.assertGreater(response["created"], 0)
+        self.assertLessEqual(response["created"], 25)
+        queue = caption_review.list_candidates(self.tmp, song="Inhalujem", status="pending", per_page=100)
+        self.assertEqual(queue["summary"]["pending"], response["created"])
+        run = pipeline_runs.get_run(response["run_id"])
+        self.assertIsNotNone(run)
+        self.assertEqual(run["status"], "ok")
+        self.assertEqual(run["stages"][0]["stage"], "caption_generate")
+        self.assertEqual(run["stages"][0]["status"], "ok")
+
+    def test_content_studio_api_has_safe_empty_state_and_validates_generation(self):
+        state = self.get("/api/content/state")
+        self.assertIn(state["status"], ("idle", "ok", "error"))
+        self.assertFalse(state["running"])
+        self.assertIsInstance(self.get("/api/content/drafts")["drafts"], list)
+        with self.assertRaises(urllib.error.HTTPError) as missing:
+            urllib.request.urlopen(self.base + "/api/content/draft?id=not-a-draft")
+        self.assertEqual(missing.exception.code, 404)
+        def post_error(path, payload):
+            req = urllib.request.Request(self.base + path, data=json.dumps(payload).encode(),
+                                         headers={"Content-Type": "application/json"})
+            try:
+                urllib.request.urlopen(req)
+            except urllib.error.HTTPError as exc:
+                return exc.code, json.loads(exc.read())
+            self.fail("Očakávaná bola HTTP chyba.")
+        code, bad = post_error("/api/content/generate", {"song": "missing-song", "idea": "", "count": 3})
+        self.assertEqual(code, 400)
+        self.assertFalse(bad["ok"])
+        self.assertIn("pieseň", bad["chyba"])
+        code, bad_count = post_error("/api/content/generate", {"song": "spaky", "idea": "", "count": 99})
+        self.assertEqual(code, 400)
+        self.assertFalse(bad_count["ok"])
+        self.assertIn("1 až 8", bad_count["chyba"])
+
+    def test_content_generation_runs_in_background_and_updates_state(self):
+        import content_engine
+        import time
+        from unittest import mock
+        finished = threading.Event()
+        fake_draft = {"draft_id": "draft-20261217-162100-a1b2c3", "items": [{}, {}, {}]}
+
+        def fake_generate(*args, **kwargs):
+            finished.set()
+            return fake_draft
+
+        with mock.patch.object(content_engine, "generate_draft", side_effect=fake_generate):
+            started = self.post("/api/content/generate", {"song": "spaky", "idea": "večerný návrat", "count": 3})
+            self.assertTrue(started["ok"])
+            self.assertTrue(finished.wait(2))
+            deadline = time.monotonic() + 2
+            state = gui.content_job_snapshot()
+            while state["running"] and time.monotonic() < deadline:
+                time.sleep(0.01)
+                state = gui.content_job_snapshot()
+        self.assertEqual(state["status"], "ok")
+        self.assertEqual(state["draft_id"], fake_draft["draft_id"])
+        self.assertIn("3 návrhmi", state["message"])
+
+    def test_gui_job_records_child_stdout_and_status(self):
+        import sys
+        state = {"id": 71, "nazov": "Test pipeline", "bezi": True, "krok": "", "pokrok": None,
+                 "riadky": [], "lane": "a", "fronta": []}
+        gui._run("Test pipeline", [("Jednoduchý krok", [sys.executable, "-c", "print('pipeline-log-ok')"], False)],
+                 "test-pipeline", state)
+        detail = pipeline_runs.get_run(state["pipeline_run_id"])
+        self.assertEqual(detail["status"], "ok")
+        self.assertTrue(any("pipeline-log-ok" in row["text"] for row in detail["logs"]))
+        self.assertEqual(detail["stages"][0]["status"], "ok")
+
+    def test_publishing_snapshot_api_and_gui_controls(self):
+        import publishing_engine
+        from unittest import mock
+        snap = self.get("/api/publishing/snapshot")
+        self.assertIn("counts", snap)
+        self.assertIn("posts", snap)
+        self.assertEqual(snap["total"], 0)
+        self.assertFalse(snap["configured"])
+        html = urllib.request.urlopen(self.base + "/").read().decode()
+        for marker in ('id="bfpreview"', 'id="bfsync"', 'loadBuf()', 'bfPreview()', 'bfSync()', 'Prehľad príspevkov'):
+            self.assertIn(marker, html)
+        self.assertIn("publishing_engine.py", str(gui.job_steps("buffer-sync")))
+        self.assertIn("publishing_engine.py", str(gui.job_steps("buffer-preview")))
+        with mock.patch.object(gui, "buffer_key", return_value="test-key"), \
+             mock.patch.object(gui, "start_job", return_value=(True, "Zaradené")) as start:
+            self.assertTrue(self.post("/api/publishing/preview", {})["ok"])
+            self.assertTrue(self.post("/api/publishing/sync", {})["ok"])
+        self.assertEqual([call.args[0] for call in start.call_args_list], ["buffer-preview", "buffer-sync"])
+
+    def test_publishing_actions_require_buffer_key(self):
+        from unittest import mock
+        with mock.patch.object(gui, "buffer_key", return_value=""):
+            preview = self.post("/api/publishing/preview", {})
+            sync = self.post("/api/publishing/sync", {})
+        self.assertFalse(preview["ok"])
+        self.assertFalse(sync["ok"])
+        self.assertIn("Buffer API", preview["sprava"])
+        self.assertIn("Buffer API", sync["sprava"])
+
+    def test_gui_navigation_is_task_oriented_and_legacy_tools_are_collapsed(self):
+        html = urllib.request.urlopen(self.base + "/").read().decode()
+        import re
+        primary = re.search(r'<div class="side-group"><div class="side-label">PRACOVNÝ TOK</div>(.*?)</div>', html, re.S)
+        self.assertIsNotNone(primary)
+        main_tabs = re.findall(r'data-t="([^"]+)"', primary.group(1))
+        self.assertEqual(main_tabs, ["stav", "tyzden", "videa", "zabery", "buffer"])
+        self.assertIn('<details class="side-more" id="more-tools">', html)
+        self.assertIn('data-t="testlab"', html)
+        self.assertIn('id="home-live"', html)
+        self.assertIn('id="create-test-btn"', html)
+        self.assertNotIn('id="cg-experiment"', html)
+        self.assertNotIn("Experimentálne Content Studio", html)
+        self.assertEqual(html.count('id="song"'), 1)
+        self.assertEqual(html.count('id="go"'), 1)
+        self.assertIn("moreTabs.has(t)", html)
+
+    def test_test_render_is_local_and_never_uses_git_or_publishing_steps(self):
+        from unittest import mock
+        name, steps = gui.job_steps("test-render", "spaky|1")
+        self.assertEqual(name, "Testovací render (bez publikovania)")
+        self.assertEqual(len(steps), 1)
+        command = steps[0][1]
+        self.assertIn("lavide.py", command)
+        self.assertIn("vzorka", command)
+        self.assertNotIn("git", command)
+        self.assertNotIn("publishing_engine.py", command)
+        with mock.patch.object(gui, "start_job", return_value=(True, "Zaradené")) as start:
+            result = self.post("/api/spusti", {"akcia": "test-render", "piesen": "spaky", "pocet": 1})
+        self.assertTrue(result["ok"])
+        self.assertEqual(start.call_args.args, ("test-render", "spaky|1"))
+        for bad in ({"piesen": "missing", "pocet": 1}, {"piesen": "spaky", "pocet": 4}):
+            with self.assertRaises(urllib.error.HTTPError) as err:
+                self.post("/api/spusti", {"akcia": "test-render", **bad})
+            self.assertEqual(err.exception.code, 400)
+
+    def test_local_preflight_is_recorded_in_pipeline_without_disclosing_secrets(self):
+        from unittest import mock
+        with mock.patch.dict(gui.os.environ, {"BUFFER_API_KEY": "secret-must-not-leak"}):
+            report = self.post("/api/diagnostics/run", {})
+        self.assertTrue(report["run_id"])
+        self.assertNotIn("secret-must-not-leak", json.dumps(report))
+        detail = pipeline_runs.get_run(report["run_id"])
+        self.assertIsNotNone(detail)
+        self.assertEqual(detail["name"], "Lokálna kontrola pripravenosti")
+        self.assertTrue(detail["stages"])
+        self.assertIn("local_preflight", [x["stage"] for x in detail["stages"]])
+
+    def test_pipeline_history_api_and_gui(self):
+        run = pipeline_runs.start_run("Test render", {"song": "spaky"})
+        with pipeline_runs.track(run, "render_video", "Video 1/1", "hook H01"):
+            run.log("FFmpeg render started")
+        run.finish("ok", "Vytvorené jedno video")
+        listing = self.get("/api/pipeline/runs?limit=10")
+        self.assertEqual(listing["runs"][0]["id"], run.run_id)
+        detail = self.get("/api/pipeline/run?id=" + run.run_id)
+        self.assertEqual(detail["stages"][0]["label"], "Video 1/1")
+        self.assertEqual(detail["status"], "ok")
+        with self.assertRaises(urllib.error.HTTPError):
+            urllib.request.urlopen(self.base + "/api/pipeline/run?id=../../secret")
+        html = urllib.request.urlopen(self.base + "/").read().decode()
+        for marker in ('data-t="pipeline"', 'id="pipeline"', 'loadPipeline()', 'Výstupy', 'pl-shell', 'pl-graph', 'Informácie o behu', 'Podrobnosti behu'):
+            self.assertIn(marker, html)
 
     def test_vypni_vm_je_chranene(self):
         from unittest import mock

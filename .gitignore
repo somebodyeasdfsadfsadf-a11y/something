@@ -48,3 +48,10 @@ fronta-nastavenie.json
 aktualizacia-stav.json
 aktualizacia-stav.tmp
 zaloha-aktualizacie/
+
+# Lokálna kurátorovaná knižnica: veľké video súbory ostávajú na počítači, nie v Gite.
+footage/library/*
+!footage/library/.gitkeep
+
+# Unreviewed generated content drafts are local; approved rows are exported to strategy/.
+content/drafts/

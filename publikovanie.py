@@ -22,6 +22,7 @@ import os
 import re
 import shutil
 import unicodedata
+import os
 from pathlib import Path
 
 PLATFORMS = ("tiktok", "instagram", "youtube")
@@ -599,7 +600,16 @@ def bf_record(folder: Path) -> dict:
 
 
 def bf_save(folder: Path, rec: dict) -> None:
-    (folder / BF_ZAZNAM).write_text(json.dumps(rec, indent=1, ensure_ascii=False), encoding="utf-8")
+    """Atomicky uloží lokálny Buffer manifest, aby výpadok počas zápisu nepoškodil celý queue state."""
+    folder.mkdir(parents=True, exist_ok=True)
+    target = folder / BF_ZAZNAM
+    tmp = target.with_name(target.name + ".tmp")
+    payload = json.dumps(rec, indent=1, ensure_ascii=False)
+    with open(tmp, "w", encoding="utf-8", newline="\n") as fh:
+        fh.write(payload)
+        fh.flush()
+        os.fsync(fh.fileno())
+    os.replace(tmp, target)
 
 
 def bf_in_queue(rec: dict, now: dt.datetime) -> dict[str, int]:
@@ -720,7 +730,7 @@ def folder_items(folder: Path, tz, now: dt.datetime) -> list[dict]:
 def bf_fill(rq, key: str, folder: Path, platforms: list[str], tz, limit: int = BF_LIMIT,
             now: dt.datetime | None = None, min_lead_min: int = 15, log=print, wait=None,
             accounts: list[dict] | None = None, meta: dict[str, dict] | None = None, dry: bool = False,
-            krizovy: float = 0.0, vyrovnaj: int = 0) -> dict:
+            krizovy: float = 0.0, vyrovnaj: int = 0, tracker=None) -> dict:
     """Doplní frontu Buffera zo zložky na zverejnenie: na každý účet najviac `limit` čakajúcich príspevkov.
     Každé video ide na každej sieti najviac na jeden účet (pick_account podľa niky), nahrá sa raz.
     meta = {video_id: {nika, styl}} z logu. Záznam v <zložka>/.buffer.json. Vráti súhrn.
@@ -771,19 +781,35 @@ def bf_fill(rq, key: str, folder: Path, platforms: list[str], tz, limit: int = B
                 log(f"  (skúška) {it['cas']:%a %d.%m. %H:%M} {it['kluc']} -> {a['nazov']}")
             continue
         if not e.get("asset_id"):
-            e["asset_id"] = bf_upload(rq, key, org, it["mp4"], wait=wait)
+            if tracker is not None:
+                import pipeline_runs
+                with pipeline_runs.track(tracker, "buffer_asset_upload", f"Nahrávam {it['mp4'].name}",
+                                         f"Video: {vid}; účet/siete: {', '.join(a['nazov'] for a in todo)}"):
+                    e["asset_id"] = bf_upload(rq, key, org, it["mp4"], wait=wait)
+            else:
+                e["asset_id"] = bf_upload(rq, key, org, it["mp4"], wait=wait)
             bf_save(folder, rec)
         texts = read_item_texts(it["txt"])
         for a in todo:
             try:
-                pid = bf_create_post(rq, key, bf_post_input(a["siet"], chan_of[a["nazov"]], e["asset_id"], it["cas"], texts))
+                if tracker is not None:
+                    import pipeline_runs
+                    with pipeline_runs.track(tracker, "buffer_schedule_post", f"Plánujem {a['nazov']}",
+                                             f"Video: {vid}; sieť: {a['siet']}; termín: {it['cas'].isoformat()}"):
+                        pid = bf_create_post(rq, key, bf_post_input(a["siet"], chan_of[a["nazov"]], e["asset_id"], it["cas"], texts))
+                else:
+                    pid = bf_create_post(rq, key, bf_post_input(a["siet"], chan_of[a["nazov"]], e["asset_id"], it["cas"], texts))
             except RuntimeError as ex:
                 log(f"  ! {a['nazov']}: {ex}")
+                if tracker is not None:
+                    tracker.log(f"Plánovanie pre účet {a['nazov']} zlyhalo: {ex}", "warning", "Buffer")
                 full.add(a["nazov"])  # limit plánu alebo chyba kanála: zvyšok tohto účtu nechaj na ďalší beh
                 continue
+            scheduled_at = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
             e["kanaly"][a["nazov"]] = {"siet": a["siet"], "kanal": chan_of[a["nazov"]], "post_id": pid,
-                                       "due": it["cas"].isoformat(),
-                                       "odoslane": dt.datetime.now(dt.timezone.utc).isoformat(timespec="minutes")}
+                                       "due": it["cas"].isoformat(), "stav": "scheduled", "buffer_status": "scheduled",
+                                       "status_checked_at": "", "pokus": 0,
+                                       "odoslane": scheduled_at}
             queue[a["nazov"]] = queue.get(a["nazov"], 0) + 1
             load[a["nazov"]] = load.get(a["nazov"], 0) + 1
             sent[a["nazov"]] += 1
@@ -823,6 +849,8 @@ def bf_retry_failed(rq, key: str, folder: Path, tz, now: dt.datetime | None = No
             except Exception as ex:  # noqa: BLE001
                 log(f"  ! Buffer stav {ucet} {k}: {ex}")
                 return res  # API/schéma nedostupné: nepokračuj po jednom
+            x["buffer_status"] = st or "unknown"
+            x["status_checked_at"] = now.isoformat(timespec="seconds")
             if st == "sent":
                 x["stav"] = "ok"
                 continue
@@ -851,7 +879,8 @@ def bf_retry_failed(rq, key: str, folder: Path, tz, now: dt.datetime | None = No
                 log(f"  ! Buffer: nový pokus {ucet} {k} zlyhal: {ex}")
                 continue
             x.update(post_id=pid, due=due2.isoformat(), pokus=x.get("pokus", 0) + 1,
-                     odoslane=now.isoformat(timespec="minutes"))
+                     odoslane=now.isoformat(timespec="minutes"), stav="scheduled", buffer_status="scheduled",
+                     status_checked_at="")
             res["znova"] += 1
             log(f"  ↻ Buffer: {ucet} {k} mal chybu, naplánované znova o {odklad_min} min")
     bf_save(folder, rec)

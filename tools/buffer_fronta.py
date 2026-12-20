@@ -22,6 +22,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tools"))
 import beh  # noqa: E402
+import pipeline_runs  # noqa: E402
 import publikovanie as pub  # noqa: E402
 from tiktok_login import ENV, read_env  # noqa: E402
 
@@ -176,55 +177,103 @@ def paused_accounts(ucty: list[dict], log=print, stavy: dict | None = None) -> t
 
 
 def run(cfg: dict, rq, log=print) -> dict:
+    """Bezpečne doplní Buffer queue a každú fázu zaznamená do Pipeline Runs."""
     import lavide
 
-    bc = buffer_cfg(cfg)
-    key = api_key()
-    if not key:
-        raise RuntimeError("Chýba BUFFER_API_KEY: vytvor kľúč na publish.buffer.com/settings/api a vlož ho v paneli.")
-    folder = lavide.publish_folder(cfg)
-    tz = ZoneInfo((cfg.get("schedule") or {}).get("timezone", "Europe/Bratislava"))
-    rows = lavide.read_log(cfg)
-    meta = {r["video_id"]: {"nika": r.get("nika", ""), "styl": r.get("styl", "")} for r in rows if r.get("video_id")}
-    fixed = fix_unsafe_captions(folder, tz, rq, key, log)
-    if fixed:
-        log(f"  ! PR-bezpečnosť: {fixed} popisov vo fronte nahradených bezpečnými (video ostáva v pláne)")
-    bad = unsafe_items(folder, tz, rows, log)
-    if bad:  # záchranná kontrola PR-bezpečnosti: stiahni z Buffera aj zo zložky, označ ako NIE (vyrobí sa náhrada)
-        gone, errs = pub.zrus_videa(folder, set(bad), tz, rq, key)
-        for e in errs:
-            log(f"  ! {e}")
-        by_song: dict[str, dict[str, int]] = {}
-        for vid in bad:
-            by_song.setdefault(vid.split("-", 1)[0], {})[vid] = 0
-        for song, votes in by_song.items():
-            lavide.set_votes(cfg, song, votes)
-        log(f"  ! PR-bezpečnosť: {len(gone)} videí stiahnutých z plánu (dôvod v karte Bezpečnosť)")
-        rows = lavide.read_log(cfg)
-        lavide.write_log(cfg, [r for r in rows if r.get("video_id") not in gone or r.get("stav") == "publikovane"])
-        rows = lavide.read_log(cfg)
-    try:  # príspevky s chybou v Bufferi („media hit some delays“): zruš a raz skús znova
-        rr = pub.bf_retry_failed(rq, key, folder, tz, log=log)
-        if rr["chyba"]:
-            log(f"  i Buffer: {rr['chyba']} príspevkov s chybou, znova naplánovaných {rr['znova']}, vzdaných {rr['vzdane']}")
-    except Exception as ex:  # noqa: BLE001
-        log(f"  ! kontrola chýb Buffera: {ex}")
-    if bc["vyrovnaj"]:  # vypnuté: účty zostávajú samostatné niky
-        uvolni_preplnene(folder, tz, rq, key, bc["vyrovnaj"], max(len(bc["ucty"]), 1), log)
-    vratene = vrat_na_spravny_ucet(folder, tz, rq, key, bc["ucty"], meta, log)
-    if vratene:
-        log(f"  i {vratene} videí vo fronte bolo na cudzom účte, stiahnuté z Buffera (naplánujú sa na účet svojej niky)")
-    ucty, stop = paused_accounts(bc["ucty"], log)
-    if bc["ucty"] and not ucty:
-        log("  ! všetky účty majú pozastavené postovanie (potlačený dosah), nič nové sa nenaplánuje")
-        return {"odoslane": {}, "vo_fronte": {}, "chyba_kanal": [], "pozastavene": stop}
-    res = pub.bf_fill(rq, key, folder, bc["platforms"], tz, bc["limit"], log=log, accounts=ucty, meta=meta,
-                      krizovy=bc["krizovy"], vyrovnaj=bc["vyrovnaj"])
-    res["pozastavene"] = stop
-    skip = pub.bf_done_keys(folder)
-    pub.write_plan(folder / "PLAN.md", rows, skip=skip)
-    pub.write_plan(lavide.p(cfg, "log_csv").with_name("na-zverejnenie.md"), rows, skip=skip)
-    return res
+    tracker, owns_run = pipeline_runs.current_run("Publishing Engine – Buffer queue", {
+        "engine": "publishing", "provider": "buffer", "mode": "schedule"
+    })
+    try:
+        with tracker.stage("buffer_validate", "Kontrola Buffer nastavení"):
+            bc = buffer_cfg(cfg)
+            if not bc["enabled"]:
+                log("-> Buffer je vypnutý (publish.buffer.enabled: false): nič sa nenahráva ani nedopĺňa.")
+                if owns_run:
+                    tracker.finish("warning", "Buffer je vypnutý; nevykonali sa žiadne zmeny.")
+                return {"odoslane": {}, "vo_fronte": {}, "chyba_kanal": [], "pozastavene": [], "vypnuty": True}
+            key = api_key()
+            if not key:
+                raise RuntimeError("Chýba BUFFER_API_KEY: vlož ho v nastaveniach LaVide.")
+            folder = lavide.publish_folder(cfg)
+            tz = ZoneInfo((cfg.get("schedule") or {}).get("timezone", "Europe/Bratislava"))
+            rows = lavide.read_log(cfg)
+            meta = {r["video_id"]: {"nika": r.get("nika", ""), "styl": r.get("styl", "")} for r in rows if r.get("video_id")}
+            if not folder.exists():
+                raise RuntimeError(f"Zložka na publikovanie neexistuje: {folder}")
+            log(f"  i Publishing Engine: {len(rows)} riadkov logu, cieľ {folder}")
+
+        with tracker.stage("buffer_safety", "Kontrola bezpečnosti popisov a videí"):
+            fixed = fix_unsafe_captions(folder, tz, rq, key, log)
+            if fixed:
+                log(f"  ! PR-bezpečnosť: {fixed} popisov vo fronte nahradených bezpečnými (video ostáva v pláne)")
+            bad = unsafe_items(folder, tz, rows, log)
+            if bad:
+                gone, errs = pub.zrus_videa(folder, set(bad), tz, rq, key)
+                for e in errs:
+                    log(f"  ! {e}")
+                by_song: dict[str, dict[str, int]] = {}
+                for vid in bad:
+                    by_song.setdefault(vid.split("-", 1)[0], {})[vid] = 0
+                for song, votes in by_song.items():
+                    lavide.set_votes(cfg, song, votes)
+                log(f"  ! PR-bezpečnosť: {len(gone)} videí stiahnutých z plánu (dôvod v karte Bezpečnosť)")
+                rows = lavide.read_log(cfg)
+                lavide.write_log(cfg, [r for r in rows if r.get("video_id") not in gone or r.get("stav") == "publikovane"])
+                rows = lavide.read_log(cfg)
+            tracker.log(f"Bezpečnostná kontrola dokončená; opravené popisy: {fixed}, blokované videá: {len(bad)}", "info", "Buffer")
+
+        retry_stage = tracker.stage_start("buffer_recovery", "Kontrola a obnova zlyhaných príspevkov")
+        retry_started = __import__("time").monotonic()
+        retry_warning = False
+        try:
+            rr = pub.bf_retry_failed(rq, key, folder, tz, log=log)
+            if rr["chyba"]:
+                log(f"  i Buffer: {rr['chyba']} príspevkov s chybou, znova naplánovaných {rr['znova']}, vzdaných {rr['vzdane']}")
+            tracker.log(f"Kontrola chýb: {rr['chyba']}; opakované pokusy: {rr['znova']}; odložené: {rr['vzdane']}", "info", "Buffer")
+        except Exception as ex:  # noqa: BLE001 – recovery nesmie zrušiť plánovanie nových príspevkov
+            retry_warning = True
+            log(f"  ! kontrola chýb Buffera: {ex}")
+            tracker.log(f"Kontrola zlyhaných príspevkov zlyhala: {ex}", "warning", "Buffer")
+        tracker.stage_finish(retry_stage, "warning" if retry_warning else "ok", duration_s=__import__("time").monotonic() - retry_started)
+
+        with tracker.stage("buffer_account_routing", "Kontrola priradenia účtov"):
+            if bc["vyrovnaj"]:
+                freed = uvolni_preplnene(folder, tz, rq, key, bc["vyrovnaj"], max(len(bc["ucty"]), 1), log)
+                tracker.log(f"Vyrovnanie účtov uvoľnilo {freed} miest vo fronte.", "info", "Buffer")
+            vratene = vrat_na_spravny_ucet(folder, tz, rq, key, bc["ucty"], meta, log)
+            if vratene:
+                log(f"  i {vratene} videí vo fronte bolo na cudzom účte, stiahnuté z Buffera (naplánujú sa na účet svojej niky)")
+            ucty, stop = paused_accounts(bc["ucty"], log)
+            if bc["ucty"] and not ucty:
+                log("  ! všetky účty majú pozastavené postovanie (potlačený dosah), nič nové sa nenaplánuje")
+                if owns_run:
+                    tracker.finish("warning", "Všetky účty sú pozastavené; neboli naplánované nové príspevky.")
+                return {"odoslane": {}, "vo_fronte": {}, "chyba_kanal": [], "pozastavene": stop}
+
+        with tracker.stage("buffer_queue_fill", "Nahratie videí a plánovanie príspevkov"):
+            res = pub.bf_fill(rq, key, folder, bc["platforms"], tz, bc["limit"], log=log,
+                              accounts=ucty, meta=meta, krizovy=bc["krizovy"], vyrovnaj=bc["vyrovnaj"],
+                              tracker=tracker)
+            res["pozastavene"] = stop
+
+        with tracker.stage("buffer_plan_export", "Uloženie publikačného plánu a manifestu"):
+            skip = pub.bf_done_keys(folder)
+            pub.write_plan(folder / "PLAN.md", rows, skip=skip)
+            pub.write_plan(lavide.p(cfg, "log_csv").with_name("na-zverejnenie.md"), rows, skip=skip)
+            tracker.artifact(folder / pub.BF_ZAZNAM, "publishing_manifest", "Buffer queue manifest")
+            tracker.artifact(folder / "PLAN.md", "publishing_plan", "Plán publikovania")
+
+        sent = sum(res.get("odoslane", {}).values())
+        queued = sum(res.get("vo_fronte", {}).values())
+        summary = f"Naplánované nové príspevky: {sent}; čakajúce miesta vo fronte: {queued}; chýbajúce kanály: {len(res.get('chyba_kanal', []))}."
+        tracker.log(summary, "info", "Publishing Engine")
+        if owns_run:
+            tracker.finish("warning" if res.get("chyba_kanal") else "ok", summary)
+        return res
+    except BaseException as ex:
+        if owns_run:
+            tracker.finish("error", f"{type(ex).__name__}: {ex}")
+        raise
 
 
 def stiahni_vsetko(cfg: dict, rq, log=print) -> int:

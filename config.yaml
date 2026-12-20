@@ -267,8 +267,10 @@ zabery:
   ludia_max: 0          # archívne zábery: 0 = ľudia povolení aj zblízka (2026-12-16, rozhodnutie používateľa); 0.25 = záber s ľuďmi/tvárou sa nevyberie. Deti sú zakázané vždy (CLIP príznak deti).
   stock_podiel: 0.2     # podiel videí so stock záberom; zvyšok Internet Archive a vlastné
   potvrdit_zdroje: [canvasdownloader, official-music-video]
-  vlastne: false        # 2026-12-16 (pokyn používateľa): vlastné zábery sa do videí nedávajú, len archív (+ stock do 20 %)
-  vlastne_podiel: 0.0   # podiel videí s vlastným záberom (platí len pri vlastne: true)
+  vlastne: false        # tvoje dlhé vlastné videá ostávajú samostatný zdroj a sú vypnuté
+  vlastne_podiel: 0.0
+  kniznica: true        # hotové kurátorované klipy z footage/library/ sú hlavný zdroj
+  kniznica_podiel: 1.0  # ak knižnica obsahuje vhodné klipy, autocut ich používa prednostne
   ucet_znovu_po_dni: 21 # ten istý záber na tom istom účte najskôr po 21 dňoch (0 = nikdy); rýchly strih spotrebuje veľa záberov
 
 # Zostrih z viacerých záberov (zostrih.py): strih na dobe hudby, jeden pomer strán, zjednotená farba, kontrola strihov.
@@ -281,8 +283,8 @@ zostrih:
   max_jas: 0.30        # záber oveľa tmavší/svetlejší ako zvyšok videa sa vyradí
   max_zisk: 1.25       # dorovnanie farby najviac 1,25x na kanál
 
-# Vstup: hoď dlhé video (napr. 4-minútový klip) do footage/vstup/. Pri ďalšej dávke (týždenný beh, render) sa samo
-# nareže na klipy 5–10 s na výšku 1080x1920 (bez strihov, tmy a rozmazaných kúskov) + varianty (iný výrez a rýchlosť).
+# Vstup: hoď dlhé video do footage/vstup/ a explicitne spusti `python zabery.py import`.
+# Import sa nikdy nespúšťa skryto počas renderovania.
 vstup:
   cut: 0.16            # prah prestrihu: snímka s väčšou zmenou rozdelí zdroj na čisté úseky
   fade: 0.25           # fade-in/out: okrajové snímky s jasom mimo ±25 % mediánu úseku sa odrežú (0 = vypnuté)

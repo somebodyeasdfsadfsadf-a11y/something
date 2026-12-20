@@ -6,6 +6,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from unittest import mock
 import urllib.request
 from pathlib import Path
 
@@ -42,6 +43,82 @@ class Temp(unittest.TestCase):
         self.con.commit()
         if hlas is not None:
             zabery.vote(self.con, cid, hlas)
+
+
+class TestLibraryImport(Temp):
+    def test_importuje_hotove_klipy_bez_prestrihania_a_opakovane_ich_neimportuje(self):
+        library = self.tmp / "footage" / "library"
+        clip = library / "introvert" / "night" / "001.mp4"
+        clip.parent.mkdir(parents=True)
+        original = b"original-video-bytes"
+        clip.write_bytes(original)
+        metadata = {"dur": 15.0, "w": 1080, "h": 1920, "fps": 30.0}
+
+        with mock.patch.object(zabery, "probe", return_value=metadata) as ffprobe, \
+             mock.patch.object(zabery, "analyse_file", side_effect=AssertionError("import nemá dekódovať snímky")):
+            self.assertEqual(zabery.cmd_import_library(self.con, library), 1)
+            row = self.con.execute("SELECT * FROM klipy WHERE zdroj='library'").fetchone()
+            self.assertIsNotNone(row)
+            self.assertEqual(row["dlzka_s"], 15.0)
+            self.assertEqual(row["subor"], "footage/library/introvert/night/001.mp4")
+            self.assertEqual(row["rodic"], "")  # každý 15 s súbor je samostatný klip
+            self.assertIn("introvert", row["niky"])
+            self.assertEqual(clip.read_bytes(), original)  # nič sa neprekóduje ani nepresunie
+
+            self.assertEqual(zabery.cmd_import_library(self.con, library), 0)
+            self.assertEqual(ffprobe.call_count, 1)
+
+    def test_importuje_aj_zmeneny_subor_ale_zachova_stabilne_id(self):
+        library = self.tmp / "footage" / "library"
+        clip = library / "rain" / "001.mp4"
+        clip.parent.mkdir(parents=True)
+        clip.write_bytes(b"first")
+        metadata = {"dur": 15.0, "w": 1920, "h": 1080, "fps": 30.0}
+        with mock.patch.object(zabery, "probe", return_value=metadata):
+            self.assertEqual(zabery.cmd_import_library(self.con, library), 1)
+            first = self.con.execute("SELECT id FROM klipy").fetchone()[0]
+            clip.write_bytes(b"second-version-with-different-size")
+            self.assertEqual(zabery.cmd_import_library(self.con, library), 1)
+            second = self.con.execute("SELECT id FROM klipy").fetchone()[0]
+            self.assertEqual(first, second)
+            self.assertEqual(self.con.execute("SELECT COUNT(*) FROM klipy").fetchone()[0], 1)
+
+
+class TestLibrarySource(Temp):
+    def configure(self, library=True):
+        (self.tmp / "config.yaml").write_text(
+            "zabery:\n  kniznica: " + ("true" if library else "false") + "\n  vlastne: false\n  stock: false\n",
+            encoding="utf-8",
+        )
+
+    def test_library_is_opt_in_source_and_can_be_disabled(self):
+        self.configure(library=True)
+        self.add("lib-1", zdroj="library", niky="introvert")
+        self.add("arc-1", zdroj="archive", niky="introvert")
+        self.add("own-1", zdroj="vlastne", niky="introvert")
+        self.assertEqual({r["id"] for r in zabery.all_clips(self.con)}, {"lib-1", "arc-1"})
+
+        self.configure(library=False)
+        self.assertEqual({r["id"] for r in zabery.all_clips(self.con)}, {"arc-1"})
+
+    def test_picker_prefers_library_and_does_not_mix_sources_in_one_video(self):
+        self.configure(library=True)
+        self.add("lib-1", zdroj="library", niky="introvert")
+        self.add("lib-2", zdroj="library", niky="introvert")
+        self.add("arc-1", zdroj="archive", niky="introvert")
+        pk = zabery.Picker(self.con, seed="library-test", stock_podiel=0, kniznica_podiel=1)
+        picked = pk.pick_video("introvert", 2)
+        self.assertEqual(len(picked), 2)
+        self.assertEqual({r["zdroj"] for r in picked}, {"library"})
+        self.assertFalse(zabery.kompatibilne(picked[0], self.con.execute("SELECT * FROM klipy WHERE id='arc-1'").fetchone()))
+
+    def test_scene_scan_skips_curated_library(self):
+        self.add("lib-1", zdroj="library")
+        self.add("arc-1", zdroj="archive")
+        with mock.patch.object(zabery, "scene_strihy", return_value=[]) as scenes:
+            self.assertEqual(zabery.klipy_so_strihom(self.con), set())
+        self.assertEqual(scenes.call_count, 1)
+        self.assertEqual(scenes.call_args.args[0].name, "arc-1.mp4")
 
 
 class TestSegments(unittest.TestCase):
@@ -216,6 +293,16 @@ class TestPicker(Temp):
         self.assertNotIn("new-drone", {r["id"] for r, _ in pk.clips})
         # predvolene (jedna vrstva filtra): neodhlasovaný klip je použiteľný hneď, model ho len radí
         self.assertIn("new-drone", {r["id"] for r, _ in zabery.Picker(self.con, seed="q").clips})
+
+    def test_renderovanie_nevola_ziskavanie_novych_zaberov(self):
+        self.add("ready", niky="introvert", hlas=1, text="night room")
+        variants = [{"song": "s", "hook_id": "h", "clip": "old.mp4", "overlay": "text", "style": {"name": "x"},
+                     "format": "archive|x", "video_id": "v", "caption_row": {"niche": "introvert"}}]
+        cfg = {"_dir": self.tmp, "zabery": {"dopln_stock": True, "strihy": ["jeden"]}}
+        with mock.patch.object(zabery, "cmd_zaloha", side_effect=AssertionError("render nesmie sťahovať")):
+            out = zabery.apply_to_variants(cfg, variants, record=False, db=zabery.DB_PATH, build=False)
+        self.assertEqual(len(out), 1)
+        self.assertEqual(out[0]["klip_id"], "ready")
 
     def test_apply_to_variants(self):
         self.add("vl-x", zdroj="vlastne", niky="introvert", stock=0.2)

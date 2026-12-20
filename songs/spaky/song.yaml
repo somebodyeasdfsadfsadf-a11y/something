@@ -8,3 +8,6 @@ videos: 16            # Špaky = hlavný test (16 popisov v captions.csv)
 # bpm: 100
 # prvy_doch_s: 0.0
 # Oficiálny zvuk: pieseň musí byť cez distribútora v knižnici TikToku; videá pripájaj na ňu, nie na "original sound".
+
+# Beat grid edited in LaVide: BPM + first beat anchor and optional exact manual beat markers.
+bpm: 104
