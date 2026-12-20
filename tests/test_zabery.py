@@ -553,3 +553,30 @@ class TestVeto(Temp):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestLibraryImportHlasky(Temp):
+    def test_prazdny_a_nepodporovany_obsah_sa_vysvetli(self):
+        import io
+        from contextlib import redirect_stdout
+        library = self.tmp / "footage" / "library"
+        out = io.StringIO()
+        with redirect_stdout(out):
+            self.assertEqual(zabery.cmd_import_library(self.con, library), 0)
+        self.assertTrue(library.is_dir(), "chýbajúci priečinok knižnice sa má vytvoriť")
+        self.assertIn("vytvoril som ho", out.getvalue())
+        (library / "noc").mkdir()
+        (library / "noc" / "a.txt").write_text("x")
+        out = io.StringIO()
+        with redirect_stdout(out):
+            self.assertEqual(zabery.cmd_import_library(self.con, library), 0)
+        self.assertIn(".txt", out.getvalue())
+        self.assertIn("nie sú žiadne videá", out.getvalue())
+
+    def test_stare_formaty_sa_importuju(self):
+        library = self.tmp / "footage" / "library" / "noc"
+        library.mkdir(parents=True)
+        for ext in (".avi", ".mpg", ".wmv"):
+            (library / f"klip{ext}").write_bytes(b"x")
+        with mock.patch.object(zabery, "probe", return_value={"dur": 8.0, "w": 720, "h": 576, "fps": 25.0}):
+            self.assertEqual(zabery.cmd_import_library(self.con, library.parent), 3)
