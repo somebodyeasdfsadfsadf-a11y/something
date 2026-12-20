@@ -123,3 +123,5 @@ cas,typ,udalost,detail,vysledok
 2026-12-20T11:07,projekt,Synchronizácia s projektom,d69de00..2a7ae42 HEAD -> main,ok
 2026-12-20T12:54,projekt,Synchronizácia s projektom,2a7ae42..21cb51f HEAD -> main,ok
 2026-12-20T12:58,zabery,Import lokálnej knižnice,"-> knižnica: 0 nových, 0 aktualizovaných, 0 preskočených z 77 klipov",ok
+2026-12-20T12:58,projekt,Synchronizácia s projektom,21cb51f..b06ec5a HEAD -> main,ok
+2026-12-20T13:01,davka,Testovací render (bez publikovania),"· SP-L4: 0 schválených textov, 1 čaká na schválenie v Banke textov · · SP-L5: 2 schválených textov, 7 čaká na schválenie v Banke textov · katalóg záberov: 1 videí, 0 s vlastným záberom, strihy {'rytmus': 1} · === dávka R14 (VYDANIE) · spaky === · -> dávka R14: 1 videí v C:\Users\matej\Music\Marketing\lavide-video\output\spaky (súbory R14_*.mp4) · -> skúšobné videá čakajú na schválenie v ovládacom paneli",ok
