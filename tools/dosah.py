@@ -87,9 +87,13 @@ def videos(log: list[dict], metrics: list[dict], niche_acc: dict[str, str]) -> l
             val = float(m.get("hodnota") or 0)
         except ValueError:
             continue
-        vid = m.get("video_id")
-        if vid not in latest or m.get("stiahnute", "") >= latest[vid][0]:
-            latest[vid] = (m.get("stiahnute", ""), val)
+        vid, snap = m.get("video_id"), m.get("stiahnute", "")
+        # Viac labelov zhliadnutí v tej istej snímke (napr. views a reach=0 z Bufferu): ber najvyššiu hodnotu,
+        # inak by neskorší nulový „reach“ prepísal skutočné zhliadnutia a video by vyzeralo ako potlačené.
+        if vid not in latest or snap > latest[vid][0]:
+            latest[vid] = (snap, val)
+        elif snap == latest[vid][0]:
+            latest[vid] = (snap, max(val, latest[vid][1]))
     out, seen = [], set()
     for r in log:
         vid = r.get("video_id")

@@ -150,5 +150,16 @@ class Panel(unittest.TestCase):
         self.assertTrue(any("tt-noc" in v for v in vety))
 
 
+class ReachNeprepiseViews(unittest.TestCase):
+    def test_zero_reach_after_views_keeps_views(self):
+        # Buffer vracia views aj reach=0 v tej istej snímke; reach nesmie prepísať zhliadnutia
+        log, met = make([800, 900, 700])
+        met += [{"stiahnute": "2027-02-20", "video_id": f"v{i}", "platforma": "tiktok", "metrika": "reach",
+                 "hodnota": "0.0"} for i in range(3)]
+        res = D.analyze(log, met, CFG)
+        self.assertEqual(sorted(v["zhliadnutia"] for v in res["videa"]), [700, 800, 900])
+        self.assertTrue(all(v["stav"] != "zasumene" for v in res["videa"]))
+
+
 if __name__ == "__main__":
     unittest.main()
