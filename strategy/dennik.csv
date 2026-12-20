@@ -129,3 +129,4 @@ cas,typ,udalost,detail,vysledok
 2026-12-20T13:09,zverejnenie,Publishing Engine – preview,-> Náhľad hotový. Kandidáti: 0. Nič sa nenahrávalo ani nemenilo.,ok
 2026-12-20T13:09,zverejnenie,Publishing Engine – status sync,-> Skontrolované: 0; zmenené: 0; chyby: 0.,ok
 2026-12-20T13:18,projekt,Synchronizácia s projektom,b55aa69..01cfa90 HEAD -> main,ok
+2026-12-20T13:38,projekt,Synchronizácia s projektom,01cfa90..d86022b HEAD -> main,ok
