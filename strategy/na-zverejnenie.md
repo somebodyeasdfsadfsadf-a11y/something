@@ -5,27 +5,6 @@ TikTok: nahraj video, pôvodný zvuk stíš na 0, pridaj oficiálny zvuk LaVide 
 Instagram: Reel, vlož popis, ak chceš, pridaj zvuk LaVide z knižnice. YouTube: Shorts, vlož nadpis a popis.
 Po zverejnení netreba nič zapisovať, metriky si príspevok nájdu samé podľa času a popisu.
 
-- [ ] **Wed 16.12. 08:30** · `2026-12-16/0830_spaky-SP-L5-d67a87` · tiktok · len na jednu noc, vraj|nepýtaš sa, čo ostane v nás
-- [ ] **Wed 16.12. 08:45** · `2026-12-16/0845_spaky-SP-L3-20381e` · tiktok · notifikácia z fotiek, 9:41|mám nárok na vrátenie t
-- [ ] **Wed 16.12. 09:00** · `2026-12-16/0900_spaky-SP-L1-bc2b95` · tiktok · toto mám v hlave celý týždeň|ale dnes nikomu nepov
-- [ ] **Wed 16.12. 17:30** · `2026-12-16/1730_spaky-SP-L5-d621a4` · tiktok · len na jednu noc, vraj|nepýtaš sa, čo ostane v nás
-- [ ] **Wed 16.12. 17:45** · `2026-12-16/1745_spaky-SP-L1-de6449` · tiktok · doma by mi bolo lepšie, ale som tu|ale dnes nikomu
-- [ ] **Wed 16.12. 18:00** · `2026-12-16/1800_spaky-SP-L1-2215d4` · tiktok · toto mám v hlave celý týždeň|ale dnes nikomu nepov
-- [ ] **Wed 16.12. 20:00** · `2026-12-16/2000_spaky-SP-L5-bbbb73` · tiktok · bola to len jedna noc, hej?|nepýtaš sa, čo ostane 
-- [ ] **Wed 16.12. 20:15** · `2026-12-16/2015_spaky-SP-L1-8cfa5d` · tiktok · v piatok sa tvárim, že som extrovert|ale dnes niko
-- [ ] **Wed 16.12. 20:30** · `2026-12-16/2030_spaky-SP-L3-bedbb1` · tiktok · poslúchaj basu pod refrénom|mám nárok na vrátenie 
-- [ ] **Thu 17.12. 08:30** · `2026-12-17/0830_spaky-SP-L5-b5bd6c` · tiktok · len na jednu noc, vraj|nepýtaš sa, čo ostane v nás
-- [ ] **Thu 17.12. 08:45** · `2026-12-17/0845_spaky-SP-L3-f20e5d` · tiktok · sobota ráno, skladám si včerajšok|mám nárok na vrá
-- [ ] **Thu 17.12. 09:00** · `2026-12-17/0900_spaky-SP-L3-d89c5c` · tiktok · poslúchaj basu pod refrénom|mám nárok na vrátenie 
-- [ ] **Thu 17.12. 17:30** · `2026-12-17/1730_spaky-SP-L5-bcde3f` · tiktok · len na jednu noc, vraj|nepýtaš sa, čo ostane v nás
-- [ ] **Thu 17.12. 17:45** · `2026-12-17/1745_spaky-SP-L1-988ab6` · tiktok · v piatok sa tvárim, že som extrovert|ale dnes niko
-- [ ] **Thu 17.12. 18:00** · `2026-12-17/1800_spaky-SP-L1-6d2f22` · tiktok · toto mám v hlave celý týždeň|ale dnes nikomu nepov
-- [ ] **Thu 17.12. 20:00** · `2026-12-17/2000_spaky-SP-L5-ecb741` · tiktok · bola to len jedna noc, hej?|nepýtaš sa, čo ostane 
-- [ ] **Thu 17.12. 20:15** · `2026-12-17/2015_spaky-SP-L1-fd8e0d` · tiktok · kamoš si myslí, že som duša party|ale dnes nikomu 
-- [ ] **Thu 17.12. 20:30** · `2026-12-17/2030_spaky-SP-L3-51b78a` · tiktok · bicie, klavír, akustika, basa. nič viac|mám nárok 
-- [ ] **Fri 18.12. 08:30** · `2026-12-18/0830_spaky-SP-L5-66d271` · tiktok · len na jednu noc, vraj|nepýtaš sa, čo ostane v nás
-- [ ] **Fri 18.12. 08:45** · `2026-12-18/0845_spaky-SP-L1-f1f10a` · tiktok · kamoš si myslí, že som duša party|ale dnes nikomu 
-- [ ] **Fri 18.12. 09:00** · `2026-12-18/0900_spaky-SP-L1-396bff` · tiktok · toto mám v hlave celý týždeň|ale dnes nikomu nepov
 - [ ] **Fri 18.12. 17:30** · `2026-12-18/1730_spaky-SP-L5-a5770f` · tiktok · len na jednu noc, vraj|nepýtaš sa, čo ostane v nás
 - [ ] **Fri 18.12. 17:45** · `2026-12-18/1745_spaky-SP-L3-fa120e` · tiktok · sobota ráno, skladám si včerajšok|mám nárok na vrá
 - [ ] **Fri 18.12. 20:00** · `2026-12-18/2000_spaky-SP-L5-3d40b1` · tiktok · bola to len jedna noc, hej?|nepýtaš sa, čo ostane 

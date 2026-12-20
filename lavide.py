@@ -37,6 +37,8 @@ import sys
 import time
 import unicodedata
 from pathlib import Path
+
+import pipeline_runs
 from zoneinfo import ZoneInfo
 
 import yaml
@@ -1037,15 +1039,26 @@ def plan_rhythm_cut(cfg: dict, v: dict, audio: Path, dur: float) -> list[tuple[P
     except (KeyError, SystemExit):  # bez priečinka piesne (napr. test): detekcia dôb
         meta = {}
     bpm = float(meta.get("bpm") or 0)
-    if bpm and meta.get("prvy_doch_s") is not None:  # LV-1: tempo a prvý takt zadané ručne, bez detekcie
-        r = (beats.grid_from_bpm(bpm, float(meta["prvy_doch_s"]), v["start"], dur), 1.0)
+    beat_index_offset = 0
+    manual_markers = beats.grid_from_markers(meta.get("manual_beat_markers_s"), v["start"], dur)
+    if len(manual_markers) >= max(3, n - 1):
+        # Explicit markers are exact beat times selected by the user in the Beat Editor.
+        r = (manual_markers, 1.0)
+        every = 1
+        print(f"  i použité ručné beaty: {len(manual_markers)} v úryvku")
+    elif bpm and meta.get("prvy_doch_s") is not None:
+        # Known tempo + first real beat anchor: handles tracks with an intro before the groove.
+        grid, beat_index_offset = beats.grid_from_bpm_indexed(bpm, float(meta["prvy_doch_s"]), v["start"], dur)
+        r = (grid, 1.0)
+        every = beats.beats_per_cut(bpm)
     else:
         try:
             r = beats.estimate_beats(beats.onset_envelope(audio, v["start"], dur), dur)
         except Exception as e:  # noqa: BLE001  detekcia nikdy nesmie zhodiť render
             print(f"  ! detekcia dôb zlyhala ({e}), pevné strihy")
             r = None
-    cuts = beats.plan_cuts(dur, n, r[0] if r else None, every=beats.beats_per_cut(bpm))
+        every = beats.beats_per_cut(bpm)
+    cuts = beats.plan_cuts(dur, n, r[0] if r else None, every=every, beat_index_offset=beat_index_offset)
     out = []
     for c, d0 in zip([Path(v["clip"]), *pool[:n - 1]], beats.segments(dur, cuts)):
         ln = probe_duration(c)
@@ -1113,8 +1126,20 @@ def render_one(cfg: dict, al: dict, v: dict, audio: Path, out: Path, preview: bo
         if pz["pulz"]:
             try:
                 import beats
-                r = beats.estimate_beats(beats.onset_envelope(audio, v["start"], dur), dur)
-                grid = pohyb.beat_grid(r[0] if r else None)
+                try:
+                    meta = song_meta(cfg, v["song"])
+                except (KeyError, SystemExit):
+                    meta = {}
+                manual = beats.grid_from_markers(meta.get("manual_beat_markers_s"), v["start"], dur)
+                bpm = float(meta.get("bpm") or 0)
+                if len(manual) >= 3:
+                    beat_times = manual
+                elif bpm and meta.get("prvy_doch_s") is not None:
+                    beat_times = beats.grid_from_bpm(bpm, float(meta["prvy_doch_s"]), v["start"], dur)
+                else:
+                    detected = beats.estimate_beats(beats.onset_envelope(audio, v["start"], dur), dur)
+                    beat_times = detected[0] if detected else None
+                grid = pohyb.beat_grid(beat_times)
             except Exception as e:  # noqa: BLE001  pohyb nikdy nesmie zhodiť render
                 print(f"  ! detekcia dôb pre pohyb zlyhala ({e}), bez pulzu")
         cuts = pohyb.cut_times([m[2] for m in multi], fps) if multi else []
@@ -1348,54 +1373,55 @@ def najdi_plan_zvysku(cfg: dict, song: str) -> str:
     return plany[-1].stem.removeprefix("plan-") if plany else ""
 
 
-def cmd_render(cfg: dict, song: str, n: int | None = None, typ: str = "test", preview: bool = False,
-               vzorka: int | None = None, pokracuj: str | None = None) -> list[dict]:
-    """vzorka=K: naplánuje celú dávku, vyrenderuje len K rôznorodých videí (zvyšok plánu uloží do plan-<dávka>.json).
-    pokracuj=<dávka>: dorenderuje zvyšok uloženého plánu a pridá ho k už hotovým videám tej dávky."""
-    d = song_dir(cfg, song)
-    al = load_aligned(cfg, song)
-    hf = d / "build" / "hooks.json"
-    hooks = json.loads(hf.read_text(encoding="utf-8")) if hf.exists() else cmd_hooks(cfg, song)
-    if not hooks:
-        sys.exit("Žiadne háčiky na render.")
-    n = n or (3 if preview else song_meta(cfg, song).get("videos", cfg.get("render", {}).get("videos_per_song", 15)))
-    batch = pokracuj or ("P" if preview else next_batch_id(cfg, typ))
-    cfg = phase_cfg(cfg)
-    planf = p(cfg, "output") / song / f"plan-{batch}.json"
-    hotove: list[dict] = []
-    if pokracuj:
-        if not planf.exists():
-            sys.exit(f"Dávka {batch} nemá nič na dorenderovanie.")
-        variants = json.loads(planf.read_text(encoding="utf-8"))
-        vf = p(cfg, "output") / song / f"variants-{batch}.json"
-        hotove = json.loads(vf.read_text(encoding="utf-8")) if vf.exists() else []
-        typ = (hotove[0].get("typ") if hotove else None) or typ
-    else:
-        variants = plan_variants(cfg, song, hooks, n, seed=f"{song}-{batch}")
-        if vzorka and not preview and vzorka < len(variants):
-            vz = vyber_vzorku(variants, vzorka)
-            ids = {v["video_id"] for v in vz}
-            planf.parent.mkdir(parents=True, exist_ok=True)
-            planf.write_text(json.dumps([v for v in variants if v["video_id"] not in ids], ensure_ascii=False, indent=1), encoding="utf-8")
-            print(f"  skúšobná vzorka: {len(vz)} z {len(variants)} videí (zvyšok čaká na „Dorenderovať zvyšok dávky“)")
-            variants = vz
-    try:  # katalóg záberov (zabery.py): schválené a vlastné zábery majú prednosť, zamietnuté sa nepoužijú
-        import zabery
-        if not preview:
-            zabery.auto_vstup(cfg)  # nové video vo footage/vstup sa samo nareže na klipy 5–10 s
-        chcel = len(variants)
-        variants = zabery.apply_to_variants(cfg, variants, record=not preview)
-        if vzorka and not preview and not pokracuj and len(variants) < chcel and planf.exists():
-            # video zo vzorky sa nevyrobilo (málo záberov k jeho téme): nahradí ho ďalšie z plánu, nech je vzorka úplná
-            zvysok = json.loads(planf.read_text(encoding="utf-8"))
-            for _ in range(3):
-                if len(variants) >= chcel or not zvysok:
-                    break
-                skus, zvysok = zvysok[:chcel - len(variants)], zvysok[chcel - len(variants):]
-                variants += zabery.apply_to_variants(cfg, skus, record=True, uz_v_davke=variants)
-            planf.write_text(json.dumps(zvysok, ensure_ascii=False, indent=1), encoding="utf-8")
-    except ImportError:
-        pass
+def _cmd_render_impl(cfg: dict, song: str, n: int | None = None, typ: str = "test", preview: bool = False,
+                     vzorka: int | None = None, pokracuj: str | None = None, _tracker=None) -> list[dict]:
+    """Interná implementácia renderu; ``_tracker`` zapisuje pozorovateľné kroky pipeline."""
+    with pipeline_runs.track(_tracker, "prepare", "Príprava piesne a plánu", f"Pieseň: {song}"):
+        d = song_dir(cfg, song)
+        al = load_aligned(cfg, song)
+        hf = d / "build" / "hooks.json"
+        hooks = json.loads(hf.read_text(encoding="utf-8")) if hf.exists() else cmd_hooks(cfg, song)
+        if not hooks:
+            sys.exit("Žiadne háčiky na render.")
+        n = n or (3 if preview else song_meta(cfg, song).get("videos", cfg.get("render", {}).get("videos_per_song", 15)))
+        batch = pokracuj or ("P" if preview else next_batch_id(cfg, typ))
+        cfg = phase_cfg(cfg)
+        planf = p(cfg, "output") / song / f"plan-{batch}.json"
+        hotove: list[dict] = []
+        if pokracuj:
+            if not planf.exists():
+                sys.exit(f"Dávka {batch} nemá nič na dorenderovanie.")
+            variants = json.loads(planf.read_text(encoding="utf-8"))
+            vf = p(cfg, "output") / song / f"variants-{batch}.json"
+            hotove = json.loads(vf.read_text(encoding="utf-8")) if vf.exists() else []
+            typ = (hotove[0].get("typ") if hotove else None) or typ
+        else:
+            variants = plan_variants(cfg, song, hooks, n, seed=f"{song}-{batch}")
+            if vzorka and not preview and vzorka < len(variants):
+                vz = vyber_vzorku(variants, vzorka)
+                ids = {v["video_id"] for v in vz}
+                planf.parent.mkdir(parents=True, exist_ok=True)
+                planf.write_text(json.dumps([v for v in variants if v["video_id"] not in ids], ensure_ascii=False, indent=1), encoding="utf-8")
+                print(f"  skúšobná vzorka: {len(vz)} z {len(variants)} videí (zvyšok čaká na „Dorenderovať zvyšok dávky“)")
+                variants = vz
+
+    with pipeline_runs.track(_tracker, "footage", "Výber záberov z knižnice", f"Kandidáti pred výberom: {len(variants)}"):
+        try:  # render používa iba hotový katalóg; import a sťahovanie sú samostatné príkazy
+            import zabery
+            chcel = len(variants)
+            variants = zabery.apply_to_variants(cfg, variants, record=not preview)
+            if vzorka and not preview and not pokracuj and len(variants) < chcel and planf.exists():
+                # video zo vzorky sa nevyrobí (málo záberov k jeho téme): nahradí ho ďalšie z plánu, nech je vzorka úplná
+                zvysok = json.loads(planf.read_text(encoding="utf-8"))
+                for _ in range(3):
+                    if len(variants) >= chcel or not zvysok:
+                        break
+                    skus, zvysok = zvysok[:chcel - len(variants)], zvysok[chcel - len(variants):]
+                    variants += zabery.apply_to_variants(cfg, skus, record=True, uz_v_davke=variants)
+                planf.write_text(json.dumps(zvysok, ensure_ascii=False, indent=1), encoding="utf-8")
+        except ImportError:
+            _tracker.log("Modul zabery sa nepodarilo importovať; render pokračuje bez automatického výberu.", "warning")
+
     print(f"=== dávka {batch} ({'NÁHĽAD 540x960' if preview else 'TEST' if typ == 'test' else 'VYDANIE'}) · {song} ===")
     outdir = p(cfg, "output") / song / ("preview" if preview else "")
     outdir.mkdir(parents=True, exist_ok=True)
@@ -1406,15 +1432,27 @@ def cmd_render(cfg: dict, song: str, n: int | None = None, typ: str = "test", pr
         v["file"] = str(out)
         if out.exists():
             print(f"  [{i}/{len(variants)}] {out.name} (už existuje)")
+            _tracker.artifact(out, "video", f"{out.name} (už existuje)")
             continue
         _beh_pokrok(i, len(variants), f"render {batch}: video {i}/{len(variants)}")
         print(f"  [{i}/{len(variants)}] {out.name}  {v['hook_id']} · {Path(v['clip']).name} · {v['overlay'][:40]}")
+        video_started = time.monotonic()
+        video_stage = _tracker.stage_start("render_video", f"Video {i}/{len(variants)} · {v['video_id']}",
+                                           f"Záber: {Path(v.get('clip', '')).name}; hook: {v.get('hook_id', '')}")
         try:
             render_one(cfg, al, v, audio, out, preview)
+            if out.exists():
+                _tracker.artifact(out, "video", out.name)
+            _tracker.stage_finish(video_stage, "ok", duration_s=time.monotonic() - video_started)
         except NedostZaberov as e:
             print(f"  ! video sa nevyrobí: {e}")
+            _tracker.log(f"Video {v.get('video_id', '')} preskočené: {e}", "warning", "autocut")
+            _tracker.stage_finish(video_stage, "warning", str(e), time.monotonic() - video_started)
             out.with_suffix(".ass").unlink(missing_ok=True)
             v["preskocene"] = True
+        except BaseException as e:
+            _tracker.stage_finish(video_stage, "error", f"{type(e).__name__}: {e}", time.monotonic() - video_started)
+            raise
     if not preview:
         variants = [v for v in variants if not v.get("preskocene")]
         if not variants and not pokracuj:
@@ -1422,17 +1460,41 @@ def cmd_render(cfg: dict, song: str, n: int | None = None, typ: str = "test", pr
                      "(pozri riadky s „!“ vyššie). Skús „Nájsť nové zábery“ v karte Zábery a potom znova.")
     if preview:
         print(f"  -> náhľad {len(variants)} videí v {outdir} (nezapisuje sa do logu ani dávok)")
+        for v in variants:
+            if Path(v.get("file", "")).exists():
+                _tracker.artifact(v["file"], "preview", Path(v["file"]).name)
         return variants
-    if pokracuj:
-        planf.unlink(missing_ok=True)
-        variants = hotove + variants
-    txt = json.dumps(variants, ensure_ascii=False, indent=1)
-    (outdir / f"variants-{batch}.json").write_text(txt, encoding="utf-8")
-    (outdir / "variants.json").write_text(txt, encoding="utf-8")  # posledná dávka, z nej berie publish
-    if not pokracuj:
-        register_batch(cfg, batch, typ, song, len(variants))
+    with pipeline_runs.track(_tracker, "save_manifest", "Uloženie dávky a metadát", f"Počet výstupov: {len(variants)}"):
+        if pokracuj:
+            planf.unlink(missing_ok=True)
+            variants = hotove + variants
+        txt = json.dumps(variants, ensure_ascii=False, indent=1)
+        manifest = outdir / f"variants-{batch}.json"
+        manifest.write_text(txt, encoding="utf-8")
+        (outdir / "variants.json").write_text(txt, encoding="utf-8")  # posledná dávka, z nej berie publish
+        _tracker.artifact(manifest, "manifest", manifest.name)
+        if not pokracuj:
+            register_batch(cfg, batch, typ, song, len(variants))
     print(f"  -> dávka {batch}: {len(variants)} videí v {outdir} (súbory {batch}_*.mp4)")
     return variants
+
+
+def cmd_render(cfg: dict, song: str, n: int | None = None, typ: str = "test", preview: bool = False,
+               vzorka: int | None = None, pokracuj: str | None = None) -> list[dict]:
+    """Pozorovateľný vstup render pipeline; pripája sa k behu GUI, alebo vytvorí CLI report."""
+    tracker, owner = pipeline_runs.current_run("Render videí", {"song": song, "typ": typ, "preview": preview,
+                                                                  "vzorka": vzorka, "pokracuj": pokracuj})
+    tracker.record("operation", operation="render", song=song, preview=bool(preview), typ=typ)
+    try:
+        result = _cmd_render_impl(cfg, song, n, typ, preview, vzorka, pokracuj, _tracker=tracker)
+        if owner:
+            tracker.finish("ok" if result else "warning", f"Vytvorených výstupov: {len(result)}; pieseň: {song}")
+        return result
+    except BaseException as exc:
+        tracker.log(f"Render zlyhal: {type(exc).__name__}: {exc}", "error", "render")
+        if owner:
+            tracker.finish("error", f"{type(exc).__name__}: {exc}")
+        raise
 
 
 # --------------------------------------------------------------------------- schedule + publish
@@ -2581,16 +2643,21 @@ def cmd_weights(cfg: dict) -> None:
 
 
 def captions_batch(cfg: dict, song: str) -> None:
-    """Váhy štýlov popisu a sád hashtagov + doplnenie nepoužitých riadkov do captions.csv (tools/captions_bandit.py)."""
-    tool = ROOT / "tools" / "captions_bandit.py"
-    if not tool.exists():
+    """Never add new captions to production silently.
+
+    New local candidates are generated and moderated in the GUI. Only explicitly
+    approved rows are written to strategy/captions.csv, which the renderer reads.
+    """
+    cf = p(cfg, "captions_csv") if "captions_csv" in cfg.get("paths", {}) else None
+    if not cf or not cf.exists():
+        print("  captiony: zatiaľ nie sú schválené žiadne riadky; otvor Kontrola → Captiony")
         return
-    meta = song_meta(cfg, song)
-    n = weekly_count(cfg, song)
-    for args in (["weights"], ["ensure", meta["title"], str(n)]):
-        r = subprocess.run([sys.executable, str(tool), *args])
-        if r.returncode:
-            print(f"  ! captions_bandit {args[0]} zlyhal (kód {r.returncode}), pokračujem so starými popismi")
+    try:
+        with open(cf, encoding="utf-8-sig", newline="") as fh:
+            count = sum(1 for row in csv.DictReader(fh) if norm(row.get("song", "")) == norm(song))
+    except OSError:
+        count = 0
+    print(f"  captiony: používam {count} už schválených riadkov; nové návrhy sa moderujú v GUI")
 
 
 # --------------------------------------------------------------------------- cli
@@ -2652,7 +2719,13 @@ def _main() -> None:
         except (AttributeError, ValueError):
             pass
     load_env(ROOT / ".env")
-    cfg = load_config(Path(a.config))
+    config_path = Path(a.config).expanduser()
+    if not config_path.is_file():
+        sys.exit(
+            f"Chýba konfiguračný súbor: {config_path}\n"
+            "Spusť LaVide cez gui.bat v koreňovom priečinku projektu alebo obnov config.yaml zo zálohy."
+        )
+    cfg = load_config(config_path)
     if a.cmd == "align":
         cmd_align(cfg, a.song)
     elif a.cmd == "hooks":

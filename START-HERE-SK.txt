@@ -1,0 +1,30 @@
+LaVide – kompletne zostaveny balik
+==================================
+
+TENTO BALIK UZ OBSAHUJE:
+- aktualizovany zdrojovy kod (GUI cleanup + song dropdown fix + Pipeline + Publishing Engine),
+- config.yaml (predvolena konfiguracia s lokalnou kniznicou),
+- povodne dostupne songs/ a strategy/ data z nahraneho projektu,
+- fonty Inter potrebne na renderovanie,
+- zakladnu strukturu footage/ a output/.
+
+AK MAS DATA V STAROM PRIECINKU LaVide:
+1. Rozbal tento ZIP do noveho samostatneho priecinka, napr. Music\LaVide-final\.
+2. Otvor novy priecinok something-main.
+3. Dvojklikni na PRENES-DATA-ZO-STAREHO-PROJEKTU.bat.
+4. Zadaj plnu cestu k staremu priecinku something-main (napr. C:\Users\matej\Music\attempt2\something-main).
+5. Skript prenesie .env, vlastny config.yaml (ak existuje), songs, strategy, footage, output a stav-beh.
+   Stary zdrojovy kod ani .venv nekopiruje. Pri konfliktoch najprv zalohuje povodny cielovy subor.
+6. Potom dvojklikni na gui.bat.
+
+Ak nemas stary projekt s datami, staci spustit gui.bat.
+
+DÔLEŽITÉ:
+- config.yaml je uz v tomto baliku; chyba z FileNotFoundError by sa nemala opakovat.
+- .env sa vytvori z .env.example pri prvom spusteni. Prenosovy skript vie obnovit tvoj stary .env.
+- API kluce nikomu neposielaj.
+- ZIP neobsahuje tvoje lokalne 700-klipove footage, audio masters ani skutocny .env; tie sa prenesu lokalne zo stareho priecinka.
+- Ak stary priecinok nema config.yaml, zostane pouzita predvolena konfiguracia v tomto baliku.
+
+Odporucany prvy test:
+Testovacie centrum -> jedna skusobna piesen -> jedno testovacie video -> kontrola v Pipeline.

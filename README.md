@@ -1,27 +1,23 @@
 # LaVide – automatické videá k vydaniu
 
+
+> **Prvé spustenie po rozbalení:** tento kompletne zostavený balík už obsahuje `config.yaml`, vzorové priečinky piesní, stratégiu a fonty. Ak máš vlastné lokálne dáta v staršom projekte, spusti `PRENES-DATA-ZO-STAREHO-PROJEKTU.bat` a zadaj cestu k starému priečinku `something-main`. Nástroj prenesie iba používateľské dáta, nie starý zdrojový kód.
+
 Prehľad celého systému na jednej strane: [docs/JAK-TO-FUNGUJE.md](docs/JAK-TO-FUNGUJE.md).
 
 ## Ovládací panel (najjednoduchšie, bez terminálu)
 
-**Dvojklik na `gui.bat`** (Mac: `gui.command`, Linux: `./gui.sh`). Na Windows sa panel otvorí ako aplikácia vo vlastnom okne (bez čierneho okna) a na ploche aj v ponuke Štart pribudne ikona **LaVide**, odteraz stačí klik na ňu. Pri prvom spustení sa všetko samo nainštaluje (pár minút); chýba len Python, ak ho nemáš, `gui.bat` otvorí stránku na stiahnutie (pri inštalácii zaškrtni „Add python.exe to PATH“). Aplikáciu vypneš zavretím okna; ak práve beží úloha, dobehne potichu na pozadí. Výpisy sú v `app.log`. Ikonu znova vytvoríš príkazom `powershell -ExecutionPolicy Bypass -File tools\zastupca.ps1`. Mac a Linux: panel sa otvorí v prehliadači.
+**Dvojklik na `gui.bat`** (Mac: `gui.command`, Linux: `./gui.sh`). Na Windows sa panel otvorí ako aplikácia vo vlastnom okne (bez čierneho okna) a na ploche aj v ponuke Štart pribudne ikona **LaVide**, odteraz stačí klik na ňu. Pri prvom spustení sa všetko samo nainštaluje (pár minút); chýba len Python, ak ho nemáš, `gui.bat` otvorí stránku na stiahnutie (pri inštalácii zaškrtni „Add python.exe to PATH“). Aplikáciu vypneš zavretím okna; ak práve beží úloha, dobehne potichu na pozadí. Výpisy sú v `app.log`; štruktúrované reporty behov sú lokálne v `stav-beh/pipeline-runs/`. Ikonu znova vytvoríš príkazom `powershell -ExecutionPolicy Bypass -File tools\zastupca.ps1`. Mac a Linux: panel sa otvorí v prehliadači.
 
-| Karta | Čo tam robíš |
+| Pracovné miesto | Čo tam robíš |
 | --- | --- |
-| **Čo potrebujem od teba** | Všetko, čo systém od teba potrebuje, s krátkym „prečo“: chýbajúci kľúč (pole), nahrávka piesne alebo vlastné videá z mobilu (nahratie), čakajúce hlasy, otázky modelu a projektu v Claude (pole, súbor alebo ÁNO/NIE). Nič nie je naliehavé. FFmpeg a knižnice nainštaluješ tlačidlom **Urobiť**. |
-| **Zábery** | Hlasovanie ÁNO/NIE (ten istý katalóg ako `zabery.py`) pre vlastné, stock aj internetové zábery. **Nájsť nové zábery** nareže tvoje videá a stiahne kandidátov. |
-| **Týždenná dávka** | Jedno tlačidlo **Vyrobiť týždennú dávku**: stiahne čísla, naučí model, vyrobí videá. Stav vidíš vpravo dole. |
-| **Videá** | Náhľad hotových videí a popisov, ÁNO/NIE. **Pripraviť schválené na mobil** skopíruje len schválené do zložky na mobil. NIE sa nikdy nezverejní. |
-| **Na mobil** | Čo a kedy zverejniť, popisy s tlačidlom **Kopírovať**, odškrtnutie „zverejnené“. |
-| **Metriky** | Vlož text skopírovaný z TikTok Studia (alebo 5 čísel) a panel ho rozoberie, alebo nahraj screenshot. **Uložiť a naučiť model**. |
-| **Model** | Stav modelu v pár vetách, katalóg záberov a nastavenia. |
-| **Denník a postup** | Len na kontrolu: čo systém robil a zlepšil, súhrn za 7 dní, zdravie (čo zlyhalo, čo sa opravilo) a zmeny v projekte. |
-| **Nastavenie** | Kľúče, zložka na mobil, pripojenia (jednorazovo). |
-| **Stav** | Čo práve beží, čo čaká na teba, posledné reálne behy, čistenie disku a orientačné odhady dokončenia. Len číta, nič nespúšťa (okrem tlačidiel čistenia). |
-| **Buffer** | Fronta zverejňovania cez Buffer a posledné odoslanie. |
-| **Audit** | Týždenné návrhy projektu na jedno kliknutie a cieľ na 6 mesiacov. |
-| **Automatika** | Úlohy na pozadí (Plánovač), čo bežalo a s akým výsledkom. |
-| **Bezpečnosť** | Kontrola textov, popisov a hashtagov (`bezpecnost.yaml`), čo neprešlo a prečo. |
+| **Prehľad** | Spustenie bezpečných kontrol a rýchly prístup k práci. |
+| **Vytvárať videá** | Výber piesne, testovacie video a dávkové generovanie. |
+| **Kontrola videí** | Náhľad a schvaľovanie hotových videí. |
+| **Knižnica záberov** | Import a prehliadanie lokálnych klipov. |
+| **Publikovanie** | Read-only Buffer náhľad, synchronizácia stavov a plánovanie. |
+| **Pipeline a história** | Kroky behov, logy, chyby a výstupné súbory. |
+| **Ďalšie nástroje** | Staršie nástroje, metriky, audit, automatizácia a nastavenia sú zbalené mimo hlavnej navigácie. |
 
 Ak je priečinok klon z GitHubu, panel pred dávkou stiahne novinky a po nej pošle `strategy/` späť, takže projekt v Claude vidí všetko bez kopírovania.
 
@@ -44,9 +40,9 @@ Všetko beží na tvojom počítači, bez Claude a bez tokenov. Žiadne AI zábe
 
 1. Whisper nájde, kedy sa spieva ktoré slovo (zarovná `lyrics.txt` s nahrávkou).
 2. Vyberú sa háčiky zo `strategy/hooky.csv` a texty, popisy, hashtagy, niky a časy zo `strategy/captions.csv` a `strategy/posting_slots.csv` (pripravené v projekte). Ak pieseň v týchto súboroch nie je, skript vezme refrén a začiatok piesne sám. Každý úryvok má cca 13 s.
-3. Stiahnu sa skutočné stock zábery z Pexels/Pixabay podľa textu piesne (vlak, dážď, auto, noc …). Hľadajú sa „surové“ zábery z ruky (POV, handheld, phone) a vyradia sa drony, timelapse a reklamné zábery.
-4. FFmpeg poskladá videá: úryvok × záber × text na obrazovke × štýl. Stock dostane „mobilný“ vzhľad (zrnitosť, jemné chvenie, tlmené farby, vinetácia), aby nevyzeral ako reklama. Text je biely s obrysom (veta hore, verš dole), bez karaoke a bez emoji.
-5. Videá a popisy pre TikTok, Instagram Reels a YouTube Shorts idú do zložky na zverejnenie s plánom (časy podľa `posting_slots.csv`, max. 2 denne). Postup v časti [Zverejňovanie zadarmo](#zverejňovanie-zadarmo-bez-postizu).
+3. Vyberú sa zábery z už zaevidovanej lokálnej knižnice `footage/library/`. Záložné zdroje sa použijú len ak sú v katalógu a konfigurácii povolené. Render nikdy sám nespúšťa sťahovanie ani import.
+4. FFmpeg poskladá videá: úryvok × viacero záberov × text na obrazovke × štýl. Autocut plánuje strihy podľa dĺžky úryvku a hudobnej analýzy. Text je biely s obrysom (veta hore, verš dole), bez karaoke a bez emoji.
+5. Videá a popisy pre TikTok, Instagram Reels a YouTube Shorts idú do zložky na zverejnenie s plánom (časy podľa `posting_slots.csv`, max. 2 denne). Pred publikovaním ich skontroluješ.
 6. Každé video sa zapíše do `strategy/videa-log.csv` (pieseň, úryvok, formát, zdroj záberu, čas). Týždenný beh nájde zverejnené príspevky a stiahne metriky do `strategy/metriky.csv`.
 
 ### Aktualizácia panela (sama)
@@ -81,7 +77,7 @@ Prvé spustenie Whisperu stiahne model (cca 3 GB pri `large-v3`). Na slabšom po
    Pripravené: `songs/spaky` (text aj MP3), `songs/stavy`, `songs/inhalujem`, `songs/projekcie` (text; doplň `audio.mp3`).
 2. Spusti `vydanie.bat <nazov>` (Mac/Linux: `./vydanie.sh <nazov>`). Potom v mobile otvor `PLAN.md` a zverejňuj podľa neho.
 
-Chceš si videá najprv pozrieť bez nahrávania? `python lavide.py stock spaky` a `python lavide.py release spaky` (bez `--confirm`). Hotové MP4 sú v `output/`.
+Chceš si videá najprv pozrieť bez publikovania? Spusti `python lavide.py render spaky -n 4`. Hotové MP4 sú v `output/`.
 
 ## Raz týždenne (automaticky)
 
@@ -93,11 +89,38 @@ Naplánovanie na pondelok 9:00:
 
 Potom nahraj `strategy/videa-log.csv` a `strategy/metriky.csv` do projektu v Claude. Analýza z nich prepočíta, ktoré háčiky a formáty vyhrávajú, a pošle nový `hooky.csv`, ktorý dáš späť do `strategy/`.
 
+
+## Content generation – odložené
+
+Experimentálny `content_engine.py` zostáva v zdrojovom kóde iba ako referencia. Nie je súčasťou aktívneho GUI ani automatického pipeline a nevyžaduje sa žiadny platený ChatGPT/OpenAI API kľúč. Ďalšia implementácia content generation sa navrhne samostatne podľa zvoleného bezplatného alebo lokálneho riešenia.
+
+## Lokálna knižnica hotových klipov
+
+Hotové krátke klipy ukladaj do `footage/library/`. Podpriečinky slúžia ako tagy, napríklad:
+
+```text
+footage/library/
+  introvert/
+    night/001.mp4
+  city/
+    rain/002.mp4
+```
+
+Zaevidovanie spustíš samostatne:
+
+```bash
+python zabery.py library-import
+```
+
+Import klipy **nestrihá, nepresúva ani neprekóduje**. Pomocou `ffprobe` načíta iba technické metadáta (dĺžku, rozmery a fps), vytvorí stabilné ID a zapíše ich do lokálneho SQLite katalógu. Nespúšťa obrazovú ani CLIP analýzu. Opakované spustenie nezmenený súbor preskočí; zmenený súbor aktualizuje pri zachovaní existujúceho ID a hlasovania. Zložka s klipmi aj databáza ostávajú lokálne a nie sú súčasťou Gitu.
+
+Render používa len už zaevidovaný katalóg. Sťahovanie a príprava ďalších assetov sa spúšťajú samostatne cez `python zabery.py priprav`, `archive` alebo `stiahni`; nikdy sa nespustia skryto pri renderovaní.
+
 ## Formáty a A/B test
 
-- `footage/stock/`: faceless zábery (sťahujú sa samy).
-- `footage/vlastne/`: tvoje zábery, napr. mobil pri bicích, keď hráš pieseň, alebo staré videá z koncertov a skúšok. Dlhé videá netreba strihať: skript si z nich zakaždým vyberie iný úsek.
-- Pomer nastavíš v `config.yaml` → `render.footage_mix` (napr. `stock: 0.5, vlastne: 0.5`). V logu je to stĺpec `zdroj_zaberu`, takže analýza vie porovnať faceless a vlastné zábery.
+- `footage/library/`: hotové krátke klipy, ktoré systém používa ako hlavný lokálny zdroj.
+- `footage/vlastne/`: dlhšie vlastné videá, ktoré možno samostatne narezať príkazom `python zabery.py import`.
+- `footage/stock/` a `footage/archive/`: voliteľné záložné zdroje, ktoré sa pridávajú samostatnými príkazmi; render ich nesťahuje.
 - Štýly (`render.styles`): od 2026-12-15 sú zapnuté len `rytmus-4` a `rytmus-6` (strih viacerých rôznych klipov do rytmu). Jednoklipové štýly (A-dennik, B-vers, veta-vers, len-veta, len-vers, karaoke-jemne) sú v configu vypnuté.
 
 ## Strih viacerých klipov do rytmu (testovacie ramená)
@@ -121,7 +144,8 @@ V režime UPLOAD TikTok zahodí popis, preto publish zapíše `strategy/tiktok-p
 
 | Príkaz | Čo robí |
 | --- | --- |
-| `python lavide.py stock <piesen>` | stiahne stock zábery podľa textu |
+| `python zabery.py library-import` | zaeviduje hotové klipy z lokálnej knižnice bez ich úpravy |
+| `python zabery.py priprav` | voliteľne a explicitne spustí staré získavanie a prípravu ďalších záberov |
 | `python lavide.py release <piesen> --confirm` | zarovnanie + háčiky + render + zložka na zverejnenie |
 | `python lavide.py render <piesen> -n 20` | len vyrobí videá |
 | `python lavide.py publish <piesen> --start 2027-01-10 --confirm` | naplánuje od dátumu |
@@ -202,7 +226,7 @@ Buffer má schválený prístup k API TikToku, Instagramu aj YouTube, takže vid
 
 **Metriky** chodia samé z Buffera (`python lavide.py metrics`): pre každý príspevok, ktorý sme naplánovali, Buffer API vráti zhliadnutia, reakcie, komentáre a zdieľania zo všetkých účtov, priradené k videu podľa `.buffer.json` (bez hádania). Buffer čísla obnovuje 30 dní po zverejnení, čo modelu stačí. Ak je pripojená aj TikTok aplikácia, jej čísla sa použijú len pre videá, ktoré Buffer nepokryl. Uloženia sú nepovinné, dajú sa vložiť v karte Metriky (text alebo screenshot z TikTok Studia).
 
-**Ako to beží:** po „Pripraviť schválené“ sa videá hneď naplánujú v Bufferi. Free plán drží najviac 10 naplánovaných príspevkov na kanál, preto sa fronta dopĺňa sama: pri spustení panela a potom každých 6 hodín, tlačidlom **Doplniť frontu teraz** v karte **Buffer**, alebo denne cez `buffer.bat` / `buffer.sh` (Plánovač úloh vo Windows, cron na Macu/Linuxe). Čo je v Bufferi, panel označí „zverejní sa samo“ a `PLAN.md` to už neuvádza. Záznam je v `<zložka>/.buffer.json`.
+**Ako to beží:** po „Pripraviť schválené“ sa videá naplánujú v Bufferi. Frontu doplníš automaticky podľa existujúceho plánu alebo ručne tlačidlom **Doplniť frontu teraz** v karte **Buffer**. V tej istej karte je aj **Náhľad plánu** (read-only, nič nenahráva ani nevytvára) a **Obnoviť stavy** (číta stavy známych príspevkov z Bufferu a aktualizuje len lokálny manifest). Všetky tri akcie majú vlastné reporty v karte **Pipeline**. Záznam je v `<zložka>/.buffer.json`; audit zmien stavov v `<zložka>/publishing-events.jsonl`. Podrobnosti: [docs/PUBLISHING-ENGINE.md](docs/PUBLISHING-ENGINE.md).
 
 **TikTok a zvuk:** video cez API má zvuk „original sound“ vášho účtu. Zhliadnutia sa **nepripočítajú k oficiálnej skladbe LaVide** v TikTok knižnici (rozhodnutie 14. 12. 2026: plne automaticky). Kto chce oficiálny zvuk, vyhodí TikTok účty z `ucty` a použije tlačidlo „Do TikTok schránky“.
 

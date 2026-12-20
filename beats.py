@@ -30,7 +30,11 @@ def onset_envelope(audio, start: float, dur: float) -> np.ndarray:
 
 
 def estimate_beats(env: np.ndarray, dur: float, bpm_lo=70, bpm_hi=170) -> tuple[list[float], float] | None:
-    """Doby (s od začiatku úryvku) a istota 0..1; None ak tempo nie je spoľahlivé."""
+    """Doby (s od začiatku úryvku) a skóre pravidelnosti 0..1; None ak tempo nie je spoľahlivé.
+
+    This is a lightweight tempo/phase suggestion, not a guaranteed downbeat detector.
+    The UI deliberately asks the user to confirm the first real beat after an intro.
+    """
     if len(env) < 60 or env.max() <= 0:
         return None
     fps = SR / HOP
@@ -39,7 +43,14 @@ def estimate_beats(env: np.ndarray, dur: float, bpm_lo=70, bpm_hi=170) -> tuple[
     seg = ac[lo:hi + 1]
     if len(seg) < 3:
         return None
-    lag = lo + int(np.argmax(seg))
+    peak_i = int(np.argmax(seg))
+    lag = float(lo + peak_i)
+    # Sub-frame parabolic interpolation avoids ~2-5 BPM quantization from the 23 ms hop.
+    if 0 < peak_i < len(seg) - 1:
+        y0, y1, y2 = (float(seg[peak_i - 1]), float(seg[peak_i]), float(seg[peak_i + 1]))
+        den = y0 - 2.0 * y1 + y2
+        if abs(den) > 1e-12:
+            lag += max(-0.5, min(0.5, 0.5 * (y0 - y2) / den))
     conf = float(seg.max() / (ac[0] + 1e-9))
     if conf < 0.08:
         return None
@@ -55,19 +66,40 @@ def estimate_beats(env: np.ndarray, dur: float, bpm_lo=70, bpm_hi=170) -> tuple[
     return [b for b in beats if b < dur], conf
 
 
-def grid_from_bpm(bpm: float, first_beat_s: float, start: float, dur: float) -> list[float]:
-    """Mriežka dôb zo zadaného tempa (song.yaml: bpm, prvy_doch_s); časy sú relatívne k začiatku úryvku."""
-    if bpm <= 0:
+def grid_from_markers(markers: list[float] | None, start: float, dur: float) -> list[float]:
+    """Presné ručne označené beaty z celej piesne prevedie na časy relatívne k úryvku."""
+    if not markers or dur <= 0:
         return []
+    out = []
+    for value in sorted(set(float(x) for x in markers)):
+        relative = value - start
+        if 0.0 <= relative < dur:
+            out.append(round(relative, 4))
+    return out
+
+
+def grid_from_bpm_indexed(bpm: float, first_beat_s: float, start: float, dur: float) -> tuple[list[float], int]:
+    """Beat grid relative to an excerpt plus the absolute beat index of its first point.
+
+    Never extrapolate beats backwards before ``first_beat_s``: that anchor is the
+    first real beat after any intro, not merely a modulo-period phase.
+    """
+    if bpm <= 0 or dur <= 0:
+        return [], 0
     per = 60.0 / bpm
-    k0 = int(np.ceil((start - first_beat_s) / per - 1e-9))
-    k0 += (-k0) % 8  # mriežka začína na hranici taktu (4 aj 8 dôb), aby `every` sedelo na takt
-    t = first_beat_s + k0 * per - start
+    first_index = max(0, int(np.ceil((start - first_beat_s) / per - 1e-9)))
+    t = first_beat_s + first_index * per - start
     out = []
     while t < dur:
-        out.append(round(t, 4))
+        if t >= -1e-8:
+            out.append(round(max(0.0, t), 4))
         t += per
-    return out
+    return out, first_index
+
+
+def grid_from_bpm(bpm: float, first_beat_s: float, start: float, dur: float) -> list[float]:
+    """Mriežka dôb zo song.yaml (bpm + prvy_doch_s); časy sú relatívne k začiatku úryvku."""
+    return grid_from_bpm_indexed(bpm, first_beat_s, start, dur)[0]
 
 
 def beats_per_cut(bpm: float | None) -> int:
@@ -76,7 +108,8 @@ def beats_per_cut(bpm: float | None) -> int:
 
 
 def plan_cuts(dur: float, n_clips: int, beats: list[float] | None, every: int = 4,
-              first_min: float = 3.0, min_seg: float = 1.2, tail_s: float = 1.5) -> list[float]:
+              first_min: float = 3.0, min_seg: float = 1.2, tail_s: float = 1.5,
+              beat_index_offset: int = 0) -> list[float]:
     """Časy strihov (n_clips-1) na osi videa. Prvý záber je dlhší (háčik sa musí prečítať).
     Strihy na každú `every`-tú dobu; bez dôb pevné, rovnomerné kroky."""
     k = max(n_clips - 1, 0)
@@ -86,7 +119,7 @@ def plan_cuts(dur: float, n_clips: int, beats: list[float] | None, every: int = 
     targets = [first_min + (last - first_min) * i / max(k, 1) for i in range(k)]
     if not beats:
         return [round(t, 3) for t in targets]
-    cand = [b for i, b in enumerate(beats) if i % every == 0] or beats
+    cand = [b for i, b in enumerate(beats) if (i + beat_index_offset) % every == 0] or beats
     cand = [c for c in cand if first_min - 0.4 <= c <= last]
     cuts: list[float] = []
     for t in targets:

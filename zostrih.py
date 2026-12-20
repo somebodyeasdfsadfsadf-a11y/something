@@ -64,14 +64,24 @@ def plan_strihov(dur: float, zaber_s: float = 1.4, prvy_s: float = 2.0, doby: li
     return [round(b - a, 3) for a, b in zip(edges, edges[1:])]
 
 
-def doby_hudby(audio: Path | None, start: float, dur: float) -> list[float] | None:
-    """Časy dôb v úryvku (relatívne k začiatku), alebo None (bez audia, bez numpy, detekcia zlyhala)."""
-    if not audio or not Path(audio).exists():
-        return None
+def doby_hudby(audio: Path | None, start: float, dur: float, meta: dict | None = None) -> list[float] | None:
+    """Časy dôb v úryvku. Poradie zdrojov: ručné markery, BPM + prvý beat, automatická detekcia."""
     try:
         import beats
-        r = beats.estimate_beats(beats.onset_envelope(audio, start, dur), dur)
-        return r[0] if r else None
+        meta = meta or {}
+        manual = beats.grid_from_markers(meta.get("manual_beat_markers_s"), start, dur)
+        if len(manual) >= 3:
+            return manual
+        bpm = float(meta.get("bpm") or 0)
+        first = meta.get("prvy_doch_s", meta.get("first_beat_s"))
+        if bpm > 0 and first is not None:
+            grid = beats.grid_from_bpm(bpm, float(first), start, dur)
+            if grid:
+                return grid
+        if not audio or not Path(audio).exists():
+            return None
+        result = beats.estimate_beats(beats.onset_envelope(audio, start, dur), dur)
+        return result[0] if result else None
     except Exception:  # noqa: BLE001  detekcia nikdy nesmie zhodiť render
         return None
 

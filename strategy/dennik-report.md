@@ -1,55 +1,52 @@
 # Denník – report
 
-_Automaticky z `dennik.py`, 2026-12-17 09:13. Zdroj: `strategy/dennik.csv`._
+_Automaticky z `dennik.py`, 2026-12-19 12:26. Zdroj: `strategy/dennik.csv`._
 
 ## Zdravie
 
-- ✅ Posledná dávka: 17.12. 09:13.
-- ✅ Metriky naposledy: 17.12..
-- ❌ Neopravená chyba: Hľadám nové zábery (2026-12-17 09:12): Niečo sa nepodarilo: ↓ ulica 203714_Home_Movie_011845 +12 klipov (Public domain (Prelinger Archives)). Podrobnosti sú nižšie. -> vlastné: 0 nových klipov z 9 vi
+- ✅ Posledná dávka: 18.12. 07:55.
+- ⚠️ Metriky sa ešte nespracovali.
+- ❌ Neopravená chyba: Testovací render (bez publikovania) (2026-12-19 12:26): Niečo sa nepodarilo: Nie je žiadny záber: pridaj videá do footage/vlastne, spusti 'stock' alebo daj cover.jpg do priečinka piesne.. Podrobnosti sú nižšie.
 
 ## Posledných 7 dní
 
-- Záznamy za posledných 7 dní: 80, chyby: 10.
-- Projekt: 15×, naposledy 2026-12-16 20:01 – Automatika: Čistenie disku (Nič na zmazanie.)
-- Nastavenia: 8×, naposledy 2026-12-16 12:52 – Automatika: vypnutá Doplnenie Buffera
-- Príprava na mobil: 32×, naposledy 2026-12-16 15:16 – Buffer (-> Buffer: 0 nových príspevkov naplánovaných. Vo fronte: tt-noc 0, tt-vnutro 0, tt-hudba 0.)
-- Dávky videí: 10×, naposledy 2026-12-17 09:13 – Skúšobné videá (katalóg záberov: 2 videí, 0 s vlastným záberom, strihy {'rytmus': 2} · === dávka R09 (VYDANIE) · spaky === · -> dávka R0)
-- Zábery: 10×, naposledy 2026-12-17 09:12 – Hľadám nové zábery (Niečo sa nepodarilo: ↓ ulica 203714_Home_Movie_011845 +12 klipov (Public domain (Prelinger Archives)). Podrobnosti sú ni)
-- Metriky: 4×, naposledy 2026-12-17 08:16 – Automatika: Metriky (! účet tt-vnutro: Na tomto účte daj 2–3 dni pauzu, potom pokračuj pomalšie (1 video denne) a 1 týždeň nemeň nič iné, aby)
-- Chyby: 1×, naposledy 2026-12-16 12:45 – Automatika: Doplnenie Buffera (Nespustila sa, 45 min bežalo: Náhrada za NIE. Skúsi sa nabudúce.)
+- Záznamy za posledných 7 dní: 35, chyby: 13.
+- Zábery: 13×, naposledy 2026-12-19 12:26 – Import lokálnej knižnice (-> knižnica: 0 nových, 0 aktualizovaných, 0 preskočených z 0 klipov)
+- Projekt: 9×, naposledy 2026-12-19 12:21 – Automatika: Čistenie disku (Nič na zmazanie.)
+- Dávky videí: 12×, naposledy 2026-12-19 12:26 – Testovací render (bez publikovania) (Niečo sa nepodarilo: Nie je žiadny záber: pridaj videá do footage/vlastne, spusti 'stock' alebo daj cover.jpg do priečin)
+- Nastavenia: 1×, naposledy 2026-12-18 07:55 – Rytmus piesne uložený: spaky (BPM 104.0 · 0 ručných beatov)
 
 ## Posledné záznamy
 
 | čas | typ | udalosť | výsledok | detail |
 |---|---|---|---|---|
-| 2026-12-17 09:13 | davka | Skúšobné videá | ok | katalóg záberov: 2 videí, 0 s vlastným záberom, strihy {'rytmus': 2} · === dávka R09 (VYDANIE) · spaky === · -> dávka R09: 2 videí v C:\User |
-| 2026-12-17 09:12 | zabery | Hľadám nové zábery | chyba | Niečo sa nepodarilo: ↓ ulica 203714_Home_Movie_011845 +12 klipov (Public domain (Prelinger Archives)). Podrobnosti sú nižšie. -> vlastné: 0  |
-| 2026-12-17 08:16 | metriky | Automatika: Metriky | ok | ! účet tt-vnutro: Na tomto účte daj 2–3 dni pauzu, potom pokračuj pomalšie (1 video denne) a 1 týždeň nemeň nič iné, aby bolo vidno, či to p |
-| 2026-12-17 08:15 | zabery | Hľadám nové zábery | ok | cd503e2..19b708c claude/project-thread-q7io4f -> origin/claude/project-thread-q7io4f · -> vlastné: 0 nových klipov z 9 videí · -> Internet A |
-| 2026-12-16 20:01 | projekt | Automatika: Čistenie disku | ok | Nič na zmazanie. |
-| 2026-12-16 20:01 | davka | Skúšobné videá | chyba | Niečo sa nepodarilo: ! spaky-SP-L5-65b633: len 4 k sebe patriacich záberov (treba 6), video sa nevyrobí. Podrobnosti sú nižšie. ! spaky-SP-L |
-| 2026-12-16 19:21 | davka | Skúšobné videá | info | Úloha bola zrušená. ! klip vl-7e0297-01.mp4 preskočený: dierky filmovej pásky na okraji (0.51) · ! klip vl-ec65c3-01.mp4 preskočený: titulná |
-| 2026-12-16 16:12 | projekt | Náhrada za NIE | ok | ! spaky-SP-L5-7b762d: len 1 rôzny záber z 4, video sa nevyrobí · ! spaky-SP-L1-1804d5: na účte tt-vnutro nie sú čerstvé zábery, video sa rad |
-| 2026-12-16 16:12 | projekt | Náhrada za NIE | ok | ! spaky-SP-L5-7b762d: len 1 rôzny záber z 4, video sa nevyrobí · ! spaky-SP-L1-1804d5: na účte tt-vnutro nie sú čerstvé zábery, video sa rad |
-| 2026-12-16 16:12 | projekt | Náhrada za NIE | ok | ! spaky-SP-L3-ddf908: na účte tt-vnutro nie sú čerstvé zábery, video sa radšej nevyrobí · ! spaky-SP-L1-f81214: na účte tt-hudba nie sú čers |
-| 2026-12-16 16:12 | projekt | Náhrada za NIE | ok | ! spaky-SP-L3-ddf908: na účte tt-vnutro nie sú čerstvé zábery, video sa radšej nevyrobí · ! spaky-SP-L1-f81214: na účte tt-hudba nie sú čers |
-| 2026-12-16 16:11 | projekt | Náhrada za NIE | ok | ! spaky-SP-L1-ed795e: na účte tt-hudba nie sú čerstvé zábery, video sa radšej nevyrobí · ! spaky-SP-L1-23d342: na účte tt-vnutro nie sú čers |
-| 2026-12-16 16:08 | davka | Zvyšok dávky | ok | ! klip canvasdownloader_lavide_1797336828394.mp4 preskočený: dierky filmovej pásky na okraji (0.51) · ! klip canvasdownloader_lavide_1797337 |
-| 2026-12-16 15:56 | davka | Skúšobné videá | ok | ! klip canvasdownloader_lavide_1797337272827.mp4 preskočený: čiernobiely alebo sépiový záber (sýtosť 0.04) · ! klip canvasdownloader_lavide_ |
-| 2026-12-16 15:51 | zabery | Hľadám nové zábery | info | Sťahovanie je pozastavené. Obnovíš ho v karte Stav. -> vlastné: 0 nových klipov z 9 videí |
-| 2026-12-16 15:20 | davka | Skúšobné videá | info | Úloha bola zrušená. ! klip vl-da2db9-01.mp4 preskočený: tmavé (jas 26) · ! klip vl-ec65c3-01.mp4 preskočený: tmavé (jas 29) · ! klip canvasd |
-| 2026-12-16 15:16 | zverejnenie | Buffer | ok | -> Buffer: 0 nových príspevkov naplánovaných. Vo fronte: tt-noc 0, tt-vnutro 0, tt-hudba 0. |
-| 2026-12-16 15:06 | zverejnenie | Buffer | ok | -> Buffer: 0 nových príspevkov naplánovaných. Vo fronte: tt-noc 0, tt-vnutro 0, tt-hudba 0. |
-| 2026-12-16 15:03 | zabery | Hľadám nové zábery | chyba | Niečo sa nepodarilo. Podrobnosti sú nižšie, pošli ich Claude v projekte. -> vlastné: 0 nových klipov z 9 videí |
-| 2026-12-16 14:49 | zabery | Hľadám nové zábery | chyba | Niečo sa nepodarilo. Podrobnosti sú nižšie, pošli ich Claude v projekte. |
-| 2026-12-16 14:49 | projekt | Náhrada za NIE | info | Úloha bola zrušená. ! spaky-SP-L3-ecd89b: len 2 rôznych záberov z 4, video sa nevyrobí · ! spaky-SP-L1-e1bfa5: len 2 rôznych záberov z 6, vi |
-| 2026-12-16 14:44 | zverejnenie | Buffer | ok | -> Buffer: 0 nových príspevkov naplánovaných. Vo fronte: tt-noc 0, tt-vnutro 0, tt-hudba 0. |
-| 2026-12-16 14:36 | davka | Skúšobné videá | ok | ! klip canvasdownloader_lavide_1797337311517.mp4 preskočený: tmavé (jas 23) · katalóg záberov: 4 videí, 4 s vlastným záberom, strihy {'rytmu |
-| 2026-12-16 14:35 | zabery | Hľadám nové zábery | chyba | Niečo sa nepodarilo. Podrobnosti sú nižšie, pošli ich Claude v projekte. -> vlastné: 0 nových klipov z 9 videí · ! 0655_America_For_Me: tabl |
-| 2026-12-16 14:05 | zverejnenie | Buffer | ok | -> Buffer: 0 nových príspevkov naplánovaných. Vo fronte: tt-noc 0, tt-vnutro 0, tt-hudba 0. |
-| 2026-12-16 13:46 | zabery | Hľadám nové zábery | ok | ! 0819_Oklahoma_Heartland_USA_02_30_53_00: table ia_filmy has 8 columns but 6 values were supplied · ! Internet Archive: table ia_filmy has  |
-| 2026-12-16 13:41 | davka | Skúšobné videá | ok | ! klip canvasdownloader_lavide_1797337311517.mp4 preskočený: tmavé (jas 23) · katalóg záberov: 4 videí, 4 s vlastným záberom, strihy {'rytmu |
-| 2026-12-16 13:24 | zabery | Hľadám nové zábery | ok | ! 0661_Opportunities_Unlimited: table ia_filmy has 8 columns but 6 values were supplied · ! Internet Archive: table ia_filmy has 8 columns b |
-| 2026-12-16 13:19 | zverejnenie | Buffer | ok | -> Buffer: 0 nových príspevkov naplánovaných. Vo fronte: tt-noc 0, tt-vnutro 0, tt-hudba 0. |
-| 2026-12-16 13:16 | zverejnenie | Buffer | ok | -> Buffer: 0 nových príspevkov naplánovaných. Vo fronte: tt-noc 0, tt-vnutro 0, tt-hudba 0. |
+| 2026-12-19 12:26 | davka | Testovací render (bez publikovania) | chyba | Niečo sa nepodarilo: Nie je žiadny záber: pridaj videá do footage/vlastne, spusti 'stock' alebo daj cover.jpg do priečinka piesne.. Podrobno |
+| 2026-12-19 12:26 | zabery | Import lokálnej knižnice | ok | -> knižnica: 0 nových, 0 aktualizovaných, 0 preskočených z 0 klipov |
+| 2026-12-19 12:26 | zabery | Import lokálnej knižnice | ok | -> knižnica: 0 nových, 0 aktualizovaných, 0 preskočených z 0 klipov |
+| 2026-12-19 12:25 | davka | Testovací render (bez publikovania) | chyba | Niečo sa nepodarilo: Nie je žiadny záber: pridaj videá do footage/vlastne, spusti 'stock' alebo daj cover.jpg do priečinka piesne.. Podrobno |
+| 2026-12-19 12:25 | zabery | Import lokálnej knižnice | ok | -> knižnica: 29 nových, 0 aktualizovaných, 0 preskočených z 77 klipov |
+| 2026-12-19 12:24 | zabery | Import lokálnej knižnice | ok | -> knižnica: 0 nových, 0 aktualizovaných, 0 preskočených z 0 klipov |
+| 2026-12-19 12:24 | zabery | Import lokálnej knižnice | ok | -> knižnica: 0 nových, 0 aktualizovaných, 0 preskočených z 0 klipov |
+| 2026-12-19 12:23 | zabery | Import lokálnej knižnice | ok | -> knižnica: 0 nových, 0 aktualizovaných, 0 preskočených z 0 klipov |
+| 2026-12-19 12:23 | zabery | Import lokálnej knižnice | ok | -> knižnica: 0 nových, 0 aktualizovaných, 0 preskočených z 0 klipov |
+| 2026-12-19 12:23 | zabery | Import lokálnej knižnice | ok | -> knižnica: 0 nových, 0 aktualizovaných, 0 preskočených z 0 klipov |
+| 2026-12-19 12:23 | zabery | Import lokálnej knižnice | ok | -> knižnica: 0 nových, 0 aktualizovaných, 0 preskočených z 0 klipov |
+| 2026-12-19 12:22 | zabery | Import lokálnej knižnice | ok | -> knižnica: 0 nových, 0 aktualizovaných, 0 preskočených z 0 klipov |
+| 2026-12-19 12:21 | zabery | Import lokálnej knižnice | ok | -> knižnica: 0 nových, 0 aktualizovaných, 0 preskočených z 0 klipov |
+| 2026-12-19 12:21 | projekt | Automatika: Čistenie disku | ok | Nič na zmazanie. |
+| 2026-12-19 12:20 | davka | Týždenná dávka | chyba | Niečo sa nepodarilo: ! účet tt-vnutro: Na tomto účte daj 2–3 dni pauzu, potom pokračuj pomalšie (1 video denne) a 1 týždeň nemeň nič iné, ab |
+| 2026-12-18 08:02 | projekt | Náhrada za NIE | ok | ! spaky-SP-L1-9aed06: len 3 použiteľných záberov v katalógu (treba 4), video sa nevyrobí · ! spaky-SP-L5-305666: len 1 použiteľných záberov  |
+| 2026-12-18 08:00 | projekt | Náhrada za NIE | ok | ! spaky-SP-L1-9aed06: len 2 použiteľných záberov v katalógu (treba 4), video sa nevyrobí · ! spaky-SP-L5-6981cf: len 0 použiteľných záberov  |
+| 2026-12-18 07:55 | davka | Testovací render (bez publikovania) | ok | katalóg záberov: 1 videí, 0 s vlastným záberom, strihy {'rytmus': 1} · === dávka R16 (VYDANIE) · spaky === · -> dávka R16: 1 videí v C:\User |
+| 2026-12-18 07:55 | nastavenie | Rytmus piesne uložený: spaky | info | BPM 104.0 · 0 ručných beatov |
+| 2026-12-17 22:18 | davka | Testovací render (bez publikovania) | ok | katalóg záberov: 1 videí, 0 s vlastným záberom, strihy {'rytmus': 1} · === dávka R15 (VYDANIE) · spaky === · -> dávka R15: 1 videí v C:\User |
+| 2026-12-17 20:10 | davka | Týždenná dávka | ok | katalóg záberov: 16 videí, 0 s vlastným záberom, strihy {'rytmus': 16} · === dávka R14 (VYDANIE) · spaky === · -> dávka R14: 16 videí v C:\U |
+| 2026-12-17 20:01 | projekt | Automatika: Čistenie disku | ok | Nič na zmazanie. |
+| 2026-12-17 20:00 | davka | Testovací render (bez publikovania) | ok | katalóg záberov: 1 videí, 0 s vlastným záberom, strihy {'rytmus': 1} · === dávka R13 (VYDANIE) · spaky === · -> dávka R13: 1 videí v C:\User |
+| 2026-12-17 19:50 | zabery | Import lokálnej knižnice | ok | -> knižnica: 77 nových, 0 aktualizovaných, 0 preskočených z 77 klipov |
+| 2026-12-17 19:50 | projekt | Automatika: Čistenie disku | chyba | Niečo sa nepodarilo: FileNotFoundError: [Errno 2] No such file or directory: 'C:\\Users\\matej\\Music\\attempt2\\something-main\\config.yaml |
+| 2026-12-17 19:50 | davka | Testovací render (bez publikovania) | chyba | Niečo sa nepodarilo: FileNotFoundError: [Errno 2] No such file or directory: 'C:\\Users\\matej\\Music\\attempt2\\something-main\\config.yaml |
+| 2026-12-17 19:49 | davka | Testovací render (bez publikovania) | chyba | Niečo sa nepodarilo: FileNotFoundError: [Errno 2] No such file or directory: 'C:\\Users\\matej\\Music\\attempt2\\something-main\\config.yaml |
+| 2026-12-17 19:41 | projekt | Automatika: Čistenie disku | chyba | Niečo sa nepodarilo: FileNotFoundError: [Errno 2] No such file or directory: 'C:\\Users\\matej\\Downloads\\LaVide-GUI-cleanup-full-project\\ |
+| 2026-12-17 19:41 | davka | Testovací render (bez publikovania) | chyba | Niečo sa nepodarilo: FileNotFoundError: [Errno 2] No such file or directory: 'C:\\Users\\matej\\Downloads\\LaVide-GUI-cleanup-full-project\\ |
+| 2026-12-17 19:39 | projekt | Automatika: Čistenie disku | chyba | Niečo sa nepodarilo: FileNotFoundError: [Errno 2] No such file or directory: 'C:\\Users\\matej\\Downloads\\LaVide-GUI-cleanup-full-project\\ |

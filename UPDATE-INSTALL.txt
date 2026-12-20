@@ -1,0 +1,18 @@
+LaVide – kompletne zostaveny balik
+
+Tento ZIP je urceny aj na cistu instalaciu. Obsahuje aktualizovany zdrojovy kod,
+config.yaml, dostupne songs/ a strategy/ data, fonty a zakladnu strukturu footage/.
+
+Odporucany postup:
+1. Rozbal cely ZIP do noveho priecinka, napr. Music\LaVide-final\.
+2. Otvor vnutorny priecinok something-main.
+3. Ak mas lokalne data v starsom projekte, spusti PRENES-DATA-ZO-STAREHO-PROJEKTU.bat
+   a zadaj cestu k starsiemu priecinku something-main.
+4. Spusti gui.bat. Pri prvom spusteni sa vytvori .env zo .env.example a pripravi sa .venv.
+
+Prenosovy nastroj prenasa iba pouzivatelske data (.env, config.yaml, songs, strategy,
+footage, output a stav-beh). Nekopiruje stary zdrojovy kod ani .venv. Pri konfliktoch
+zalohuje povodny cielovy subor do migration-backup-<cas> pred jeho nahradenim.
+
+ZIP neobsahuje skutocny .env, audio masters ani lokalne video klipy. Tie zostavaju
+na tvojom pocitaci a prenes ich lokalne prenosovym nastrojom. API kluce nikomu neposielaj.

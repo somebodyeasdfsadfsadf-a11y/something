@@ -1,0 +1,11 @@
+﻿LaVide Review UX update
+Installed: 2026-12-17 20:24:52
+Files copied: 5
+Previous files backed up: 2
+Backup folder: C:\Users\matej\Downloads\LaVide-complete-merged-project\something-main\.lavide-backups\review-ux-20261217-202452
+
+Updated:
+- gui.py: predictable muted video review, proper contain/fullscreen, no hover autoplay.
+- zabery.py: clearer footage voting, searchable/grouped tags, skip without vote, retry skipped clips.
+
+This installer did not change .env, config.yaml, .venv, songs, strategy, footage, output or databases.
