@@ -40,49 +40,95 @@ def nastavenie(cfg: dict | None) -> dict:
 # --------------------------------------------------------------------------- plán strihov do rytmu
 
 
+class Doby(list):
+    """Časy dôb v úryvku (s od začiatku úryvku) + odkiaľ sú: zdroj, bpm, istota, index0 = absolútny index prvej
+    doby v piesni (na zarovnanie strihov na pol takt / takt), doladenie_ms. Správa sa ako obyčajný zoznam."""
+
+    def __init__(self, times, zdroj: str = "", bpm: float | None = None, istota: float | None = None,
+                 index0: int | None = None, doladenie_ms: float = 0.0):
+        super().__init__(times)
+        self.zdroj, self.bpm, self.istota, self.index0, self.doladenie_ms = zdroj, bpm, istota, index0, doladenie_ms
+
+
+def _krok_dob(zaber_s: float, perioda: float) -> int:
+    """Koľko dôb má mať bežný záber: 1, 2 (pol takt) alebo 4 (takt), najbližšie k zaber_s."""
+    if perioda <= 0:
+        return 1
+    return min((1, 2, 4), key=lambda k: abs(math.log(k * perioda / max(zaber_s, 1e-3))))
+
+
 def plan_strihov(dur: float, zaber_s: float = 1.4, prvy_s: float = 2.0, doby: list[float] | None = None,
-                 max_zaberov: int = 12) -> list[float]:
-    """Dĺžky záberov (súčet = dur). Prvý záber ~prvy_s (háčik), ostatné rovnomerne ~zaber_s, každý strih pritiahnutý
-    na najbližšiu dobu hudby (ak sú doby). Počet záberov najviac max_zaberov; pri menšom počte sú zábery dlhšie,
-    ale rovnomerne po celom úryvku (nie jeden dlhý na konci)."""
+                 max_zaberov: int = 12, info: list | None = None) -> list[float]:
+    """Dĺžky záberov (súčet = dur). Prvý záber ~prvy_s (háčik), ostatné ~zaber_s.
+    S dobami (2026-12-20): strihy len na dobách; ak je známy index dôb (Doby.index0), prednostne na každej k-tej dobe
+    (pol takt / takt podľa zaber_s), takže zábery majú rovnaký počet dôb. Strih mimo doby nastane, len keď doby
+    chýbajú; vtedy sa to zapíše do `info` (nikdy potichu). `info` dostane pre každý strih
+    {strih_s, typ: 'takt'|'doba'|'mimo rytmu', odchylka_ms}."""
     if dur <= prvy_s + 0.8:
         return [round(dur, 3)]
     n = 1 + max(1, round((dur - prvy_s) / zaber_s))
     n = max(2, min(max_zaberov, n))
     rest = (dur - prvy_s) / (n - 1)
     ciele = [prvy_s + j * rest for j in range(n - 1)]
+    zaznam: list[dict] = []
     cuts: list[float] = []
     if doby:
+        doby_l = sorted(float(x) for x in doby)
+        idx0 = getattr(doby, "index0", None)
+        per = (doby_l[-1] - doby_l[0]) / (len(doby_l) - 1) if len(doby_l) > 1 else rest
+        k = _krok_dob(rest, per) if idx0 is not None else 1
+        hlavne = [b for i, b in enumerate(doby_l) if idx0 is not None and (idx0 + i) % k == 0]
+        koniec = dur - 0.5 * per
         for t in ciele:
-            od = (cuts[-1] if cuts else 0.0) + 0.6 * rest
-            kand = [b for b in doby if od <= b <= dur - 0.6 * rest and abs(b - t) <= 0.5 * rest]
-            cuts.append(min(kand, key=lambda b: abs(b - t)) if kand else t)
+            od = (cuts[-1] if cuts else 0.0) + max(0.6 * rest, 0.45)
+            vyber = None
+            for kand, typ in ((hlavne, "takt" if k > 1 else "doba"), (doby_l, "doba")):
+                ok = [b for b in kand if od <= b <= koniec and abs(b - t) <= 0.75 * rest]
+                if ok:
+                    vyber = (min(ok, key=lambda b: abs(b - t)), typ)
+                    break
+            if vyber is None:
+                zaznam.append({"strih_s": round(t, 3), "typ": "mimo rytmu", "odchylka_ms": None})
+                cuts.append(t)
+                continue
+            cuts.append(vyber[0])
+            zaznam.append({"strih_s": round(vyber[0], 3), "typ": vyber[1], "odchylka_ms": 0.0})
+        mimo = sum(1 for z in zaznam if z["typ"] == "mimo rytmu")
+        if mimo:
+            print(f"  ! zostrih: {mimo} z {len(zaznam)} strihov mimo doby (v úryvku chýbajú doby)")
     else:
         cuts = ciele
+        zaznam = [{"strih_s": round(t, 3), "typ": "mimo rytmu", "odchylka_ms": None} for t in ciele]
     cuts = sorted(set(round(c, 3) for c in cuts))
+    if info is not None:
+        info.clear()
+        seen = set()
+        for z in sorted(zaznam, key=lambda z: z["strih_s"]):
+            if z["strih_s"] not in seen:
+                seen.add(z["strih_s"])
+                info.append(z)
     edges = [0.0, *cuts, dur]
     return [round(b - a, 3) for a, b in zip(edges, edges[1:])]
 
 
 def doby_hudby(audio: Path | None, start: float, dur: float, meta: dict | None = None) -> list[float] | None:
-    """Časy dôb v úryvku. Poradie zdrojov: ručné markery, BPM + prvý beat, automatická detekcia."""
+    """Časy dôb v úryvku (Doby). Jediné miesto, kde sa rozhoduje, odkiaľ sú doby (používa ho zostrih, starý strih
+    v lavide.py aj pulz v pohyb.py). Poradie: ručné markery, BPM + prvá doba, mriežka zmeraná na celej piesni."""
     try:
         import beats
         meta = meta or {}
         manual = beats.grid_from_markers(meta.get("manual_beat_markers_s"), start, dur)
         if len(manual) >= 3:
-            return manual
-        bpm = float(meta.get("bpm") or 0)
-        first = meta.get("prvy_doch_s", meta.get("first_beat_s"))
-        if bpm > 0 and first is not None:
-            grid = beats.grid_from_bpm(bpm, float(first), start, dur)
-            if grid:
-                return grid
-        if not audio or not Path(audio).exists():
+            return Doby(manual, "ručné markery (song.yaml)", meta.get("bpm"), 1.0, None)
+        g = beats.song_grid(audio, meta)
+        if not g:
             return None
-        result = beats.estimate_beats(beats.onset_envelope(audio, start, dur), dur)
-        return result[0] if result else None
-    except Exception:  # noqa: BLE001  detekcia nikdy nesmie zhodiť render
+        grid, idx0, shift = beats.excerpt_grid(g, start, dur)
+        if not grid:
+            return None
+        return Doby(grid, g["zdroj"], g["bpm"], g["istota"], idx0, shift)
+    except Exception as e:  # noqa: BLE001  detekcia nikdy nesmie zhodiť render
+        print(f"  ! detekcia dôb zlyhala ({e}), strihy budú mimo rytmu")
         return None
 
 
@@ -259,6 +305,18 @@ def okno(dlzka_klipu: float, d: float) -> float:
     return max(0.0, (dlzka_klipu - d) / 2)
 
 
+def pocty_snimok(dlzky: list[float], fps: int = 30) -> list[int]:
+    """Počet snímok každého záberu z kumulatívnych hraníc: strih k je na snímke round(t_k * fps), takže sa chyba
+    zaokrúhlenia nesčíta (predtým sa každý záber zaokrúhlil zvlášť a ku koncu bol strih posunutý až o ~90 ms)."""
+    out, t, prev = [], 0.0, 0
+    for d in dlzky:
+        t += d
+        f = round(t * fps)
+        out.append(max(1, f - prev))
+        prev = max(prev + 1, f)
+    return out
+
+
 def montaz(zabery: list[tuple[Path, float, float, str]], out: Path, W: int, H: int, fps: int = 30) -> bool:
     """zabery = [(súbor, od, dĺžka, filter farby)]. Každý záber sa oreže na spoločný pomer W:H (bez pruhov, bez
     natiahnutia), dorovná farbu a zostrih sa spojí tvrdými strihmi presne na snímku. Bez slučky (klip sa neopakuje)."""
@@ -266,10 +324,11 @@ def montaz(zabery: list[tuple[Path, float, float, str]], out: Path, W: int, H: i
     cmd = ["ffmpeg", "-y", "-v", "error"]
     for f, od, d, _ in zabery:
         cmd += ["-ss", f"{od:.3f}", "-t", f"{d + 0.2:.3f}", "-i", str(f)]
+    snimky = pocty_snimok([d for _f, _od, d, _ff in zabery], fps)
     ch = "".join(
         f"[{i}:v]scale={W}:{H}:force_original_aspect_ratio=increase:flags=lanczos,crop={W}:{H},setsar=1,{ff}"
-        f"fps={fps},trim=end_frame={max(1, round(d * fps))},setpts=PTS-STARTPTS[v{i}];"
-        for i, (_f, _od, d, ff) in enumerate(zabery))
+        f"fps={fps},trim=end_frame={snimky[i]},setpts=PTS-STARTPTS[v{i}];"
+        for i, (_f, _od, _d, ff) in enumerate(zabery))
     cmd += ["-filter_complex", ch + "".join(f"[v{i}]" for i in range(len(zabery))) + f"concat=n={len(zabery)}:v=1:a=0[o]",
             "-map", "[o]", "-an", "-c:v", "libx264", "-crf", "17", "-preset", "veryfast", "-pix_fmt", "yuv420p", str(out)]
     return subprocess.run(cmd).returncode == 0 and out.exists()

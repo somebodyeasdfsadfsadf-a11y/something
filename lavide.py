@@ -1039,25 +1039,15 @@ def plan_rhythm_cut(cfg: dict, v: dict, audio: Path, dur: float) -> list[tuple[P
     except (KeyError, SystemExit):  # bez priečinka piesne (napr. test): detekcia dôb
         meta = {}
     bpm = float(meta.get("bpm") or 0)
-    beat_index_offset = 0
-    manual_markers = beats.grid_from_markers(meta.get("manual_beat_markers_s"), v["start"], dur)
-    if len(manual_markers) >= max(3, n - 1):
-        # Explicit markers are exact beat times selected by the user in the Beat Editor.
-        r = (manual_markers, 1.0)
-        every = 1
-        print(f"  i použité ručné beaty: {len(manual_markers)} v úryvku")
-    elif bpm and meta.get("prvy_doch_s") is not None:
-        # Known tempo + first real beat anchor: handles tracks with an intro before the groove.
-        grid, beat_index_offset = beats.grid_from_bpm_indexed(bpm, float(meta["prvy_doch_s"]), v["start"], dur)
-        r = (grid, 1.0)
-        every = beats.beats_per_cut(bpm)
+    import zostrih
+    doby = zostrih.doby_hudby(audio, v["start"], dur, meta)   # jediné miesto výberu dôb (celá pieseň, nie úryvok)
+    if doby and getattr(doby, "index0", None) is None:   # ručné markery: presné časy, strih na ktoromkoľvek
+        r, every, beat_index_offset = (list(doby), 1.0), 1, 0
+    elif doby:
+        r, every, beat_index_offset = (list(doby), 1.0), beats.beats_per_cut(doby.bpm or bpm), doby.index0
     else:
-        try:
-            r = beats.estimate_beats(beats.onset_envelope(audio, v["start"], dur), dur)
-        except Exception as e:  # noqa: BLE001  detekcia nikdy nesmie zhodiť render
-            print(f"  ! detekcia dôb zlyhala ({e}), pevné strihy")
-            r = None
-        every = beats.beats_per_cut(bpm)
+        print("  ! strih do rytmu: doby sa nepodarilo zistiť, strihy budú mimo rytmu")
+        r, every, beat_index_offset = None, beats.beats_per_cut(bpm), 0
     cuts = beats.plan_cuts(dur, n, r[0] if r else None, every=every, beat_index_offset=beat_index_offset)
     out = []
     for c, d0 in zip([Path(v["clip"]), *pool[:n - 1]], beats.segments(dur, cuts)):
@@ -1130,15 +1120,8 @@ def render_one(cfg: dict, al: dict, v: dict, audio: Path, out: Path, preview: bo
                     meta = song_meta(cfg, v["song"])
                 except (KeyError, SystemExit):
                     meta = {}
-                manual = beats.grid_from_markers(meta.get("manual_beat_markers_s"), v["start"], dur)
-                bpm = float(meta.get("bpm") or 0)
-                if len(manual) >= 3:
-                    beat_times = manual
-                elif bpm and meta.get("prvy_doch_s") is not None:
-                    beat_times = beats.grid_from_bpm(bpm, float(meta["prvy_doch_s"]), v["start"], dur)
-                else:
-                    detected = beats.estimate_beats(beats.onset_envelope(audio, v["start"], dur), dur)
-                    beat_times = detected[0] if detected else None
+                import zostrih
+                beat_times = zostrih.doby_hudby(audio, v["start"], dur, meta)
                 grid = pohyb.beat_grid(beat_times)
             except Exception as e:  # noqa: BLE001  pohyb nikdy nesmie zhodiť render
                 print(f"  ! detekcia dôb pre pohyb zlyhala ({e}), bez pulzu")
