@@ -118,3 +118,4 @@ cas,typ,udalost,detail,vysledok
 2026-12-20T10:22,zabery,Import lokálnej knižnice,"-> knižnica: 77 nových, 0 aktualizovaných, 0 preskočených z 77 klipov",ok
 2026-12-20T10:27,nastavenie,Rytmus piesne uložený: spaky,BPM 104.0 · 1 ručných beatov,info
 2026-12-20T10:34,davka,Týždenná dávka,"-> dávka čaká na schválenie v ovládacom paneli · -> C:\Users\matej\Music\Marketing\lavide-video\strategy\model-prehlad.md · -> C:\Users\matej\Music\Marketing\lavide-video\strategy\tyzden-analyza.md (59 parametrov, 0 významných) · [main af53e9d] Ovládací panel: týždenná dávka, metriky, váhy · ! [rejected] HEAD -> main (fetch first) · error: failed to push some refs to 'https://github.com/somebodyeasdfsadfsadf-a11y/lavide-video.git'",ok
+2026-12-20T10:36,projekt,Synchronizácia s projektom,* [new branch] claude/editor-rytmu -> origin/claude/editor-rytmu · 65b1d92..e75ccbf HEAD -> main,ok
