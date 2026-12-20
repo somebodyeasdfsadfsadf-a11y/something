@@ -261,7 +261,10 @@ cleanup:
 # Katalóg záberov. potvrdit_zdroje: vlastné klipy, ktorých cesta obsahuje tento text, idú do videí až po ÁNO
 # v rýchlom hlasovaní (karta Zábery). Canvas slučky a oficiálny klip: najprv vzorka na 👍/👎, potom aktivácia.
 zabery:
-  stock: true           # Pixabay/Pexels zdroj; false = nikde. Vždy len klipy po CLIP kontrole bez ľudí (neohodnotené sa nepoužijú)
+  ziskavanie: false     # 2026-12-20: automatické získavanie záberov (Archive, Commons, stock, CLIP, rezanie z footage/vstup) vypnuté; zábery len ručne do footage/library/
+  archiv: false         # skôr stiahnuté zábery z Internet Archive sa do videí neberú (true = znova povoliť)
+  auto_restart_acquisition: false
+  stock: false          # Pixabay/Pexels zdroj; false = nikde. Vždy len klipy po CLIP kontrole bez ľudí (neohodnotené sa nepoužijú)
   jeden_film: true      # video z klipov jedného zdrojového filmu (archív); ak film nemá dosť klipov, doplní sa z filmu s podobnou farbou
   film_prieskum: 0.15   # podiel videí, kde sa skóre filmov ignoruje a skúšajú sa nové filmy
   ludia_max: 0          # archívne zábery: 0 = ľudia povolení aj zblízka (2026-12-16, rozhodnutie používateľa); 0.25 = záber s ľuďmi/tvárou sa nevyberie. Deti sú zakázané vždy (CLIP príznak deti).
