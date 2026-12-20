@@ -1297,6 +1297,9 @@ def cmd_nahrad(cfg: dict, song: str) -> list[dict]:
         print(f"  [{i}/{len(pending)}] {out.name}  za {rv['video_id']} · {Path(v['clip']).name} · {v['overlay'][:40]}")
         if not out.exists():
             render_one(rcfg, al, v, audio, out)
+            if out.exists():
+                import report_videa
+                report_videa.zapis(out, v)
         taken.add(v["video_id"])
         variants.append(v)
         new.append(v)
@@ -1426,6 +1429,10 @@ def _cmd_render_impl(cfg: dict, song: str, n: int | None = None, typ: str = "tes
             render_one(cfg, al, v, audio, out, preview)
             if out.exists():
                 _tracker.artifact(out, "video", out.name)
+                import report_videa
+                rep_md = report_videa.zapis(out, v)
+                if rep_md:
+                    _tracker.artifact(rep_md, "report", rep_md.name)
             _tracker.stage_finish(video_stage, "ok", duration_s=time.monotonic() - video_started)
         except NedostZaberov as e:
             print(f"  ! video sa nevyrobí: {e}")

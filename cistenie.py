@@ -231,6 +231,9 @@ def spusti(cfg: dict | None = None, root: Path | None = None, ukaz: bool = False
                 k["path"].unlink()
                 if k["kat"] in ("vzorka", "zamietnute"):
                     k["path"].with_suffix(".ass").unlink(missing_ok=True)
+                if k["path"].suffix.lower() == ".mp4":   # report videa (report_videa.py) patrí k videu
+                    k["path"].with_suffix(".report.md").unlink(missing_ok=True)
+                    k["path"].with_suffix(".report.json").unlink(missing_ok=True)
             except OSError as e:
                 log(f"  ! {rel}: nepodarilo sa zmazať ({e})")
                 continue

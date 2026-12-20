@@ -1773,6 +1773,10 @@ def _zostrih_variantu(cfg: dict, con: sqlite3.Connection, pk: "Picker", v: dict,
               f"{len(doby)} dôb v úryvku")
     elif build:
         print(f"  ! {vid}: doby sa nepodarilo zistiť, strihy budú mimo rytmu")
+    rep: dict = {"doby": ({"zdroj": getattr(doby, "zdroj", ""), "bpm": getattr(doby, "bpm", None),
+                           "istota": getattr(doby, "istota", None), "pocet": len(doby),
+                           "doladenie_ms": getattr(doby, "doladenie_ms", 0.0)} if doby else {}),
+                 "vyradene": []}
     plan = ZS.plan_strihov(dur, zaber_s, zn["prvy_s"], doby, zn["max_zaberov"])
     potreba = len(plan) + 2
     if zostava > 1:   # malý katalóg: každé video z dávky dostane svoj diel (zvyšok strihov dajú druhé výrezy klipov)
@@ -1791,6 +1795,7 @@ def _zostrih_variantu(cfg: dict, con: sqlite3.Connection, pk: "Picker", v: dict,
         if len(rows) >= min(len(plan), potreba):
             break
     pk.volnost = 0
+    rep["volnost"] = vol
     if vol and rows:
         print(f"  · {vid}: k sebe patriacich záberov bolo málo, doplnené {'z rovnakej témy' if vol == 1 else 'z celého archívu'}")
     if len(rows) < zn["min_klipov"]:
@@ -1800,6 +1805,7 @@ def _zostrih_variantu(cfg: dict, con: sqlite3.Connection, pk: "Picker", v: dict,
         return rows[:len(plan)], plan, base / "footage" / "katalog" / "montaze" / f"z-caka-{vid}.mp4"
     files = {r["id"]: absf(r["subor"]) for r in rows}
     dl = {r["id"]: ZS.dlzka(files[r["id"]]) for r in rows}
+    rep["vyradene"] += [{"id": r["id"], "dovod": "klip kratší ako 1 s"} for r in rows if dl[r["id"]] < 1.0]
     rows = [r for r in rows if dl[r["id"]] >= 1.0]
     prof, od = {}, {}
     d_max = max(plan) + 0.4
@@ -1812,12 +1818,15 @@ def _zostrih_variantu(cfg: dict, con: sqlite3.Connection, pk: "Picker", v: dict,
                 break
         else:
             print(f"  · {vid}: záber {r['id']} má prelínačku, vynechaný")
+            rep["vyradene"].append({"id": r["id"], "dovod": "prelínačka alebo stmievačka v použiteľnom úseku"})
             con.execute("CREATE TABLE IF NOT EXISTS strihy_zmerane(id TEXT PRIMARY KEY, n INTEGER)")
             con.execute("INSERT OR REPLACE INTO strihy_zmerane VALUES(?,?)", (r["id"].lower(), 2))
             continue
         p = ZS.profil(f, od[r["id"]], d0)
         if p:
             prof[r["id"]] = p
+        else:
+            rep["vyradene"].append({"id": r["id"], "dovod": "farbu záberu sa nepodarilo zmerať"})
     con.commit()
     rows = [r for r in rows if r["id"] in prof]
     otl, kept = {}, []
@@ -1825,6 +1834,7 @@ def _zostrih_variantu(cfg: dict, con: sqlite3.Connection, pk: "Picker", v: dict,
         otl[r["id"]] = ZS.otlacok(files[r["id"]], od[r["id"]] + 0.5)
         if any(ZS.rovnaky_obraz(otl[r["id"]], otl[k["id"]]) for k in kept):
             print(f"  · {vid}: záber {r['id']} je rovnaký ako iný v tomto videu, vynechaný")
+            rep["vyradene"].append({"id": r["id"], "dovod": "rovnaký obraz ako iný záber v tomto videu"})
             continue
         kept.append(r)
     rows = kept
@@ -1838,6 +1848,8 @@ def _zostrih_variantu(cfg: dict, con: sqlite3.Connection, pk: "Picker", v: dict,
         # najviac tretina záberov von (tie najhoršie): kontrola dolaďuje, video nezhodí
         zle = sorted(zle, key=lambda r: -max(vz[r["id"]][0] / zn["max_farba"], vz[r["id"]][1] / zn["max_jas"]))[:max(0, min(len(rows) // 3, len(rows) - zn["min_klipov"] - 1))]
         vyradene += [r["id"] for r in zle]
+        rep["vyradene"] += [{"id": r["id"], "dovod": f"nesedí farbou/jasom k zvyšku videa (farba {vz[r['id']][0]:.2f} "
+                             f"> {zn['max_farba']} alebo jas {vz[r['id']][1]:.2f} > {zn['max_jas']})"} for r in zle]
         rows = [r for r in rows if r not in zle]
     if vyradene:
         print(f"  · {vid}: {len(vyradene)} záberov nesedí farbou/jasom k zvyšku videa, vynechané")
@@ -1897,9 +1909,11 @@ def _zostrih_variantu(cfg: dict, con: sqlite3.Connection, pk: "Picker", v: dict,
         zle = ZS.zle_zabery(clip, plan)
         if not zle:
             assert len({skupina(r["id"]) for r in use}) == len(use), "záber dvakrát v jednom videu"
+            _uloz_report(vid, rep, use, plan, doby, files)
             return use, plan, clip
         for i, dovod in zle.items():   # klip so strihom/čiernou vnútri sa už nikdy nepoužije
             print(f"  · {vid}: záber {use[i]['id']} vyradený ({dovod})")
+            rep["vyradene"].append({"id": use[i]["id"], "dovod": f"po zostrihu: {dovod}"})
             con.execute("CREATE TABLE IF NOT EXISTS strihy_zmerane(id TEXT PRIMARY KEY, n INTEGER)")
             con.execute("INSERT OR REPLACE INTO strihy_zmerane VALUES(?,?)", (use[i]["id"].split("#")[0].lower(), 1))
         con.commit()
@@ -1909,6 +1923,26 @@ def _zostrih_variantu(cfg: dict, con: sqlite3.Connection, pk: "Picker", v: dict,
         plan = ZS.plan_strihov(dur, zaber_s, zn["prvy_s"], doby, zn["max_zaberov"])
     print(f"  ! {vid}: zostrih neprešiel kontrolou strihov, video sa nevyrobí")
     return None
+
+
+REPORT: dict[str, dict] = {}   # video_id -> podklady pre report_videa.py (vyplní _zostrih_variantu)
+_VOLNOST = {0: "k sebe patriace zábery: rovnaký film / téma a pomer strán ako prvý záber",
+            1: "doplnené z rovnakej témy (iný pomer strán), k sebe patriacich bolo málo",
+            2: "doplnené z celého katalógu, k sebe patriacich bolo málo"}
+
+
+def _uloz_report(vid: str, rep: dict, use: list, plan: list[float], doby, files: dict) -> None:
+    try:
+        import report_videa
+        rep["strihy"] = report_videa.analyza_strihov(plan, list(doby) if doby else None, getattr(doby, "index0", None))
+        preco = _VOLNOST.get(rep.get("volnost", 0), "")
+        rep["zabery"] = [{"id": r["id"], "subor": Path(str(files.get(r["id"], r["subor"]))).name, "zdroj": r["zdroj"],
+                          "niky": r["niky"] or "", "film": r["rodic"] or "", "dlzka_s": round(d, 3),
+                          "preco": ("prvý záber (háčik): najlepšie skóre pre túto niku; " if i == 0 else "") + preco}
+                         for i, (r, d) in enumerate(zip(use, plan))]
+        REPORT[vid] = rep
+    except Exception as e:  # noqa: BLE001  report nikdy nezhodí výber záberov
+        print(f"  ! {vid}: podklady reportu sa nepodarilo pripraviť ({e})")
 
 
 ZLOG_FIELDS = ["video_id", "datum", "nika", "strih", "zaber_typ", "pocet_zaberov", "zdroje", "klipy", "vlastny"]
@@ -1976,6 +2010,8 @@ def apply_to_variants(cfg: dict, variants: list[dict], record: bool = True, db: 
             strih = "rytmus"
             v_zostrihoch |= {skupina(r["id"]) for r in rows}
             v = dict(v)
+            if v.get("video_id") in REPORT:
+                v["report"] = REPORT.pop(v["video_id"])
         else:
             rows = pk.pick_video(niche, len(plan))
             if not rows:
