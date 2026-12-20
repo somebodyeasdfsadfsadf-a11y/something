@@ -49,7 +49,8 @@ KAT = ROOT / "footage" / "katalog"
 DB_PATH = KAT / "katalog.sqlite"
 OWN_DIR = ROOT / "footage" / "vlastne"
 NET_DIR = KAT / "internet"
-VIDEO_EXT = {".mp4", ".mov", ".m4v", ".webm", ".mkv", ".3gp"}
+VIDEO_EXT = {".mp4", ".mov", ".m4v", ".webm", ".mkv", ".3gp", ".avi", ".mpg", ".mpeg", ".wmv", ".flv", ".ts",
+             ".mts", ".m2ts", ".vob"}   # staré a nostalgické zábery bývajú aj v AVI/MPG/WMV
 REPO_URL = "https://github.com/somebodyeasdfsadfsadf-a11y/lavide-video"
 # Identifikácia pre servery: len verejný odkaz na projekt (LAVIDE_CONTACT ho môže nahradiť), nikdy nie e-mail automaticky.
 _CONTACT = os.environ.get("LAVIDE_CONTACT", "").strip()
@@ -483,11 +484,22 @@ def cmd_import_library(con: sqlite3.Connection, src_dir: Path | None = None, min
     nezmenené súbory a existujúce ručné hlasovania zachová.
     """
     src_dir = Path(src_dir or (ROOT / "footage" / "library"))
+    print(f"  knižnica: {src_dir.resolve()}")
     if not src_dir.exists():
-        print(f"  knižnica zatiaľ neexistuje: {src_dir}")
+        src_dir.mkdir(parents=True, exist_ok=True)
+        print("  ! priečinok knižnice neexistoval, vytvoril som ho. Nakopíruj doň klipy (najlepšie do podpriečinkov "
+              "podľa témy, napr. introvert/, noc/) a spusti import znova.")
         return 0
 
-    files = [f for f in sorted(src_dir.rglob("*")) if f.is_file() and f.suffix.lower() in VIDEO_EXT]
+    vsetko = [f for f in sorted(src_dir.rglob("*")) if f.is_file() and f.name != ".gitkeep"]
+    files = [f for f in vsetko if f.suffix.lower() in VIDEO_EXT]
+    ine = sorted({f.suffix.lower() or "(bez prípony)" for f in vsetko if f not in files})
+    if ine:
+        print(f"  ! {len(vsetko) - len(files)} súborov nie je video, ktoré poznám ({', '.join(ine)}), preskočené. "
+              f"Podporované: {', '.join(sorted(VIDEO_EXT))}")
+    if not files:
+        print(f"  ! v {src_dir.resolve()} nie sú žiadne videá. Skontroluj, či si klipy kopíroval do tohto priečinka "
+              "(na tom istom počítači, kde beží panel).")
     added = updated = skipped = 0
     for f in files:
         try:
@@ -536,6 +548,8 @@ def cmd_import_library(con: sqlite3.Connection, src_dir: Path | None = None, min
             added += 1
 
     print(f"  -> knižnica: {added} nových, {updated} aktualizovaných, {skipped} preskočených z {len(files)} klipov")
+    if added:
+        print("  -> nové klipy sú v katalógu a môžu ísť do videí; v karte Knižnica záberov ich môžeš odhlasovať (NIE = nepoužije sa).")
     return added + updated
 
 
