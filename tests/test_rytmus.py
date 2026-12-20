@@ -90,3 +90,40 @@ class TestMriezkaPiesne(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipUnless(shutil.which("ffmpeg"), "treba ffmpeg")
+class TestEditorRytmu(unittest.TestCase):
+    def setUp(self):
+        import beat_editor
+        self.be = beat_editor
+        self.tmp = Path(tempfile.mkdtemp())
+        (self.tmp / "songs" / "demo").mkdir(parents=True)
+        silence = self.tmp / "ticho.wav"
+        _click_track(self.tmp / "klik.wav", bpm=104, first=0.0, dur=40.0)
+        import subprocess
+        subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "anullsrc=r=22050:cl=mono", "-t", "2.0", str(silence)], check=True)
+        subprocess.run(["ffmpeg", "-v", "error", "-i", str(silence), "-i", str(self.tmp / "klik.wav"), "-filter_complex",
+                        "[0][1]concat=n=2:v=0:a=1", str(self.tmp / "songs" / "demo" / "audio.wav")], check=True)
+        self.cfg = {"paths": {"songs": "songs"}}
+        beats._CACHE.clear()
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_navrh_prvej_doby_je_po_tichu_na_dobe(self):
+        r = self.be.auto_detect(self.tmp, self.cfg, "demo", 104)
+        self.assertIsNone(r["first_beat_s"])
+        self.assertAlmostEqual(r["suggested_first_beat_s"], 2.0, delta=0.03)
+
+    def test_ukazka_s_klikmi_je_wav(self):
+        data = self.be.click_preview(self.tmp, self.cfg, "demo", 5.0, 104, 2.0)
+        self.assertEqual(data[:4], b"RIFF")
+        with self.assertRaises(self.be.BeatEditorError):
+            self.be.click_preview(self.tmp, self.cfg, "demo", 5.0, None, None)
+
+    def test_bpm_a_jedna_rucna_doba_staci(self):
+        doby = zostrih.doby_hudby(None, 10.0, 5.0, {"bpm": 104, "manual_beat_markers_s": [2.0]})
+        self.assertEqual(doby.zdroj, "BPM + prvá doba (song.yaml)")
+        per = 60 / 104
+        self.assertLess(abs((10.0 + doby[0] - 2.0) / per - round((10.0 + doby[0] - 2.0) / per)), 1e-3)
