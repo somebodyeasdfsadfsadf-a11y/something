@@ -287,7 +287,9 @@ def platform_rows(log: list[dict], metrics: list[dict]) -> list[dict]:
     for (vid, pl, lab), (_d, val) in latest.items():
         for key, names in ALIAS.items():
             if lab in names:
-                cell.setdefault((vid, pl), {})[key] = val
+                c = cell.setdefault((vid, pl), {})
+                # viac labelov pre tú istú metriku (views a reach=0): najvyššia hodnota, nie posledná
+                c[key] = max(val, c.get(key, val))
     consistent_saves(cell)
     meta = {}
     for r in log:

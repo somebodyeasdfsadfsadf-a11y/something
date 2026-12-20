@@ -95,6 +95,13 @@ class PoolingTest(unittest.TestCase):
         mu = sum(c["score"] for c in cre.values()) / len(cre)
         self.assertLess(abs(eff["A"][0] - mu), abs(eff["A"][2] - mu))
 
+    def test_zero_reach_does_not_overwrite_views(self):
+        log = [{"video_id": "v", "hook_id": "A", "piesen": "Špaky", "nika": "n", "batch": "R01"}]
+        met = [{"stiahnute": "d", "video_id": "v", "platforma": "tiktok", "metrika": "views", "hodnota": 823},
+               {"stiahnute": "d", "video_id": "v", "platforma": "tiktok", "metrika": "reach", "hodnota": 0}]
+        pr = A.platform_rows(log, met)
+        self.assertEqual([r["views"] for r in pr], [823])
+
     def test_video_totals_tiktok_weighted(self):
         import lavide
         met = [{"stiahnute": "d", "video_id": "v", "platforma": "tiktok", "metrika": "views", "hodnota": 1000},
