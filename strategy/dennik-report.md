@@ -1,6 +1,6 @@
 # Denník – report
 
-_Automaticky z `dennik.py`, 2026-12-20 13:09. Zdroj: `strategy/dennik.csv`._
+_Automaticky z `dennik.py`, 2026-12-20 13:18. Zdroj: `strategy/dennik.csv`._
 
 ## Zdravie
 
@@ -10,8 +10,8 @@ _Automaticky z `dennik.py`, 2026-12-20 13:09. Zdroj: `strategy/dennik.csv`._
 
 ## Posledných 7 dní
 
-- Záznamy za posledných 7 dní: 129, chyby: 13.
-- Projekt: 37×, naposledy 2026-12-20 12:58 – Synchronizácia s projektom (21cb51f..b06ec5a HEAD -> main)
+- Záznamy za posledných 7 dní: 130, chyby: 13.
+- Projekt: 38×, naposledy 2026-12-20 13:18 – Synchronizácia s projektom (b55aa69..01cfa90 HEAD -> main)
 - Nastavenia: 9×, naposledy 2026-12-20 10:27 – Rytmus piesne uložený: spaky (BPM 104.0 · 1 ručných beatov)
 - Príprava na mobil: 34×, naposledy 2026-12-20 13:09 – Publishing Engine – status sync (-> Skontrolované: 0; zmenené: 0; chyby: 0.)
 - Dávky videí: 18×, naposledy 2026-12-20 13:09 – Týždenná dávka (-> dávka R15: 28 videí v C:\Users\matej\Music\Marketing\lavide-video\output\spaky (súbory R15_*.mp4) · -> dávka čaká na )
@@ -23,6 +23,7 @@ _Automaticky z `dennik.py`, 2026-12-20 13:09. Zdroj: `strategy/dennik.csv`._
 
 | čas | typ | udalosť | výsledok | detail |
 |---|---|---|---|---|
+| 2026-12-20 13:18 | projekt | Synchronizácia s projektom | ok | b55aa69..01cfa90 HEAD -> main |
 | 2026-12-20 13:09 | zverejnenie | Publishing Engine – status sync | ok | -> Skontrolované: 0; zmenené: 0; chyby: 0. |
 | 2026-12-20 13:09 | zverejnenie | Publishing Engine – preview | ok | -> Náhľad hotový. Kandidáti: 0. Nič sa nenahrávalo ani nemenilo. |
 | 2026-12-20 13:09 | davka | Týždenná dávka | ok | -> dávka R15: 28 videí v C:\Users\matej\Music\Marketing\lavide-video\output\spaky (súbory R15_*.mp4) · -> dávka čaká na schválenie v ovládac |
@@ -52,4 +53,3 @@ _Automaticky z `dennik.py`, 2026-12-20 13:09. Zdroj: `strategy/dennik.csv`._
 | 2026-12-17 20:18 | projekt | Automatika: Čistenie disku | ok | Zmazané: 7 súborov, uvoľnené 74.3 MB |
 | 2026-12-17 20:18 | projekt | Synchronizácia s projektom | ok | 88649c4..0efa77c HEAD -> main |
 | 2026-12-17 15:35 | zabery | Hľadám nové zábery | ok | * [new branch] rework -> origin/rework · -> vlastné: 0 nových klipov z 9 videí · -> Internet Archive: 24 nových klipov z 5 preskúmaných film |
-| 2026-12-17 15:13 | projekt | Synchronizácia s projektom | ok | 681407b..88649c4 HEAD -> main |

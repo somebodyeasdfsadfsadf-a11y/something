@@ -128,3 +128,4 @@ cas,typ,udalost,detail,vysledok
 2026-12-20T13:09,davka,Týždenná dávka,"-> dávka R15: 28 videí v C:\Users\matej\Music\Marketing\lavide-video\output\spaky (súbory R15_*.mp4) · -> dávka čaká na schválenie v ovládacom paneli · -> C:\Users\matej\Music\Marketing\lavide-video\strategy\model-prehlad.md · -> C:\Users\matej\Music\Marketing\lavide-video\strategy\tyzden-analyza.md (59 parametrov, 0 významných) · [main b55aa69] Ovládací panel: týždenná dávka, metriky, váhy · b06ec5a..b55aa69 HEAD -> main",ok
 2026-12-20T13:09,zverejnenie,Publishing Engine – preview,-> Náhľad hotový. Kandidáti: 0. Nič sa nenahrávalo ani nemenilo.,ok
 2026-12-20T13:09,zverejnenie,Publishing Engine – status sync,-> Skontrolované: 0; zmenené: 0; chyby: 0.,ok
+2026-12-20T13:18,projekt,Synchronizácia s projektom,b55aa69..01cfa90 HEAD -> main,ok
