@@ -1,28 +1,29 @@
 # Denník – report
 
-_Automaticky z `dennik.py`, 2026-12-20 14:18. Zdroj: `strategy/dennik.csv`._
+_Automaticky z `dennik.py`, 2026-12-21 10:25. Zdroj: `strategy/dennik.csv`._
 
 ## Zdravie
 
 - ✅ Posledná dávka: 20.12. 13:09.
-- ✅ Metriky naposledy: 20.12..
+- ✅ Metriky naposledy: 21.12..
 - ❌ Neopravená chyba: Automatika: Týždenná dávka (2026-12-20 09:00): Niečo sa nepodarilo: ! účet tt-vnutro: Na tomto účte daj 2–3 dni pauzu, potom pokračuj pomalšie (1 video denne) a 1 týždeň nemeň nič iné, aby bolo vidno, či to 
 
 ## Posledných 7 dní
 
-- Záznamy za posledných 7 dní: 133, chyby: 13.
-- Projekt: 41×, naposledy 2026-12-20 14:18 – Synchronizácia s projektom (4235568..3466503 HEAD -> main)
+- Záznamy za posledných 7 dní: 132, chyby: 13.
 - Nastavenia: 9×, naposledy 2026-12-20 10:27 – Rytmus piesne uložený: spaky (BPM 104.0 · 1 ručných beatov)
 - Príprava na mobil: 34×, naposledy 2026-12-20 13:09 – Publishing Engine – status sync (-> Skontrolované: 0; zmenené: 0; chyby: 0.)
 - Dávky videí: 18×, naposledy 2026-12-20 13:09 – Týždenná dávka (-> dávka R15: 28 videí v C:\Users\matej\Music\Marketing\lavide-video\output\spaky (súbory R15_*.mp4) · -> dávka čaká na )
 - Zábery: 23×, naposledy 2026-12-20 12:58 – Import lokálnej knižnice (-> knižnica: 0 nových, 0 aktualizovaných, 0 preskočených z 77 klipov)
-- Metriky: 7×, naposledy 2026-12-20 08:47 – Automatika: Metriky (! účet tt-vnutro: Na tomto účte daj 2–3 dni pauzu, potom pokračuj pomalšie (1 video denne) a 1 týždeň nemeň nič iné, aby)
+- Metriky: 8×, naposledy 2026-12-21 10:25 – Automatika: Metriky (! účet tt-vnutro: Na tomto účte daj 2–3 dni pauzu, potom pokračuj pomalšie (1 video denne) a 1 týždeň nemeň nič iné, aby)
+- Projekt: 39×, naposledy 2026-12-20 14:18 – Synchronizácia s projektom (4235568..3466503 HEAD -> main)
 - Chyby: 1×, naposledy 2026-12-16 12:45 – Automatika: Doplnenie Buffera (Nespustila sa, 45 min bežalo: Náhrada za NIE. Skúsi sa nabudúce.)
 
 ## Posledné záznamy
 
 | čas | typ | udalosť | výsledok | detail |
 |---|---|---|---|---|
+| 2026-12-21 10:25 | metriky | Automatika: Metriky | ok | ! účet tt-vnutro: Na tomto účte daj 2–3 dni pauzu, potom pokračuj pomalšie (1 video denne) a 1 týždeň nemeň nič iné, aby bolo vidno, či to p |
 | 2026-12-20 14:18 | projekt | Synchronizácia s projektom | ok | 4235568..3466503 HEAD -> main |
 | 2026-12-20 13:58 | projekt | Synchronizácia s projektom | ok | d86022b..4235568 HEAD -> main |
 | 2026-12-20 13:38 | projekt | Synchronizácia s projektom | ok | 01cfa90..d86022b HEAD -> main |
@@ -52,4 +53,3 @@ _Automaticky z `dennik.py`, 2026-12-20 14:18. Zdroj: `strategy/dennik.csv`._
 | 2026-12-18 12:19 | zabery | Hľadám nové zábery | ok | -> vlastné: 0 nových klipov z 9 videí · -> Internet Archive: 24 nových klipov z 3 preskúmaných filmov · -> súbory z priečinkov, ktoré ešte n |
 | 2026-12-18 12:08 | projekt | Synchronizácia s projektom | ok | ee6d64b..1520a9f HEAD -> main |
 | 2026-12-18 07:56 | metriky | Automatika: Metriky | ok | ! účet tt-vnutro: Na tomto účte daj 2–3 dni pauzu, potom pokračuj pomalšie (1 video denne) a 1 týždeň nemeň nič iné, aby bolo vidno, či to p |
-| 2026-12-17 20:25 | zabery | Hľadám nové zábery | ok | -> vlastné: 0 nových klipov z 9 videí · -> Internet Archive: 24 nových klipov z 2 preskúmaných filmov · -> súbory z priečinkov, ktoré ešte n |
