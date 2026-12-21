@@ -1,4 +1,4 @@
-# Týždenná analýza 2026-12-20
+# Týždenná analýza 2026-12-21
 
 Automaticky z `tools/analyza.py`. Tabuľky s odhadmi a intervalmi: `strategy/model-prehlad.md`.
 
