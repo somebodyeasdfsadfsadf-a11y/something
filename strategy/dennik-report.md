@@ -1,29 +1,29 @@
 # Denník – report
 
-_Automaticky z `dennik.py`, 2026-12-23 08:15. Zdroj: `strategy/dennik.csv`._
+_Automaticky z `dennik.py`, 2026-12-23 17:24. Zdroj: `strategy/dennik.csv`._
 
 ## Zdravie
 
 - ✅ Posledná dávka: 23.12. 08:15.
-- ✅ Metriky naposledy: 22.12..
+- ✅ Metriky naposledy: 23.12..
 - ❌ Neopravená chyba: Náhrada za NIE (2026-12-17 14:09): Prekročený čas (20 min), úloha sa ukončila a ide ďalšia. Limit zmeníš v karte Stav. ! spaky-SP-L3-d72f65: len 0 použiteľných záberov v katalógu (treba 4), video
 
 ## Posledných 7 dní
 
-- Záznamy za posledných 7 dní: 91, chyby: 9.
-- Nastavenia: 3×, naposledy 2026-12-20 10:27 – Rytmus piesne uložený: spaky (BPM 104.0 · 1 ručných beatov)
-- Chyby: 1×, naposledy 2026-12-16 12:45 – Automatika: Doplnenie Buffera (Nespustila sa, 45 min bežalo: Náhrada za NIE. Skúsi sa nabudúce.)
-- Príprava na mobil: 9×, naposledy 2026-12-20 13:09 – Publishing Engine – status sync (-> Skontrolované: 0; zmenené: 0; chyby: 0.)
-- Zábery: 21×, naposledy 2026-12-20 12:58 – Import lokálnej knižnice (-> knižnica: 0 nových, 0 aktualizovaných, 0 preskočených z 77 klipov)
-- Dávky videí: 17×, naposledy 2026-12-23 08:15 – Automatika: Týždenná dávka (-> dávka R16: 26 videí v C:\Users\matej\Music\Marketing\lavide-video\output\spaky (súbory R16_*.mp4) · -> dávka čaká na )
-- Projekt: 33×, naposledy 2026-12-20 14:18 – Synchronizácia s projektom (4235568..3466503 HEAD -> main)
-- Metriky: 6×, naposledy 2026-12-22 08:24 – Automatika: Metriky (! účet tt-vnutro: Na tomto účte daj 2–3 dni pauzu, potom pokračuj pomalšie (1 video denne) a 1 týždeň nemeň nič iné, aby)
+- Záznamy za posledných 7 dní: 65, chyby: 5.
+- Dávky videí: 12×, naposledy 2026-12-23 08:15 – Automatika: Týždenná dávka (-> dávka R16: 26 videí v C:\Users\matej\Music\Marketing\lavide-video\output\spaky (súbory R16_*.mp4) · -> dávka čaká na )
+- Projekt: 27×, naposledy 2026-12-20 14:18 – Synchronizácia s projektom (4235568..3466503 HEAD -> main)
+- Zábery: 15×, naposledy 2026-12-20 12:58 – Import lokálnej knižnice (-> knižnica: 0 nových, 0 aktualizovaných, 0 preskočených z 77 klipov)
+- Metriky: 7×, naposledy 2026-12-23 17:24 – Automatika: Metriky (! účet tt-vnutro: Na tomto účte daj 2–3 dni pauzu, potom pokračuj pomalšie (1 video denne) a 1 týždeň nemeň nič iné, aby)
+- Nastavenia: 1×, naposledy 2026-12-20 10:27 – Rytmus piesne uložený: spaky (BPM 104.0 · 1 ručných beatov)
+- Príprava na mobil: 2×, naposledy 2026-12-20 13:09 – Publishing Engine – status sync (-> Skontrolované: 0; zmenené: 0; chyby: 0.)
 - Model: 1×, naposledy 2026-12-21 17:17 – Automatika: Týždenný model (tag_set: fáza 1: čaká sa na 15 zmeraných videí (teraz 7) · styl_videa: fáza 1: čaká sa na 15 zmeraných videí (teraz 7) ·)
 
 ## Posledné záznamy
 
 | čas | typ | udalosť | výsledok | detail |
 |---|---|---|---|---|
+| 2026-12-23 17:24 | metriky | Automatika: Metriky | ok | ! účet tt-vnutro: Na tomto účte daj 2–3 dni pauzu, potom pokračuj pomalšie (1 video denne) a 1 týždeň nemeň nič iné, aby bolo vidno, či to p |
 | 2026-12-23 08:15 | davka | Automatika: Týždenná dávka | ok | -> dávka R16: 26 videí v C:\Users\matej\Music\Marketing\lavide-video\output\spaky (súbory R16_*.mp4) · -> dávka čaká na schválenie v ovládac |
 | 2026-12-22 08:24 | metriky | Automatika: Metriky | ok | ! účet tt-vnutro: Na tomto účte daj 2–3 dni pauzu, potom pokračuj pomalšie (1 video denne) a 1 týždeň nemeň nič iné, aby bolo vidno, či to p |
 | 2026-12-21 17:17 | model | Automatika: Týždenný model | ok | tag_set: fáza 1: čaká sa na 15 zmeraných videí (teraz 7) · styl_videa: fáza 1: čaká sa na 15 zmeraných videí (teraz 7) · zaber: fáza 1: čaká |
@@ -53,4 +53,3 @@ _Automaticky z `dennik.py`, 2026-12-23 08:15. Zdroj: `strategy/dennik.csv`._
 | 2026-12-19 08:32 | metriky | Automatika: Metriky | ok | ! účet tt-vnutro: Na tomto účte daj 2–3 dni pauzu, potom pokračuj pomalšie (1 video denne) a 1 týždeň nemeň nič iné, aby bolo vidno, či to p |
 | 2026-12-18 12:48 | projekt | Synchronizácia s projektom | ok | d59a1f1..cd4ed90 HEAD -> main |
 | 2026-12-18 12:41 | zabery | Hľadám nové zábery | ok | -> vlastné: 0 nových klipov z 9 videí · -> Internet Archive: 24 nových klipov z 7 preskúmaných filmov · -> súbory z priečinkov, ktoré ešte n |
-| 2026-12-18 12:28 | projekt | Synchronizácia s projektom | ok | 1520a9f..d59a1f1 HEAD -> main |
