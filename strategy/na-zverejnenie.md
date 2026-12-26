@@ -5,13 +5,6 @@ TikTok: nahraj video, pôvodný zvuk stíš na 0, pridaj oficiálny zvuk LaVide 
 Instagram: Reel, vlož popis, ak chceš, pridaj zvuk LaVide z knižnice. YouTube: Shorts, vlož nadpis a popis.
 Po zverejnení netreba nič zapisovať, metriky si príspevok nájdu samé podľa času a popisu.
 
-- [ ] **Thu 24.12. 08:45** · `2026-12-24/0845_spaky-SP-L3-44648c` · tiktok · notifikácia z fotiek, 9:41|mám nárok na vrátenie /
-- [ ] **Thu 24.12. 17:30** · `2026-12-24/1730_spaky-SP-L5-282d3b` · tiktok · len na jednu noc, vraj|nepýtaš sa, čo ostane v nás
-- [ ] **Thu 24.12. 17:45** · `2026-12-24/1745_spaky-SP-L1-5a2f47` · tiktok · sociálna batéria 3 % a ešte sme len prišli|ale dne
-- [ ] **Thu 24.12. 20:00** · `2026-12-24/2000_spaky-SP-L5-d1ee8e` · tiktok · bola to len jedna noc, hej?|nepýtaš sa, čo ostane 
-- [ ] **Thu 24.12. 20:15** · `2026-12-24/2015_spaky-SP-L3-fcf444` · tiktok · sobota ráno, skladám si včerajšok|mám nárok na vrá
-- [ ] **Fri 25.12. 08:30** · `2026-12-25/0830_spaky-SP-L5-3f948f` · tiktok · len na jednu noc, vraj|nepýtaš sa, čo ostane v nás
-- [ ] **Fri 25.12. 08:45** · `2026-12-25/0845_spaky-SP-L1-d9091b` · tiktok · doma by mi bolo lepšie, ale som tu|ale dnes nikomu
 - [ ] **Fri 25.12. 17:30** · `2026-12-25/1730_spaky-SP-L5-cb4dcd` · tiktok · len na jednu noc, vraj|nepýtaš sa, čo ostane v nás
 - [ ] **Fri 25.12. 17:45** · `2026-12-25/1745_spaky-SP-L3-be9996` · tiktok · sobota ráno, skladám si včerajšok|mám nárok na vrá
 - [ ] **Fri 25.12. 20:00** · `2026-12-25/2000_spaky-SP-L5-72ab22` · tiktok · bola to len jedna noc, hej?|nepýtaš sa, čo ostane 

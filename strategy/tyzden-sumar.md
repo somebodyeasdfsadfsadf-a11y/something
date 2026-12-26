@@ -1,4 +1,4 @@
-# Týždenný súhrn 2026-12-25
+# Týždenný súhrn 2026-12-26
 
 - priemer zdieľania+uloženia na 1000 zhliadnutí: 0.0 (7 videí)
 - Špaky: prvé 14 dní rovnaké váhy (od 2026-12-14)

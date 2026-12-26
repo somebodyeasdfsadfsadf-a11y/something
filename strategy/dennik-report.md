@@ -1,20 +1,20 @@
 # Denník – report
 
-_Automaticky z `dennik.py`, 2026-12-24 10:20. Zdroj: `strategy/dennik.csv`._
+_Automaticky z `dennik.py`, 2026-12-25 08:42. Zdroj: `strategy/dennik.csv`._
 
 ## Zdravie
 
 - ✅ Posledná dávka: 23.12. 08:15.
-- ✅ Metriky naposledy: 24.12..
-- ❌ Neopravená chyba: Náhrada za NIE (2026-12-17 14:09): Prekročený čas (20 min), úloha sa ukončila a ide ďalšia. Limit zmeníš v karte Stav. ! spaky-SP-L3-d72f65: len 0 použiteľných záberov v katalógu (treba 4), video
+- ✅ Metriky naposledy: 25.12..
+- ✅ 1 chýb za týždeň sa pri ďalšom pokuse opravilo.
 
 ## Posledných 7 dní
 
-- Záznamy za posledných 7 dní: 58, chyby: 3.
-- Projekt: 25×, naposledy 2026-12-20 14:18 – Synchronizácia s projektom (4235568..3466503 HEAD -> main)
-- Dávky videí: 9×, naposledy 2026-12-23 08:15 – Automatika: Týždenná dávka (-> dávka R16: 26 videí v C:\Users\matej\Music\Marketing\lavide-video\output\spaky (súbory R16_*.mp4) · -> dávka čaká na )
-- Zábery: 13×, naposledy 2026-12-20 12:58 – Import lokálnej knižnice (-> knižnica: 0 nových, 0 aktualizovaných, 0 preskočených z 77 klipov)
-- Metriky: 7×, naposledy 2026-12-24 10:20 – Automatika: Metriky (! účet tt-vnutro: Na tomto účte daj 2–3 dni pauzu, potom pokračuj pomalšie (1 video denne) a 1 týždeň nemeň nič iné, aby)
+- Záznamy za posledných 7 dní: 35, chyby: 1.
+- Projekt: 14×, naposledy 2026-12-20 14:18 – Synchronizácia s projektom (4235568..3466503 HEAD -> main)
+- Zábery: 5×, naposledy 2026-12-20 12:58 – Import lokálnej knižnice (-> knižnica: 0 nových, 0 aktualizovaných, 0 preskočených z 77 klipov)
+- Metriky: 7×, naposledy 2026-12-25 08:42 – Automatika: Metriky (! účet tt-vnutro: Na tomto účte daj 2–3 dni pauzu, potom pokračuj pomalšie (1 video denne) a 1 týždeň nemeň nič iné, aby)
+- Dávky videí: 5×, naposledy 2026-12-23 08:15 – Automatika: Týždenná dávka (-> dávka R16: 26 videí v C:\Users\matej\Music\Marketing\lavide-video\output\spaky (súbory R16_*.mp4) · -> dávka čaká na )
 - Nastavenia: 1×, naposledy 2026-12-20 10:27 – Rytmus piesne uložený: spaky (BPM 104.0 · 1 ručných beatov)
 - Príprava na mobil: 2×, naposledy 2026-12-20 13:09 – Publishing Engine – status sync (-> Skontrolované: 0; zmenené: 0; chyby: 0.)
 - Model: 1×, naposledy 2026-12-21 17:17 – Automatika: Týždenný model (tag_set: fáza 1: čaká sa na 15 zmeraných videí (teraz 7) · styl_videa: fáza 1: čaká sa na 15 zmeraných videí (teraz 7) ·)
@@ -23,6 +23,7 @@ _Automaticky z `dennik.py`, 2026-12-24 10:20. Zdroj: `strategy/dennik.csv`._
 
 | čas | typ | udalosť | výsledok | detail |
 |---|---|---|---|---|
+| 2026-12-25 08:42 | metriky | Automatika: Metriky | ok | ! účet tt-vnutro: Na tomto účte daj 2–3 dni pauzu, potom pokračuj pomalšie (1 video denne) a 1 týždeň nemeň nič iné, aby bolo vidno, či to p |
 | 2026-12-24 10:20 | metriky | Automatika: Metriky | ok | ! účet tt-vnutro: Na tomto účte daj 2–3 dni pauzu, potom pokračuj pomalšie (1 video denne) a 1 týždeň nemeň nič iné, aby bolo vidno, či to p |
 | 2026-12-23 17:24 | metriky | Automatika: Metriky | ok | ! účet tt-vnutro: Na tomto účte daj 2–3 dni pauzu, potom pokračuj pomalšie (1 video denne) a 1 týždeň nemeň nič iné, aby bolo vidno, či to p |
 | 2026-12-23 08:15 | davka | Automatika: Týždenná dávka | ok | -> dávka R16: 26 videí v C:\Users\matej\Music\Marketing\lavide-video\output\spaky (súbory R16_*.mp4) · -> dávka čaká na schválenie v ovládac |
@@ -52,4 +53,3 @@ _Automaticky z `dennik.py`, 2026-12-24 10:20. Zdroj: `strategy/dennik.csv`._
 | 2026-12-20 09:00 | davka | Automatika: Týždenná dávka | chyba | Niečo sa nepodarilo: ! účet tt-vnutro: Na tomto účte daj 2–3 dni pauzu, potom pokračuj pomalšie (1 video denne) a 1 týždeň nemeň nič iné, ab |
 | 2026-12-20 08:47 | metriky | Automatika: Metriky | ok | ! účet tt-vnutro: Na tomto účte daj 2–3 dni pauzu, potom pokračuj pomalšie (1 video denne) a 1 týždeň nemeň nič iné, aby bolo vidno, či to p |
 | 2026-12-19 08:32 | metriky | Automatika: Metriky | ok | ! účet tt-vnutro: Na tomto účte daj 2–3 dni pauzu, potom pokračuj pomalšie (1 video denne) a 1 týždeň nemeň nič iné, aby bolo vidno, či to p |
-| 2026-12-18 12:48 | projekt | Synchronizácia s projektom | ok | d59a1f1..cd4ed90 HEAD -> main |
